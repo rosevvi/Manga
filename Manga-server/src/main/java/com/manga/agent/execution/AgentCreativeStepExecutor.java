@@ -14,6 +14,7 @@ import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
 import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.changeset.ChangeSetApprovalService;
+import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.changeset.ChangeSetConstants;
 import com.manga.agent.config.CreativeExecutionProperties;
 import com.manga.agent.config.CreativeJournalProperties;
@@ -26,6 +27,8 @@ import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.domain.CreativeToolStatus;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.harness.MangaAgentInvoker;
+import com.manga.agent.profile.AgentProfileKey;
+import com.manga.agent.prompt.PromptDraftRuntime;
 import com.manga.common.constant.AsyncConstants;
 import com.manga.agent.event.CreativeTextChannel;
 import com.manga.agent.event.CreativeProgressMetrics;
@@ -47,7 +50,7 @@ import java.time.ZoneId;
 import java.util.Objects;
 
 /**
- * 使用 Step 中冻结的 Blueprint 执行 AgentScope，并将模型事件提交到 Creative Event Journal。
+ * 使用 Step 中冻结的 Blueprint 执行 AgentScope，按任务契约保存事件和结果。
  */
 @Component
 public class AgentCreativeStepExecutor implements CreativeStepExecutor {
@@ -60,6 +63,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
     private final CreativeProgressMetrics metrics;
     private final TaskScheduler taskScheduler;
     private final ObjectMapper objectMapper;
+    private final ChangeSetCodec changeSetCodec;
     private final Scheduler journalScheduler;
     private final Scheduler streamTimer;
     private final ChangeSetApprovalService approvals;
@@ -81,6 +85,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             @Qualifier(AsyncConstants.MANGA_JOURNAL_SCHEDULER) Scheduler journalScheduler,
             @Qualifier(AsyncConstants.MANGA_STREAM_TIMER) Scheduler streamTimer,
             ObjectMapper objectMapper,
+            ChangeSetCodec changeSetCodec,
             ChangeSetApprovalService approvals,
             CreativeDelegationService delegation, CreativeGraphService graph, CreativeStepResultService results,
             CreativeRunBudgetService budgets, CreativeReviewGate reviewGate, ChapterAssetBlueprintPreparation assetPreparation) {
@@ -94,6 +99,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
         this.metrics = metrics;
         this.taskScheduler = taskScheduler;
         this.objectMapper = objectMapper;
+        this.changeSetCodec = changeSetCodec;
         this.approvals = approvals;
         this.delegation = delegation;
         this.graph = graph;
@@ -121,6 +127,10 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
     /** 心跳覆盖预检、预算、Kernel 获取、模型流和终态提交。 */
     private void executeOwned(ClaimedCreativeStep step, CreativeStepLeaseHeartbeat heartbeat) {
         CreativeStepInput input = readInput(step.inputJson());
+        if (input.operationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT) {
+            executePromptDraft(step, heartbeat, input.instruction());
+            return;
+        }
         boolean extracting = input.operationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS;
         AgentBlueprint blueprint = extracting && step.blueprintSnapshotJson() == null
                 ? assetPreparation.freeze(step) : restoreBlueprint(step);
@@ -178,6 +188,41 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
         reviewGate.requirePassedStep(step.stepId());
         approvals.requireGenerationResult(step, input.operationType());
         lifecycleService.complete(step, write(new AgentStepResult(content.toString())));
+    }
+
+    /** 字段草稿无需历史对话、委派或审批，只有经校验的字段值进入最终结果。 */
+    private void executePromptDraft(ClaimedCreativeStep step, CreativeStepLeaseHeartbeat heartbeat, String snapshot) {
+        AgentBlueprint blueprint = restoreBlueprint(step);
+        if (blueprint.profileKey() != AgentProfileKey.PROMPT_DESIGNER) {
+            throw new AgentRuntimeException(CreativeErrorCode.RUN_CONFIG_UNAVAILABLE,
+                    CreativeRuntimeMessages.AGENT_BLUEPRINT_CONTRACT_MISMATCH);
+        }
+        String instruction = PromptDraftRuntime.instruction(snapshot, changeSetCodec);
+        budgets.reserve(step, blueprint);
+        StringBuilder content = new StringBuilder();
+        agentInvoker.invoke(blueprint, runtimeContext(step), instruction)
+                .takeUntilOther(heartbeat.lossSignal())
+                .doOnNext(event -> collectDraftText(event, content))
+                .blockLast();
+        if (!lifecycleService.canContinue(step)) {
+            lifecycleService.acknowledgeCancellation(step);
+            return;
+        }
+        String value = PromptDraftRuntime.value(snapshot, content.toString(), changeSetCodec);
+        lifecycleService.complete(step, write(new AgentStepResult(value)));
+    }
+
+    /** 忽略供应商分析，流式正文缺失时从最终回复提取文本。 */
+    private void collectDraftText(AgentEvent event, StringBuilder content) {
+        if (event instanceof TextBlockDeltaEvent delta && Objects.nonNull(delta.getDelta())) {
+            content.append(delta.getDelta());
+        } else if (event instanceof AgentResultEvent result && content.isEmpty() && Objects.nonNull(result.getResult())
+                && Objects.nonNull(result.getResult().getTextContent())) {
+            content.append(result.getResult().getTextContent());
+        } else if (event instanceof ExceedMaxItersEvent) {
+            throw new AgentRuntimeException(CreativeErrorCode.MODEL_INVOCATION_FAILED,
+                    CreativeRuntimeMessages.AGENT_MAX_TURNS_EXCEEDED);
+        }
     }
 
     /** 只有会提交检查点的工具才查数据库，读取工具结束不再触发三次额外查询。 */

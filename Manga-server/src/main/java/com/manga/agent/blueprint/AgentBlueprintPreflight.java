@@ -6,6 +6,7 @@ import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeRuntimeMessages;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.profile.AgentProfileKey;
+import com.manga.agent.profile.AgentProfileContracts;
 import com.manga.agent.profile.AgentProfilePolicySupport;
 import com.manga.agent.capability.CapabilityName;
 import com.manga.agent.domain.AgentPermissionPolicy;
@@ -53,6 +54,9 @@ public class AgentBlueprintPreflight {
                 AgentProfilePolicySupport.requireModel(blueprint.executionPolicy().model(), blueprint.model());
                 matches = matches && (!blueprint.executionPolicy().sandbox() || blueprint.permissionPolicy() == AgentPermissionPolicy.READ_ONLY);
             }
+            if (blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER) {
+                matches = matches && blueprint.maxTurns() == AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS;
+            }
             if (!matches) {
                 throw mismatch(null);
             }
@@ -65,6 +69,7 @@ public class AgentBlueprintPreflight {
 
     /** 固定角色仅定义安全上限，精确工具清单仍以快照 manifest 为准。 */
     private Set<CapabilityName> allowedCapabilities(AgentBlueprint blueprint) {
+        if (blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER) return Set.of();
         if (Objects.nonNull(blueprint.executionPolicy()) && blueprint.executionPolicy().sandbox()) {
             return CapabilityName.phaseTwoReadOnlyCapabilities();
         }

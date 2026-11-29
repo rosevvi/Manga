@@ -6,6 +6,8 @@ import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.execution.CreativeExecutionFailure;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.harness.InvocationActivity;
+import com.manga.agent.domain.CreativeRuntimeMessages;
+import com.manga.agent.profile.AgentProfileKey;
 import lombok.extern.slf4j.Slf4j;
 import java.util.concurrent.atomic.AtomicBoolean;
 import com.manga.common.constant.AsyncConstants;
@@ -53,6 +55,8 @@ public class MeteredModelFactory {
     /** 模型与工具共用一次 Harness 的进展计数，停滞时在记录模型调用之前拒绝下一轮。 */
     public Model wrap(Model delegate, AgentBlueprint blueprint, AgentRuntimeContext context, InvocationActivity activity) {
         return new Model() {
+            private final AtomicBoolean fieldDraftInvoked = new AtomicBoolean();
+
             @Override public String getModelName() { return delegate.getModelName(); }
             @Override public int getContextWindowSize() { return delegate.getContextWindowSize(); }
             @Override public boolean supportsNativeStructuredOutput() { return delegate.supportsNativeStructuredOutput(); }
@@ -61,6 +65,11 @@ public class MeteredModelFactory {
             public Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
                 AtomicBoolean first = new AtomicBoolean();
                 return Flux.usingWhen(Mono.fromCallable(() -> {
+                            // 字段草稿只调用一次模型，框架触发额外推理时不再请求供应商。
+                            if (blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER && !fieldDraftInvoked.compareAndSet(false, true)) {
+                                throw new AgentRuntimeException(CreativeErrorCode.MODEL_INVOCATION_FAILED,
+                                        CreativeRuntimeMessages.AGENT_MAX_TURNS_EXCEEDED);
+                            }
                             // 无工具的 Compaction 调用不算一次 Agent 行动轮次。
                             activity.beforeModel(Objects.nonNull(tools) && !tools.isEmpty());
                             return usage.begin(blueprint, context);

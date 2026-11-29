@@ -34,6 +34,7 @@ public enum CapabilityName {
     /** 读取当前用户可用于项目的生成配置。 */ LIST_GENERATION_OPTIONS("list_generation_options"),
     /** 读取本项目媒体生成进度。 */ LIST_GENERATION_JOBS("list_generation_jobs"),
     /** 按业务类型启动本项目的专用创作任务。 */ START_PROJECT_TASK("start_project_task"),
+    /** 为项目内的已保存镜头或图片项生成单字段草稿。 */ START_PROMPT_DRAFT("start_prompt_draft"),
     /** 查询本项目已发起的创作任务与公开结果。 */ GET_PROJECT_TASK("get_project_task"),
     /** 列出本项目的专用创作任务。 */ LIST_PROJECT_TASKS("list_project_tasks"),
     /** 停止当前项目中的专用创作任务。 */ CANCEL_PROJECT_TASK("cancel_project_task"),
@@ -87,7 +88,7 @@ public enum CapabilityName {
     /** 平台通用业务入口，升级已有项目管理助手时一起提供。 */
     public static Set<CapabilityName> directorProjectCapabilities() {
         return Set.of(PROPOSE_VIDEO_GENERATION, LIST_PROJECT_ASSETS, LIST_GENERATION_OPTIONS,
-                LIST_GENERATION_JOBS, START_PROJECT_TASK, GET_PROJECT_TASK, LIST_PROJECT_TASKS, CANCEL_PROJECT_TASK,
+                LIST_GENERATION_JOBS, START_PROJECT_TASK, START_PROMPT_DRAFT, GET_PROJECT_TASK, LIST_PROJECT_TASKS, CANCEL_PROJECT_TASK,
                 PROPOSE_ASSET_EDIT, PROPOSE_PROJECT_EDIT);
     }
 

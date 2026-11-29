@@ -6,9 +6,12 @@ export const AGENT_ADMIN_ROLE = 'ADMIN'
 export const AGENT_PROFILE_NAV = 'agent-profiles'
 /** 管理审计页长度，与服务端固定分页保持一致。 */
 export const AGENT_AUDIT_PAGE_SIZE = 50
+/** 由表单草稿流程直接调用的内置角色。 */
+export const PROMPT_DESIGNER_ROLE = 'prompt_designer'
 /** 固定业务角色族；新增专业定义不需要新增角色。 */
 export const AGENT_ROLE_LABEL = Object.freeze({ manga_director: '创作导演', script_parser: '分析专家',
-  chapter_asset_extractor: '章节资产识别师', script_writer: '剧本编剧', storyboard_director: '分镜导演', continuity_reviewer: '连续性评审师' })
+  chapter_asset_extractor: '章节资产识别师', [PROMPT_DESIGNER_ROLE]: '提示词设计师', script_writer: '剧本编剧',
+  storyboard_director: '分镜导演', continuity_reviewer: '连续性评审师' })
 /** 章节资产识别能力绑定导入任务。 */
 export const IMPORT_ASSET_TOOLS = new Set(['read_chapter_asset_context', 'register_chapter_assets'])
 /** 管理员可配置的模型选择策略。 */

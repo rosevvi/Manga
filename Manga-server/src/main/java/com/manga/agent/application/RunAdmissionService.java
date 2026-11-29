@@ -180,8 +180,10 @@ public class RunAdmissionService {
                 .createdBy(rootStep.getCreatedBy())
                 .updatedBy(rootStep.getUpdatedBy())
                 .build());
+        String journalInstruction = command.operationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT
+                ? null : command.instruction();
         eventService.append(run.getRunId(), CreativeEventType.RUN_ACCEPTED,
-                new RunAcceptedEventPayload(command.requestId(), command.triggerSource(), command.operationType(), command.instruction()));
+                new RunAcceptedEventPayload(command.requestId(), command.triggerSource(), command.operationType(), journalInstruction));
         eventService.append(run.getRunId(), rootStep.getStepId(), CreativeEventType.STEP_CREATED,
                 CreativeEventSources.RUNTIME, null,
                 new StepCreatedEventPayload(rootStep.getStepId(), rootStep.getStepType(),
@@ -275,6 +277,10 @@ public class RunAdmissionService {
         if (Objects.nonNull(command.agentSelection()) && (command.operationType() != CreativeOperationType.ASSISTANT_CHAT
                 || command.agentSelection().sandbox() || Objects.nonNull(command.agentSelection().version()))) {
             throw new BusinessException(AgentProfileResponseCode.INVALID);
+        }
+        if (command.operationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT
+                && command.permissionPolicy() != AgentPermissionPolicy.READ_ONLY) {
+            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
         }
         if (command.operationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS) {
             if (command.permissionPolicy() != AgentPermissionPolicy.AUTOMATION) {

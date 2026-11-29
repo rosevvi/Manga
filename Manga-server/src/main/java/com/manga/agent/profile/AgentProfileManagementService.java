@@ -46,14 +46,19 @@ public class AgentProfileManagementService {
             AgentProfileRecord record = profiles.lock(key.code());
             if (record.getLastVersion() > 0) continue;
             AgentProfile builtIn = builtIns.require(key);
-            AgentModelSelection selection = key == AgentProfileKey.MANGA_DIRECTOR || key == AgentProfileKey.SCRIPT_PARSER
-                    ? AgentModelSelection.USER_SELECTABLE : AgentModelSelection.INHERIT_PARENT;
-            if (key == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR) selection = AgentModelSelection.USER_DEFAULT;
+            AgentModelSelection selection = switch (key) {
+                case MANGA_DIRECTOR, SCRIPT_PARSER -> AgentModelSelection.USER_SELECTABLE;
+                case CHAPTER_ASSET_EXTRACTOR, PROMPT_DESIGNER -> AgentModelSelection.USER_DEFAULT;
+                default -> AgentModelSelection.INHERIT_PARENT;
+            };
+            AgentBudgetLimits limits = key == AgentProfileKey.PROMPT_DESIGNER
+                    ? AgentProfileContracts.PROMPT_DESIGNER_BUDGET
+                    : new AgentBudgetLimits(budgets.maxSteps(), budgets.maxDepth(), budgets.maxParallel(), budgets.maxRepairRounds(),
+                            budgets.maxInvocations(), budgets.maxReservedTurns());
             AgentProfileDefinition definition = new AgentProfileDefinition(AgentProfileContracts.SCHEMA_VERSION, key,
                     builtIn.displayName(), builtIn.description(), builtIn.systemPrompt(), builtIn.allowedCapabilities(),
                     builtIn.permissionPolicy(), builtIn.maxTurns(), new AgentModelPolicy(selection, Set.of(), Set.of()),
-                    new AgentBudgetLimits(budgets.maxSteps(), budgets.maxDepth(), budgets.maxParallel(), budgets.maxRepairRounds(),
-                            budgets.maxInvocations(), budgets.maxReservedTurns()));
+                    limits);
             definition = validator.validate(key.code(), true, definition);
             AgentProfileVersion version = newVersion(record, builtIn.version(), definition, actor);
             version.setStatus(AgentProfileVersionStatus.PUBLISHED);

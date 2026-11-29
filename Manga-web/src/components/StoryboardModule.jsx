@@ -5,8 +5,10 @@ import {
 } from 'lucide-react'
 import { createStoryboardShot, deleteStoryboardShot, getProjectWorkspace, getStoryboardShots, reorderStoryboardShots, updateStoryboardShot } from '../api/projectApi'
 import { createManualRun } from '../api/creativeRunApi'
+import { PROMPT_DRAFT_FIELD } from '../api/promptDraftApi'
 import { PROJECT_LIMITS, STORYBOARD_SHOT_STATUS } from '../constants/project'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '../constants/creative'
+import { DEFAULT_VIDEO_SETTINGS, VIDEO_SECONDS_RANGE } from '../constants/generation'
 import { useLanguage } from '../i18n/LanguageContext'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
 import { openCreativeTask } from './creativeTaskEvents'
@@ -17,6 +19,7 @@ import StoryboardDirectory from './StoryboardDirectory'
 import StoryboardAssetImage from './StoryboardAssetImage'
 import StoryboardMediaPreview, { StoryboardVideoThumbnail } from './StoryboardMediaPreview'
 import ProjectStudioHeader from './ProjectStudioHeader'
+import PromptDraftControl from './PromptDraftControl'
 import WorkspaceSelect from './WorkspaceSelect'
 import './project-module.css'
 import './project-workspace.css'
@@ -30,10 +33,10 @@ const SHOT_STATUS_LABELS = {
   [STORYBOARD_SHOT_STATUS.COMPLETED]: '已完成',
 }
 const SHOT_TEXT_FIELDS = [
-  ['content', '画面内容', PROJECT_LIMITS.shotContent, ImageIcon],
-  ['dialogue', '对白', PROJECT_LIMITS.shotDialogue, MessageSquare],
-  ['soundEffect', '声音与音效', PROJECT_LIMITS.shotSoundEffect, AudioLines],
-  ['videoPrompt', '视频提示词', PROJECT_LIMITS.shotVideoPrompt, FileText],
+  ['content', '画面内容', PROJECT_LIMITS.shotContent, ImageIcon, PROMPT_DRAFT_FIELD.SHOT_CONTENT],
+  ['dialogue', '对白', PROJECT_LIMITS.shotDialogue, MessageSquare, PROMPT_DRAFT_FIELD.SHOT_DIALOGUE],
+  ['soundEffect', '声音与音效', PROJECT_LIMITS.shotSoundEffect, AudioLines, PROMPT_DRAFT_FIELD.SHOT_SOUND_EFFECT],
+  ['videoPrompt', '视频提示词', PROJECT_LIMITS.shotVideoPrompt, FileText, PROMPT_DRAFT_FIELD.VIDEO_PROMPT],
 ]
 const SHOT_METADATA_FIELDS = [
   ['sceneName', '场景', PROJECT_LIMITS.shotSceneName],
@@ -76,6 +79,7 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
   const [error, setError] = useState('')
   const [mobileView, setMobileView] = useState(() => stage === 'GENERATION' ? 'media' : 'content')
   const [railStatus, setRailStatus] = useState(ALL)
+  const [videoSettings, setVideoSettings] = useState(DEFAULT_VIDEO_SETTINGS)
   const filmstrip = useRef(null)
   const shotDetails = useRef(null)
   const mediaPreview = useRef(null)
@@ -101,8 +105,18 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
   const selectedShot = !creating ? visibleShots.find((shot) => String(shot.id) === selection.shot) || visibleShots[0] : null
   const editing = creating || (selectedShot != null && editingShotId === selectedShot.id)
   const chapterId = selection.chapter === ALL ? selectedShot?.chapterId : /^\d+$/.test(selection.chapter) ? Number(selection.chapter) : null
+  const promptScope = `${projectId}:${selectedShot?.id ?? 'new'}:${form.chapterId ?? UNASSIGNED}`
+  const promptTarget = editing ? {
+    chapterId: form.chapterId, shotId: selectedShot?.id,
+    shot: {
+      title: form.title, sceneName: form.sceneName, shotType: form.shotType, cameraMovement: form.cameraMovement,
+      durationSeconds: form.durationSeconds, content: form.content, dialogue: form.dialogue,
+      soundEffect: form.soundEffect, videoPrompt: form.videoPrompt ?? undefined,
+    },
+  } : null
 
   useEffect(() => { setMobileView(stage === 'GENERATION' ? 'media' : 'content') }, [stage])
+  useEffect(() => { setVideoSettings(DEFAULT_VIDEO_SETTINGS) }, [projectId, selectedShot?.id])
 
   /** 镜头变化时回到内容顶部，只横向滚动镜头条以露出选中项。 */
   useEffect(() => {
@@ -325,13 +339,16 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
           </div>
         </header>
         <ShotDetailsFields shot={editing ? form : selectedShot} chapters={chapters}
-          editing={editing} saving={saving} onChange={update} />
+          editing={editing} saving={saving} onChange={update} accessToken={accessToken} projectId={projectId}
+          promptScope={promptScope} promptTarget={promptTarget} videoSettings={videoSettings} />
         {!editing && selectedShot && <StoryboardAssetImage key={selectedShot.id} shot={selectedShot}
           accessToken={accessToken} projectId={projectId} onAdopted={load} />}
       </form> : <div className="shot-detail-editor workbench-empty"><Film size={34} /><h2>让文字变成镜头</h2><p>选择章节生成分镜提案，或手动添加第一个镜头。</p><button type="button" className="workspace-primary" disabled={!project || saving} onClick={create}><Plus size={14} />新增镜头</button></div>}
       <aside className="shot-media-preview" ref={mediaPreview} aria-label="镜头视频" data-active={stage === 'GENERATION'}>
         <StoryboardMediaPreview key={selectedShot?.id} accessToken={accessToken}
-          projectId={projectId} shot={selectedShot} loading={loading} prompt={shotVideoPrompt(selectedShot)} unsavedShot={editing && dirty} />
+          projectId={projectId} shot={selectedShot} loading={loading} prompt={shotVideoPrompt(selectedShot)}
+          unsavedShot={editing && dirty} videoSettings={videoSettings}
+          onVideoSettingsChange={(patch) => setVideoSettings((settings) => ({ ...settings, ...patch }))} />
       </aside>
       <section className="shot-filmstrip" aria-label="镜头条">
         <header>
@@ -370,10 +387,13 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
 }
 
 /** 阅读和编辑共用字段位置，编辑控件只替换各字段的正文。 */
-function ShotDetailsFields({ shot, chapters, editing, saving, onChange }) {
+function ShotDetailsFields({ shot, chapters, editing, saving, onChange, accessToken, projectId, promptScope, promptTarget,
+  videoSettings }) {
   const chapter = chapters.find((item) => String(item.id) === String(shot.chapterId))
   const chapterName = chapter?.title || (shot.chapterId ? '—' : '未归属章节')
   const status = SHOT_STATUS_LABELS[shot.status] || shot.status
+  const { seconds, aspectRatio } = videoSettings
+  const validVideoSeconds = Number.isInteger(seconds) && seconds >= VIDEO_SECONDS_RANGE.min && seconds <= VIDEO_SECONDS_RANGE.max
   return <fieldset className="shot-reading" disabled={saving}>
     <dl className="shot-reading-meta">
       <div>
@@ -406,18 +426,29 @@ function ShotDetailsFields({ shot, chapters, editing, saving, onChange }) {
         </dd>
       </div>
     </dl>
-    <dl className="shot-reading-text">{SHOT_TEXT_FIELDS.map(([field, label, max, Icon]) => {
+    <dl className="shot-reading-text">{SHOT_TEXT_FIELDS.map(([field, label, max, Icon, draftField]) => {
       const value = field === 'videoPrompt' ? shotVideoPrompt(shot) : shot[field] || ''
-      return <div key={field}>
-        <dt><Icon size={16} aria-hidden="true" />{label}</dt>
-        <dd className={editing ? 'shot-inline-text' : value ? undefined : 'shot-reading-empty'}>
-          {editing ? <>
-            <span className="shot-inline-text-mirror" aria-hidden="true">{value || '—'}{'\u200b'}</span>
-            <textarea className="shot-inline-text-input" rows={1} aria-label={label} maxLength={max}
-              placeholder="—" value={value} onChange={(event) => onChange(field, event.target.value)} />
-          </> : value || '—'}
-        </dd>
-      </div>
+      const request = promptTarget && { ...promptTarget, field: draftField }
+      let unavailableReason
+      if (request && draftField === PROMPT_DRAFT_FIELD.VIDEO_PROMPT) {
+        request.shot = { ...request.shot, seconds, aspectRatio }
+        if (!validVideoSeconds) unavailableReason = `请将视频时长设为 ${VIDEO_SECONDS_RANGE.min}–${VIDEO_SECONDS_RANGE.max} 秒的整数`
+      }
+      return <PromptDraftControl key={`${promptScope}:${editing}:${field}`} accessToken={accessToken} projectId={projectId}
+        request={request} label={label} value={value} disabled={saving} unavailableReason={unavailableReason}
+        onApply={(candidate) => onChange(field, candidate)}>
+        {(trigger, feedback) => <div>
+          <dt><Icon size={16} aria-hidden="true" />{label}{trigger}</dt>
+          <dd className={editing ? 'shot-inline-text' : value ? undefined : 'shot-reading-empty'}>
+            {editing ? <>
+              <span className="shot-inline-text-mirror" aria-hidden="true">{value || '—'}{'\u200b'}</span>
+              <textarea className="shot-inline-text-input" rows={1} aria-label={label} maxLength={max}
+                placeholder="—" value={value} onChange={(event) => onChange(field, event.target.value)} />
+            </> : value || '—'}
+          </dd>
+          {feedback && <dd>{feedback}</dd>}
+        </div>}
+      </PromptDraftControl>
     })}</dl>
   </fieldset>
 }

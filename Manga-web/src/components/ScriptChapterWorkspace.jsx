@@ -167,6 +167,7 @@ export default function ScriptChapterWorkspace({ chapter, project, projectId, ac
     </aside>
     {detailGroup && <ScriptAssetDrawer key={detail.imageId || detail.groupId} asset={detailAsset} group={detailGroup}
       image={detailImage} assets={items} modelOptions={modelOptions} modelError={modelError}
+      accessToken={accessToken} projectId={projectId} chapterId={chapter.id}
       onSave={(assetId, visualId, payload) => saveAssetVisual(accessToken, projectId, assetId, visualId, payload)}
       onBaseline={updatePrimary} onGenerate={startGeneration}
       onClose={(savedAssetId, run) => {

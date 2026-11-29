@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createManualRun } from '../api/creativeRunApi'
 import { listImageGenerationOptions, listVideoGenerationOptions } from '../api/generationApi'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '../constants/creative'
-import { IMAGE_PROMPT_MAX_LENGTH, IMAGE_SIZES } from '../constants/generation'
+import { DEFAULT_VIDEO_SETTINGS, IMAGE_PROMPT_MAX_LENGTH, IMAGE_SIZES, VIDEO_SECONDS_RANGE } from '../constants/generation'
 import WorkspaceSelect from './WorkspaceSelect'
 import { openCreativeTask } from './creativeTaskEvents'
 import { imageProposalInstruction } from './changeSetPreview'
@@ -11,10 +11,10 @@ import './generation.css'
 /** 镜头生成表单按媒体类型只列出对应用户配置，所有提交先审批。 */
 export default function ImageGenerationPanel({
   accessToken, projectId, shots = [], selectedShot, mediaType = 'IMAGE', promptOverride, unsavedShot = false,
+  videoSettings = DEFAULT_VIDEO_SETTINGS, onVideoSettingsChange,
 }) {
   const video = mediaType === 'VIDEO'
-  const [seconds, setSeconds] = useState(5)
-  const [aspectRatio, setAspectRatio] = useState('16:9')
+  const { seconds, aspectRatio } = videoSettings
   const [options, setOptions] = useState([])
   const [optionKey, setOptionKey] = useState('')
   const [shotId, setShotId] = useState('')
@@ -78,14 +78,14 @@ export default function ImageGenerationPanel({
       {video ? <>
         <div className="image-generation-field">
           <span>画幅：</span>
-          <WorkspaceSelect label="画幅" value={aspectRatio} onChange={setAspectRatio}
+          <WorkspaceSelect label="画幅" value={aspectRatio} onChange={(value) => onVideoSettingsChange({ aspectRatio: value })}
             options={['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((ratio) => ({ value: ratio, label: ratio }))} />
         </div>
         <label className="image-generation-field">
           <span>时长：</span>
           <span className="image-generation-duration">
-            <input type="number" aria-label="时长（秒）" required min={4} max={12} value={seconds}
-              onChange={(event) => setSeconds(Number(event.target.value))} />
+            <input type="number" aria-label="时长（秒）" required min={VIDEO_SECONDS_RANGE.min} max={VIDEO_SECONDS_RANGE.max} value={seconds}
+              onChange={(event) => onVideoSettingsChange({ seconds: Number(event.target.value) })} />
             <span>秒</span>
           </span>
         </label>

@@ -13,7 +13,7 @@ public record RunAcceptedEventPayload(
         CreativeRunTriggerSource triggerSource,
         /** Run 需要完成的业务操作。 */
         CreativeOperationType operationType,
-        /** 原始用户指令；消息可独立从事件重建，不读取执行上下文。 */
+        /** 原始用户指令；专用字段草稿的内部素材不进入事件。 */
         String instruction
 ) {
 }

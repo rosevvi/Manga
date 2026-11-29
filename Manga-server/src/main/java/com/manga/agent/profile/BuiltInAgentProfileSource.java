@@ -16,6 +16,7 @@ import com.manga.agent.collaboration.CollaborationMessages;
 import com.manga.agent.collaboration.StepResultKind;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 从受版本控制的资源构建平台内置 Agent Profile。
@@ -23,6 +24,7 @@ import java.util.Objects;
 @Component
 public class BuiltInAgentProfileSource implements AgentProfileSource {
 
+    private static final String PROMPT_DESIGNER_RESOURCE = "classpath:agent/profiles/prompt-designer-system.md";
     private final Map<AgentProfileKey, AgentProfile> profiles;
 
     /** 加载系统提示词并建立不可变 Profile 索引。 */
@@ -54,6 +56,10 @@ public class BuiltInAgentProfileSource implements AgentProfileSource {
                 "识别导入章节中的角色、场景和道具，并将其加入项目和章节。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/chapter-asset-extractor.md"),
                 CapabilityName.chapterAssetCapabilities(), AgentPermissionPolicy.AUTOMATION, properties.scriptParserMaxTurns()));
+        register(indexed, new AgentProfile(AgentProfileKey.PROMPT_DESIGNER, 1, "提示词设计师",
+                "根据项目和当前表单的创作素材，生成单个字段的候选草稿。",
+                readPrompt(resourceLoader, PROMPT_DESIGNER_RESOURCE), Set.of(),
+                AgentPermissionPolicy.READ_ONLY, AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS));
         registerWorker(indexed, AgentProfileKey.SCRIPT_WRITER, "剧本编剧", StepResultKind.SCRIPT_DRAFT, collaboration);
         registerWorker(indexed, AgentProfileKey.STORYBOARD_DIRECTOR, "分镜导演", StepResultKind.STORYBOARD_DRAFT, collaboration);
         registerWorker(indexed, AgentProfileKey.CONTINUITY_REVIEWER, "连续性评审师", StepResultKind.REVIEW, collaboration);

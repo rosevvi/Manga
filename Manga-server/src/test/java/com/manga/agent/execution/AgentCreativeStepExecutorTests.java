@@ -9,6 +9,7 @@ import com.manga.agent.blueprint.AgentBlueprintCodec;
 import com.manga.agent.blueprint.AgentKernelKey;
 import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.changeset.ChangeSetApprovalService;
+import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.changeset.ChangeSetConstants;
 import com.manga.agent.config.CreativeExecutionProperties;
 import com.manga.agent.config.CreativeJournalProperties;
@@ -26,11 +27,14 @@ import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.domain.CreativeToolStatus;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.profile.AgentProfileKey;
+import com.manga.agent.profile.AgentProfileContracts;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
+import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultStartEvent;
 import io.agentscope.core.message.ToolResultState;
+import jakarta.validation.Validator;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.scheduling.TaskScheduler;
@@ -51,6 +55,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.inOrder;
@@ -110,7 +115,7 @@ class AgentCreativeStepExecutorTests {
                 mock(CreativeProgressMetrics.class),
                 scheduler,
                 Schedulers.immediate(), streamTimer,
-                objectMapper, approvals, mock(CreativeDelegationService.class), graph,
+                objectMapper, new ChangeSetCodec(objectMapper, mock(Validator.class)), approvals, mock(CreativeDelegationService.class), graph,
                 mock(CreativeStepResultService.class), budgets, mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class));
 
         executor.execute(claimed);
@@ -130,6 +135,44 @@ class AgentCreativeStepExecutorTests {
         order.verify(budgets).reserve(claimed, blueprint);
         order.verify(lifecycleService).complete(claimed, "{\"content\":\"第一段第二段\"}");
         order.verify(scheduledFuture).cancel(false);
+    }
+
+    @Test
+    void shouldPersistOnlyTheValidatedPromptDraftWithoutJournalingModelText() throws Exception {
+        AgentBlueprintCodec blueprintCodec = mock(AgentBlueprintCodec.class);
+        MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
+        CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
+        TaskScheduler scheduler = mock(TaskScheduler.class);
+        doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleAtFixedRate(
+                any(Runnable.class), any(Instant.class), eq(STEP_LEASE.dividedBy(3)));
+        AgentBlueprint blueprint = new AgentBlueprint(new AgentKernelKey("kernel-1"), AgentProfileKey.PROMPT_DESIGNER,
+                1L, null, "生成单字段草稿", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
+                AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
+        String snapshot = """
+                {"context":{"field":"VIDEO_PROMPT","shot":{"content":"窗边的烛火熄灭","dialogue":"走吧","soundEffect":"雨声"}}}
+                """;
+        ClaimedCreativeStep claim = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
+                snapshot, CreativeOperationType.GENERATE_PROMPT_DRAFT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
+        when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
+        when(lifecycle.canContinue(claim)).thenReturn(true);
+        ArgumentCaptor<String> instruction = ArgumentCaptor.forClass(String.class);
+        when(invoker.invoke(eq(blueprint), any(), instruction.capture())).thenReturn(Flux.just(
+                new ThinkingBlockDeltaEvent("reply", "analysis", "不进入事件或结果的供应商分析"),
+                new TextBlockDeltaEvent("reply", "body", "{\"value\":\""),
+                new TextBlockDeltaEvent("reply", "body", "雨声中烛火熄灭，主角轻声说：走吧。\"}")).cast(AgentEvent.class));
+        AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
+                blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
+                mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
+                new ChangeSetCodec(objectMapper, mock(Validator.class)), mock(ChangeSetApprovalService.class),
+                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
+                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class));
+
+        executor.execute(claim);
+
+        assertThat(instruction.getValue()).contains("窗边的烛火熄灭", "走吧", "雨声");
+        verify(lifecycle).complete(claim, "{\"content\":\"雨声中烛火熄灭，主角轻声说：走吧。\"}");
+        verify(lifecycle, never()).appendText(any(), any(), any(), any(), any());
+        verify(lifecycle, never()).appendDelta(any(), any());
     }
 
     /** 构造测试用且指纹稳定的最小 Blueprint。 */

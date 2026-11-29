@@ -23,7 +23,9 @@ public enum CreativeOperationType {
     /** 为单个镜头提交视频提案。 */
     GENERATE_SHOT_VIDEO,
     /** 为项目资产图片项发起生成提案。 */
-    GENERATE_ASSET_IMAGE;
+    GENERATE_ASSET_IMAGE,
+    /** 为创作表单生成单个文本字段的候选内容。 */
+    GENERATE_PROMPT_DRAFT;
 
     /** 页面已经提供结构化参数的操作，无需创建 Agent 会话。 */
     public boolean usesManualMediaProposal() {

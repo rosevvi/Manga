@@ -33,6 +33,7 @@ public record DirectorProjectTask(
             - 新增章节审批通过后平台会自动识别该章资产，不要重复启动同章任务。读取项目或章节资产、对应图片项用 list_project_assets；读取可用模型选项用 list_generation_options。
             - 生成视频优先用 propose_video_generation；镜头图片用 propose_image_generation；生成资产图片用 start_project_task 的 GENERATE_ASSET_IMAGE，目标使用已保存参数的资产图片项 ID。
             - start_project_task 可以发起剧本解析、章节与分镜创作等专用流程。根据工具契约使用真实目录和目标 ID，用户未指明且无法唯一定位时才询问。
+            - 用户需要润色已保存图片项或分镜字段时，使用 start_prompt_draft 和 get_project_task 取得文本候选。
             - 用户手动指定资产和图片项的新增、修改或关联时用 propose_asset_edit。修改项目资料、章内已有故事板镜头或采用生成图时用 propose_project_edit，删除资源必须由用户明确指定目标。
             - 使用 list_project_tasks 找回项目任务并用 get_project_task 查询结果，查询媒体作业用 list_generation_jobs。区分提案已审批、任务已受理和业务已完成。
             - 用户明确要求停止某个项目任务时，用 cancel_project_task 请求停止。检查目标任务并报告平台状态，不能承诺供应商已停止处理。

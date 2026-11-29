@@ -77,7 +77,17 @@ public class AgentBlueprintCompiler {
         AgentExecutionPolicy policy = profile.executionPolicy();
         boolean chapterImport = request.profileKey() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR
                 && request.profileId() == null && profile.key() == request.profileKey();
-        if (!sandbox && !chapterImport && !AgentProfilePolicySupport.rootSelectable(profile)) throw new BusinessException(AgentProfileResponseCode.UNAVAILABLE);
+        boolean fieldDraft = request.profileKey() == AgentProfileKey.PROMPT_DESIGNER;
+        boolean promptDesigner = profile.key() == AgentProfileKey.PROMPT_DESIGNER;
+        if ((fieldDraft || promptDesigner) && (!fieldDraft || !promptDesigner || sandbox
+                || Objects.nonNull(request.profileId()) || Objects.nonNull(request.modelConfigId())
+                || turns != AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS
+                || !profile.allowedCapabilities().isEmpty())) {
+            throw new BusinessException(AgentProfileResponseCode.INVALID);
+        }
+        if (!sandbox && !chapterImport && !fieldDraft && !AgentProfilePolicySupport.rootSelectable(profile)) {
+            throw new BusinessException(AgentProfileResponseCode.UNAVAILABLE);
+        }
         if (Objects.nonNull(policy) && policy.model().selection() == AgentModelSelection.USER_DEFAULT
                 && Objects.nonNull(request.modelConfigId())) throw new BusinessException(AgentProfileResponseCode.INVALID);
         ModelSnapshot model = modelSnapshot(requireModelConfig(request));

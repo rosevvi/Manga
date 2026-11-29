@@ -7,6 +7,7 @@ import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceType;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.domain.CreativeStepStatus;
+import com.manga.agent.prompt.PromptDraftService;
 import com.manga.common.exception.BusinessException;
 import com.manga.entity.CreativeRun;
 import com.manga.entity.CreativeStep;
@@ -40,7 +41,7 @@ class DirectorProjectTaskServiceTests {
     @SuppressWarnings("unchecked")
     private final ObjectProvider<RunAdmissionService> admissionProvider = mock(ObjectProvider.class);
     private final DirectorProjectTaskService service = new DirectorProjectTaskService(runs, steps,
-            mock(ChangeSetCodec.class), cancellation, admissionProvider);
+            mock(ChangeSetCodec.class), cancellation, mock(PromptDraftService.class), admissionProvider);
 
     @Test
     void launchesOwnedTargetWithStableRequestIdOnReplay() {

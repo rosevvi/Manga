@@ -31,6 +31,7 @@ export const CREATIVE_TOOL_LABEL = Object.freeze({
   /** 提交持久化多 Agent 子图。 */ delegate_creative_plan: '安排协作计划',
   /** 从已完成的 Worker 读取有界结果。 */ read_delegated_result: '读取协作结果',
   /** 读取当前启用的发布配置目录。 */ list_agent_profiles: '选择专业 Agent',
+  /** 按字段生成可应用的文本草稿。 */ start_prompt_draft: '生成提示词草稿',
 })
 
 /** Creative Run 的业务操作，与后端 CreativeOperationType 对齐。 */
@@ -41,6 +42,7 @@ export const CREATIVE_OPERATION = Object.freeze({
   /** 单镜头图片提案及作业。 */ GENERATE_SHOT_IMAGE: 'GENERATE_SHOT_IMAGE',
   /** 单镜头视频提案及作业。 */ GENERATE_SHOT_VIDEO: 'GENERATE_SHOT_VIDEO',
   /** 项目资产图提案及作业。 */ GENERATE_ASSET_IMAGE: 'GENERATE_ASSET_IMAGE',
+  /** 图片提示词和分镜字段草稿。 */ GENERATE_PROMPT_DRAFT: 'GENERATE_PROMPT_DRAFT',
 })
 /** 请求使用的最高能力权限；提案权限始终不能自动批准。 */
 export const CREATIVE_PERMISSION = Object.freeze({ READ_ONLY: 'READ_ONLY', PROPOSE_CHANGES: 'PROPOSE_CHANGES', AUTOMATION: 'AUTOMATION' })

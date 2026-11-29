@@ -3,14 +3,36 @@ import { createRoot } from 'react-dom/client'
 import CreativeRunDetails, { ConversationTurnHistory } from '../../src/components/CreativeRunDetails'
 import { ConversationUserTurn } from '../../src/components/ConversationTurns'
 import ConversationViewport from '../../src/components/ConversationViewport'
+import ScriptAssetDrawer from '../../src/components/ScriptAssetDrawer'
+import StoryboardModule from '../../src/components/StoryboardModule'
+import { WorkspaceConfirmProvider } from '../../src/components/WorkspaceConfirmDialog'
+import { chapterAssetView } from '../../src/components/scriptChapterAssetImages'
+import { CHAPTER_ASSET_CATEGORY } from '../../src/constants/project'
+import { LanguageProvider } from '../../src/i18n/LanguageContext'
 import '../../src/styles.css'
 import '../../src/components/creative-workbench.css'
+import '../../src/components/script-chapter-workspace.css'
+
+/** Mount the production editors with a scoped project and a saved visual or shot. */
+function PromptDraftPreview({ image }) {
+  const asset = chapterAssetView({ id: 11, fields: { displayName: '清虚道长' },
+    visuals: [{ id: 21, visualKind: 'FRONT', displayName: '正面', prompt: '已有设定词',
+      imageWidth: 1536, imageHeight: 1024, referenceVisualIds: [22] },
+    { id: 22, visualKind: 'SIDE', displayName: '侧面', previewUrl: '/fixture.png' }],
+  }, CHAPTER_ASSET_CATEGORY.CHARACTER)
+  return <LanguageProvider><WorkspaceConfirmProvider>
+    {image ? <ScriptAssetDrawer asset={asset} group={asset.groups[0]} image={asset.groups[0].images[0]}
+      assets={[asset]} modelOptions={[]} accessToken="fixture-token" projectId={1} chapterId={5} />
+      : <StoryboardModule accessToken="fixture-token" projectId={1} stage="STORYBOARD" />}
+  </WorkspaceConfirmProvider></LanguageProvider>
+}
 
 /** 只由隔离浏览器测试加载，所有 API 指向测试进程的假服务。 */
 function Preview() {
   const params = new URLSearchParams(location.search)
   const runId = params.get('run') || 'stream-run'
   const view = params.get('view')
+  if (view === 'image-prompt-draft' || view === 'shot-prompt-draft') return <PromptDraftPreview image={view === 'image-prompt-draft'} />
   const conversation = view === 'conversation' || view === 'history'
   return <div className="task-center" style={{ position: 'relative', width: '100%', height: '100vh', inset: 'auto', borderRadius: 0 }}>
     <ConversationViewport enabled={conversation} conversationKey={runId}>

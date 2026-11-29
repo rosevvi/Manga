@@ -41,7 +41,8 @@ public class DynamicAgentBlueprintFactory {
 
     /** 对业务原因与 Prompt 做审计筛查，冻结父模型和有效白名单。 */
     public AgentBlueprint freeze(DynamicAgentRequest request, AgentBlueprint parent, DynamicAgentRunBudget budget) {
-        if (request.role() == AgentProfileKey.MANGA_DIRECTOR || !CapabilityName.phaseTwoReadOnlyCapabilities().containsAll(request.capabilities())
+        if (request.role() == AgentProfileKey.MANGA_DIRECTOR || request.role() == AgentProfileKey.PROMPT_DESIGNER
+                || !CapabilityName.phaseTwoReadOnlyCapabilities().containsAll(request.capabilities())
                 || UNSAFE.matcher(request.systemPrompt() + "\n" + request.reason()).find()) {
             throw new AgentRuntimeException(CreativeErrorCode.PERMISSION_DENIED, DynamicAgentMessages.REJECTED);
         }

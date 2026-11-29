@@ -6,7 +6,7 @@ import { getAiProviderConfigs } from '../api/aiProviderApi'
 import { getCreativeConversationHistory } from '../api/creativeConversationApi'
 import { cancelCreativeRun } from '../api/creativeRunApi'
 import { AGENT_VERSION_STATUS, AGENT_AUDIT_PAGE_SIZE, AGENT_ROLE_LABEL, IMPORT_ASSET_TOOLS, AGENT_MODEL_SELECTION_LABEL,
-  AGENT_BUDGET_LABEL, AGENT_ACTION_LABEL, newAgentDefinition } from '../constants/agentProfile'
+  AGENT_BUDGET_LABEL, AGENT_ACTION_LABEL, PROMPT_DESIGNER_ROLE, newAgentDefinition } from '../constants/agentProfile'
 import { APPROVAL_POLL_MS } from '../constants/changeSet'
 import { compareAgentDefinitions } from './agentProfileComparison'
 import CreativeRunGraph from './CreativeRunGraph'
@@ -43,6 +43,8 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }) {
   const [notice, setNotice] = useState('')
   const scope = useRef(0)
   const canEdit = creating || version?.status === AGENT_VERSION_STATUS.DRAFT
+  const isPromptDesigner = definition.role === PROMPT_DESIGNER_ROLE
+  const isAssetExtractor = definition.role === 'chapter_asset_extractor'
 
   useEffect(() => {
     let stopped = false
@@ -171,24 +173,25 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }) {
             <div className="agent-admin-fields">
               <label>名称<input required maxLength={120} value={definition.displayName} onChange={(event) => update('displayName', event.target.value)} /></label>
               <label>固定角色族<select value={definition.role} disabled={detail?.profile.builtIn && !creating} onChange={(event) => { const role = event.target.value; update('role', role); update('permissionPolicy', 'READ_ONLY'); update('capabilities', newAgentDefinition().capabilities); if (role === 'manga_director' && definition.model.selection === 'INHERIT_PARENT') update('model', { ...definition.model, selection: 'USER_SELECTABLE' }) }}>
-                {Object.entries(AGENT_ROLE_LABEL).filter(([value]) => value !== 'chapter_asset_extractor' || definition.role === value).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-              <label>业务权限<select disabled={definition.role === 'chapter_asset_extractor'} value={definition.permissionPolicy} onChange={(event) => { const policy = event.target.value; update('permissionPolicy', policy); if (policy === 'READ_ONLY') update('capabilities', definition.capabilities.filter((name) => options.find((item) => item.name === name)?.requiredPermission === 'READ_ONLY')) }}>
-                <option value="READ_ONLY">只读</option>{definition.role === 'chapter_asset_extractor' && <option value="AUTOMATION">自动登记章节资产</option>}{definition.role === 'manga_director' && <option value="PROPOSE_CHANGES">可提交审批提案</option>}</select></label>
-              <label>推理轮数上限<input required type="number" min="1" max="32" value={definition.maxTurns} onChange={(event) => update('maxTurns', Number(event.target.value))} /></label>
+                {Object.entries(AGENT_ROLE_LABEL).filter(([value]) => (value !== 'chapter_asset_extractor' && value !== PROMPT_DESIGNER_ROLE)
+                  || definition.role === value).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+              <label>业务权限<select disabled={isAssetExtractor || isPromptDesigner} value={definition.permissionPolicy} onChange={(event) => { const policy = event.target.value; update('permissionPolicy', policy); if (policy === 'READ_ONLY') update('capabilities', definition.capabilities.filter((name) => options.find((item) => item.name === name)?.requiredPermission === 'READ_ONLY')) }}>
+                <option value="READ_ONLY">只读</option>{isAssetExtractor && <option value="AUTOMATION">自动登记章节资产</option>}{definition.role === 'manga_director' && <option value="PROPOSE_CHANGES">可提交审批提案</option>}</select></label>
+              <label>推理轮数上限<input required disabled={isPromptDesigner} type="number" min="1" max="32" value={definition.maxTurns} onChange={(event) => update('maxTurns', Number(event.target.value))} /></label>
             </div>
             <label>职责说明<textarea required rows="2" maxLength={2000} value={definition.description} onChange={(event) => update('description', event.target.value)} /></label>
             <label>系统提示词<textarea required rows="10" maxLength={24000} value={definition.systemPrompt} onChange={(event) => update('systemPrompt', event.target.value)} /></label>
-            <section><h3>能力白名单</h3><div className="agent-capabilities">{options.filter((item) => IMPORT_ASSET_TOOLS.has(item.name) ? definition.role === 'chapter_asset_extractor' :
-              definition.role !== 'chapter_asset_extractor' && (definition.role === 'manga_director' || newAgentDefinition().capabilities.includes(item.name) || item.name === 'list_storyboard_shots'))
-              .map((item) => <label key={item.name}><input type="checkbox" disabled={definition.role === 'chapter_asset_extractor'} checked={definition.capabilities.includes(item.name)} onChange={(event) => update('capabilities', event.target.checked ? [...definition.capabilities, item.name] : definition.capabilities.filter((name) => name !== item.name))} /><span>{item.name}<small>{item.description}</small></span></label>)}</div></section>
-            <section><h3>模型策略</h3><label>选择方式<select disabled={definition.role === 'chapter_asset_extractor'} value={definition.model.selection} onChange={(event) => update('model', { ...definition.model, selection: event.target.value })}>
+            {!isPromptDesigner && <section><h3>能力白名单</h3><div className="agent-capabilities">{options.filter((item) => IMPORT_ASSET_TOOLS.has(item.name) ? isAssetExtractor :
+              !isAssetExtractor && (definition.role === 'manga_director' || newAgentDefinition().capabilities.includes(item.name) || item.name === 'list_storyboard_shots'))
+              .map((item) => <label key={item.name}><input type="checkbox" disabled={isAssetExtractor} checked={definition.capabilities.includes(item.name)} onChange={(event) => update('capabilities', event.target.checked ? [...definition.capabilities, item.name] : definition.capabilities.filter((name) => name !== item.name))} /><span>{item.name}<small>{item.description}</small></span></label>)}</div></section>}
+            <section><h3>模型策略</h3><label>选择方式<select disabled={isAssetExtractor || isPromptDesigner} value={definition.model.selection} onChange={(event) => update('model', { ...definition.model, selection: event.target.value })}>
               {Object.entries(AGENT_MODEL_SELECTION_LABEL).filter(([value]) => definition.role !== 'manga_director' || value !== 'INHERIT_PARENT').map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <div className="agent-capabilities">{providers.map((provider) => <label key={provider}><input type="checkbox" checked={definition.model.providers.includes(provider)} onChange={(event) => update('model', { ...definition.model,
                 providers: event.target.checked ? [...definition.model.providers, provider] : definition.model.providers.filter((value) => value !== provider) })} />{provider}</label>)}</div>
               <small>不勾选表示允许平台已接入的全部对话协议。Worker 使用父模型，并继续检查白名单。</small>
               <label>允许的模型名称（逗号分隔，留空不限）<input value={modelNamesText} onChange={(event) => { setModelNamesText(event.target.value); update('model', { ...definition.model, models: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) }) }} /></label>
             </section>
-            <section><h3>预算上限</h3><div className="agent-admin-fields">{Object.entries(AGENT_BUDGET_LABEL).map(([field, label]) => <label key={field}>{label}<input required type="number" min={field === 'maxRepairRounds' ? 0 : 1} value={definition.budget[field]} onChange={(event) => update('budget', { ...definition.budget, [field]: Number(event.target.value) })} /></label>)}</div></section>
+            <section><h3>预算上限</h3><div className="agent-admin-fields">{Object.entries(AGENT_BUDGET_LABEL).map(([field, label]) => <label key={field}>{label}<input required disabled={isPromptDesigner} type="number" min={field === 'maxRepairRounds' ? 0 : 1} value={definition.budget[field]} onChange={(event) => update('budget', { ...definition.budget, [field]: Number(event.target.value) })} /></label>)}</div></section>
             {canEdit && <button className="workspace-primary" type="submit">保存草稿</button>}
           </fieldset>
         </form>}
@@ -201,7 +204,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }) {
           <section><h3>版本比较</h3><label>与此历史版本比较<select value={compareNumber} onChange={(event) => setCompareNumber(event.target.value)}><option value="">选择基准版本</option>{detail?.versions.map((item) => <option key={item.version} value={item.version}>v{item.version}</option>)}</select></label>
             {comparison && !diffs.length && <p>定义内容一致。</p>}{diffs.map((diff) => <article key={diff.key}><h4>{diff.label}</h4><div className="agent-diff"><pre aria-label="原版本">{diff.before}</pre><pre aria-label="当前版本">{diff.after}</pre></div></article>)}
           </section>
-          <section><h3>只读测试</h3><p>预览只编译，不调用模型。“启动模型测试”会调用你已配置的模型，推理轮数受版本和平台测试预算限制；不开放提案、委派或媒体生成。</p>
+          {!isPromptDesigner && <section><h3>只读测试</h3><p>预览只编译，不调用模型。“启动模型测试”会调用你已配置的模型，推理轮数受版本和平台测试预算限制；不开放提案、委派或媒体生成。</p>
             <div className="agent-admin-fields"><label>测试项目<select value={testProject} disabled={busy} onChange={(event) => { setTestProject(event.target.value); setPreview(null) }}><option value="">不绑定项目</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
               <label>你的文本模型配置<select value={testModel} disabled={busy} onChange={(event) => { setTestModel(event.target.value); setPreview(null) }}><option value="">使用默认文本模型</option>{models.filter((model) => model.enabled && model.modelType === 'TEXT').map((model) => <option key={model.id} value={model.id}>{model.name} · {model.defaultModel}</option>)}</select></label></div>
             <label>测试问题<textarea rows="3" maxLength={12000} value={testInstruction} disabled={busy} onChange={(event) => setTestInstruction(event.target.value)} /></label>
@@ -211,7 +214,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }) {
             {testRun && <div><p>Run：{testRun.runId}</p>{testActive && <button className="workspace-secondary" type="button" disabled={busy} onClick={() => perform(() => cancelCreativeRun(accessToken, testRun.runId), '已请求停止测试。')}>停止测试</button>}
               {testMessages.filter((message) => message.role === 'ASSISTANT').map((message) => <article key={message.projectionKey}><p>{message.content || '正在执行…'}</p><small>{message.status}</small></article>)}
               <CreativeRunGraph accessToken={accessToken} runId={testRun.runId} /></div>}
-          </section>
+          </section>}
           <section><h3>操作审计</h3><table><thead><tr><th>操作</th><th>版本</th><th>发布指针</th><th>操作者</th><th>时间与说明</th></tr></thead><tbody>{audits.map((audit) => <tr key={audit.id}><td>{AGENT_ACTION_LABEL[audit.action] || audit.action}</td><td>{audit.version || '—'}</td><td>{audit.previousActiveVersion || '—'} → {audit.activeVersion || '—'}</td><td>{audit.actor}</td><td>{audit.at}<br />{audit.comment}</td></tr>)}</tbody></table>
             {moreAudits && <button className="workspace-secondary" type="button" disabled={busy} onClick={() => perform(async () => { const page = await getAgentAudits(accessToken, key, audits.at(-1)?.id); setAudits((current) => [...current, ...page]); setMoreAudits(page.length === AGENT_AUDIT_PAGE_SIZE) }, '已加载审计记录。')}>更早记录</button>}
           </section>

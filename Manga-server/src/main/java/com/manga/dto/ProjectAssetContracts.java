@@ -17,6 +17,8 @@ public final class ProjectAssetContracts {
     private ProjectAssetContracts() {}
 
     public static final int MAX_REFERENCES = 16;
+    public static final int IMAGE_PROMPT_MAX_LENGTH = 500;
+    public static final int IMAGE_NEGATIVE_PROMPT_MAX_LENGTH = 300;
 
     public record Fields(
             @NotBlank @Size(max = 120) String displayName,
@@ -39,7 +41,7 @@ public final class ProjectAssetContracts {
 
     public record SaveVisual(
             @NotNull AssetVisualKind visualKind, @Size(max = 120) String displayName,
-            @Size(max = 500) String prompt, @Size(max = 300) String negativePrompt,
+            @Size(max = IMAGE_PROMPT_MAX_LENGTH) String prompt, @Size(max = IMAGE_NEGATIVE_PROMPT_MAX_LENGTH) String negativePrompt,
             @Positive Integer imageWidth, @Positive Integer imageHeight,
             GenerationProviderKey provider, @Positive Long modelConfigId, @Size(max = 100) String modelName,
             @Size(max = MAX_REFERENCES) List<@NotNull @Positive Long> referenceVisualIds) {}

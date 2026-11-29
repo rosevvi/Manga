@@ -17,6 +17,8 @@ public enum AgentOperationBinding {
     SCRIPT_PARSE(CreativeOperationType.PARSE_SCRIPT, AgentProfileKey.SCRIPT_PARSER, CreativeResourceType.SCRIPT),
     /** 导入和手动重试共用同一个章节目标。 */
     CHAPTER_ASSETS(CreativeOperationType.EXTRACT_CHAPTER_ASSETS, AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, CreativeResourceType.CHAPTER),
+    /** 表单草稿从已校验的项目素材生成，无需业务工具权限。 */
+    PROMPT_DRAFT(CreativeOperationType.GENERATE_PROMPT_DRAFT, AgentProfileKey.PROMPT_DESIGNER, CreativeResourceType.PROJECT),
     /** 手动为章节生成待审批分镜，不直接写镜头表。 */
     STORYBOARD_PROPOSAL(CreativeOperationType.GENERATE_CHAPTER_STORYBOARD, AgentProfileKey.MANGA_DIRECTOR, CreativeResourceType.CHAPTER),
     /** 手动创建章节提案；改写既有章节也可通过会话提出。 */

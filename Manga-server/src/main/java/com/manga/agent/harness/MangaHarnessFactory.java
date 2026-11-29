@@ -5,6 +5,7 @@ import com.manga.agent.blueprint.AgentBlueprintPreflight;
 import com.manga.agent.model.AgentModelFactory;
 import com.manga.agent.model.OwnedChatModel;
 import com.manga.agent.operations.MeteredModelFactory;
+import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.capability.AgentRuntimeContext;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.tool.Toolkit;
@@ -67,7 +68,7 @@ public class MangaHarnessFactory {
             OwnedChatModel model,
             Toolkit toolkit,
             AgentRuntimeContext context, InvocationActivity activity) {
-        return HarnessAgent.builder()
+        var builder = HarnessAgent.builder()
                 .agentId(blueprint.kernelKey().value())
                 .name(blueprint.profileId())
                 .description(AGENT_DESCRIPTION)
@@ -91,7 +92,11 @@ public class MangaHarnessFactory {
                 .disableDynamicSubagents()
                 .disableDynamicSkills()
                 .disableDefaultWorkspaceSkills()
-                .disableToolsConfig()
-                .build();
+                .disableToolsConfig();
+        if (blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER) {
+            // 字段草稿携带本次表单素材，不需要会话历史或额外的压缩调用。
+            builder.disableCompaction().disableSessionPersistence().enableAgentTracingLog(false);
+        }
+        return builder.build();
     }
 }

@@ -6,6 +6,7 @@ import com.manga.agent.api.CreativeApiConstants;
 import com.manga.agent.api.CreativeEventCursor;
 import com.manga.agent.api.CreativeManualRunPage;
 import com.manga.agent.api.CreativeRunResponse;
+import com.manga.agent.api.CreativeRuntimeResponseCode;
 import com.manga.agent.api.CreativeTimelinePage;
 import com.manga.agent.application.CreativeTimelineQueryService;
 import com.manga.agent.application.CancelCreativeRunCommand;
@@ -15,9 +16,11 @@ import com.manga.agent.application.CreativeRunQueryService;
 import com.manga.agent.application.CreativeRunStartResult;
 import com.manga.agent.application.CreativeRuntime;
 import com.manga.agent.application.StartCreativeRunCommand;
+import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.event.CreativeEventEnvelope;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.constant.OpenApiConstants;
+import com.manga.common.exception.BusinessException;
 import com.manga.common.security.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -90,6 +93,9 @@ public class CreativeRunController {
     @PostMapping
     public ResponseEntity<ApiResponse<CreativeRunResponse>> start(
             @Valid @RequestBody CreateCreativeRunRequest request) {
+        if (request.operationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT) {
+            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
+        }
         long userId = SecurityUtils.requireCurrentUserId();
         log.info("Creative Run requested userId={} requestId={} projectId={} triggerSource={} operationType={}",
                 userId, request.requestId(), request.projectId(), request.triggerSource(), request.operationType());

@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Copy, Image as ImageIcon, Plus, RotateCw, Star, UserRound, X } from 'lucide-react'
+import { PROMPT_DRAFT_FIELD } from '../api/promptDraftApi'
 import { useLanguage } from '../i18n/LanguageContext'
 import ChapterAssetImage from './ChapterAssetImage'
+import PromptDraftControl from './PromptDraftControl'
 import ScriptAssetReferencePicker from './ScriptAssetReferencePicker'
 import WorkspaceSelect from './WorkspaceSelect'
 import { CHAPTER_IMAGE_LIMITS, flattenChapterImageGroups } from './scriptChapterAssetImages'
@@ -14,7 +16,7 @@ const sizeLabel = (value) => {
 }
 
 /** 保存图片项设置，图片本身由生成任务成功后在原位置替换。 */
-export default function ScriptAssetDrawer({ asset, group, image, assets, modelOptions, modelError,
+export default function ScriptAssetDrawer({ asset, group, image, assets, modelOptions, modelError, accessToken, projectId, chapterId,
   onSave, onGenerate, onBaseline, onClose }) {
   const { locale } = useLanguage()
   const drawer = useRef(null)
@@ -45,6 +47,15 @@ export default function ScriptAssetDrawer({ asset, group, image, assets, modelOp
     || (!draft.model ? matchingModels.find((item) => item.configId) || matchingModels[0] : null)
   const sizes = selected?.sizes || []
   const size = sizes.includes(draft.size) ? draft.size : sizes[0]
+  const [imageWidth, imageHeight] = (size || draft.size).split('x').map(Number)
+  const promptScope = `${projectId}:${chapterId}:${owner.id}:${savedId ?? kind}`
+  const promptTarget = {
+    chapterId, assetId: owner.id, visualId: savedId ?? undefined,
+    image: {
+      visualKind: kind, prompt: draft.prompt, negativePrompt: draft.negativePrompt,
+      referenceVisualIds: draft.referenceVisualIds, width: imageWidth || undefined, height: imageHeight || undefined,
+    },
+  }
   const waiting = busy || image?.busy
   const generatedAt = image?.generatedAt
   const timeLabel = generatedAt ? new Date(generatedAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) : '—'
@@ -67,7 +78,6 @@ export default function ScriptAssetDrawer({ asset, group, image, assets, modelOp
     try {
       // If a configured model became unavailable, a draft save still preserves the selection.
       const model = selected || modelOptions.find((item) => modelKey(item) === draft.model)
-      const [imageWidth, imageHeight] = (size || draft.size).split('x').map(Number)
       const result = await onSave(owner.id, savedId, {
         visualKind: kind, displayName: draft.label, prompt: draft.prompt, negativePrompt: draft.negativePrompt,
         provider: model?.provider ?? image?.provider ?? null,
@@ -124,9 +134,11 @@ export default function ScriptAssetDrawer({ asset, group, image, assets, modelOp
           value={draft.label} placeholder={types.find((type) => type.value === kind)?.label}
           onChange={(event) => changeDraft({ label: event.target.value })} /></AssetField>
       </div>
-      <PromptField label="提示词" required value={draft.prompt} limit={CHAPTER_IMAGE_LIMITS.prompt} rows={4}
+      <PromptField key={`${promptScope}:prompt`} label="提示词" required value={draft.prompt} limit={CHAPTER_IMAGE_LIMITS.prompt} rows={4}
+        accessToken={accessToken} projectId={projectId} request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT }}
         disabled={waiting} onChange={(prompt) => changeDraft({ prompt })} />
-      <PromptField label="负面提示词" value={draft.negativePrompt} limit={CHAPTER_IMAGE_LIMITS.negativePrompt} rows={2}
+      <PromptField key={`${promptScope}:negative`} label="负面提示词" value={draft.negativePrompt} limit={CHAPTER_IMAGE_LIMITS.negativePrompt} rows={2}
+        accessToken={accessToken} projectId={projectId} request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT }}
         disabled={waiting} onChange={(negativePrompt) => changeDraft({ negativePrompt })} />
       <div className="script-asset-settings script-generation-settings">
         <AssetField label="尺寸 / 比例"><WorkspaceSelect label="尺寸 / 比例" value={size}
@@ -173,12 +185,20 @@ function AssetField({ label, children }) {
   return <div className="script-asset-field"><span>{label}</span><div>{children}</div></div>
 }
 
-function PromptField({ label, value, limit, rows, required, disabled, onChange }) {
-  return <label className="script-asset-prompt-field">
-    <span>{label}{required && <span className="script-asset-required" aria-hidden="true"> *</span>}
-      <small>{value.length} / {limit}</small>
-    </span>
-    <textarea value={value} rows={rows} maxLength={limit} required={required} disabled={disabled}
-      aria-label={label} onChange={(event) => onChange(event.target.value)} />
-  </label>
+/** Positive and negative directions have independent suggestions and input histories. */
+function PromptField({ label, value, limit, rows, required, disabled, onChange, accessToken, projectId, request }) {
+  const inputId = useId()
+  return <PromptDraftControl accessToken={accessToken} projectId={projectId} request={request} label={label}
+    value={value} disabled={disabled} onApply={onChange}>
+    {(trigger, feedback) => <div className="script-asset-prompt-field">
+      <span className="script-asset-prompt-heading">
+        <label htmlFor={inputId}>{label}{required && <span className="script-asset-required" aria-hidden="true"> *</span>}</label>
+        {trigger}
+        <small>{value.length} / {limit}</small>
+      </span>
+      <textarea id={inputId} value={value} rows={rows} maxLength={limit} required={required} disabled={disabled}
+        onChange={(event) => onChange(event.target.value)} />
+      {feedback}
+    </div>}
+  </PromptDraftControl>
 }

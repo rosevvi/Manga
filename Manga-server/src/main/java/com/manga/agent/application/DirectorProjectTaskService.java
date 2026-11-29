@@ -11,6 +11,8 @@ import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.execution.AgentStepResult;
 import com.manga.agent.generation.VideoGenerationChange;
+import com.manga.agent.prompt.PromptDraftRequest;
+import com.manga.agent.prompt.PromptDraftService;
 import com.manga.common.exception.BusinessException;
 import com.manga.entity.CreativeRun;
 import com.manga.entity.CreativeStep;
@@ -38,6 +40,7 @@ public class DirectorProjectTaskService {
     private final CreativeStepRepository steps;
     private final ChangeSetCodec codec;
     private final CreativeRunCancellationService cancellation;
+    private final PromptDraftService promptDrafts;
     // Blueprint 编译依赖工具注册，运行受理只在调用工具时解析。
     private final ObjectProvider<RunAdmissionService> admission;
 
@@ -49,6 +52,17 @@ public class DirectorProjectTaskService {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID);
         }
         return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task);
+    }
+
+    /** 在根助手当前项目中为已保存素材创建只读草稿。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PromptDraftService.Result startPromptDraft(PromptDraftRequest.Field field, Long chapterId, Long assetId,
+            Long visualId, Long shotId, AgentRuntimeContext context) {
+        var run = requireDirector(context);
+        String source = "%s:prompt:%s:%s:%s:%s:%s".formatted(run.getRunId(), field, chapterId, assetId, visualId, shotId);
+        String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes(source.getBytes(StandardCharsets.UTF_8));
+        return promptDrafts.start(run.getProjectId(), run.getUserId(),
+                new PromptDraftRequest(requestId, field, chapterId, assetId, visualId, shotId, null, null));
     }
 
     /** 审批成功后受理资产任务，同章已有在途任务时返回原任务。 */
@@ -100,7 +114,8 @@ public class DirectorProjectTaskService {
     public TaskStatus describe(CreativeRun run) {
         String summary = null;
         if (run.getStatus() == CreativeRunStatus.COMPLETED && (run.getOperationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS
-                || run.getOperationType() == CreativeOperationType.PARSE_SCRIPT)) {
+                || run.getOperationType() == CreativeOperationType.PARSE_SCRIPT
+                || run.getOperationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT)) {
             summary = steps.findByRunId(run.getRunId()).stream().filter(step -> step.getParentStepId() == null).findFirst()
                     .map(step -> completedSummary(run.getOperationType(), step)).orElse(null);
         }

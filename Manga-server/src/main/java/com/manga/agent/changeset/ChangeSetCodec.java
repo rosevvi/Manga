@@ -82,4 +82,14 @@ public class ChangeSetCodec {
 
     /** 返回前端可预览的结构化内容。 */
     public JsonNode tree(String value) { return read(value, JsonNode.class); }
+
+    /** 单次模型结果只允许一个 JSON 值，拒绝尾随内容。 */
+    public JsonNode singleTree(String value) {
+        try {
+            return mapper.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                    DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readValue(value);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException(ChangeSetResponseCode.CORRUPTED.message(), exception);
+        }
+    }
 }

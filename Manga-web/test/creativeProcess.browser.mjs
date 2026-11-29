@@ -34,13 +34,57 @@ const assetProposal = { id: 23, changeSetId: 'asset-proposal', kind: 'PROJECT_TA
   proposed: { operationType: 'EXTRACT_CHAPTER_ASSETS', resourceId: 5 } }
 const currentAssetProposal = () => ({ ...assetProposal, status: observed.assetApproved ? 'APPLIED' : 'PENDING',
   taskRunId: observed.assetApproved ? 'asset-child-run' : null })
+const promptDrafts = new Map()
+const shotFixture = { id: 7, chapterId: 5, shotNumber: '1-1', title: '庭院开场', sceneName: '庭院',
+  shotType: '中景', cameraMovement: '推进', durationSeconds: 5, content: '角色走入庭院。',
+  dialogue: '', soundEffect: '', videoPrompt: '已有视频描述', status: 'DRAFT' }
+const promptResults = {
+  VIDEO_PROMPT: '庭院中景缓慢推进，角色低声说话，远处传来雨声。',
+  SHOT_DIALOGUE: '雨快停了。',
+  IMAGE_PROMPT: '灰发道长的国风角色设定正面。',
+  IMAGE_NEGATIVE_PROMPT: '五官错位、四肢变形',
+}
 
 const api = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type')
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS')
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
   const url = new URL(req.url, 'http://fixture')
+  if (url.pathname.endsWith('/prompt-drafts') && req.method === 'POST') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const runId = `prompt-${promptDrafts.size + 1}`
+    promptDrafts.set(runId, { request: JSON.parse(body), reads: 0 })
+    response(res, { runId, status: 'QUEUED' }); return
+  }
+  if (url.pathname.includes('/prompt-drafts/')) {
+    const runId = url.pathname.split('/').at(-1)
+    const draft = promptDrafts.get(runId)
+    draft.reads++
+    const field = draft.request.field
+    response(res, field === 'SHOT_SOUND_EFFECT' ? { runId, status: 'FAILED', errorMessage: '音效草稿生成失败' }
+      : { runId, status: 'COMPLETED', value: promptResults[field] }); return
+  }
+  if (url.pathname.endsWith('/projects/1/workspace')) {
+    response(res, { project: { id: 1, name: '庭院故事' }, script: { chapters: [{ id: 5, title: '初入' }] } }); return
+  }
+  if (url.pathname.endsWith('/projects/1/storyboard-shots')) { response(res, [observed.savedShot || shotFixture]); return }
+  if (url.pathname.endsWith('/projects/1/storyboard-shots/7') && req.method === 'PUT') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    observed.savedShot = { ...shotFixture, ...JSON.parse(body) }
+    response(res, observed.savedShot); return
+  }
+  if (url.pathname.endsWith('/generation-jobs/video-options')) {
+    response(res, [{ configId: 12, name: '测试视频', model: 'fixture-video' }]); return
+  }
+  if (url.pathname.endsWith('/creative-runs') && req.method === 'POST') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    observed.videoRun = JSON.parse(body)
+    response(res, { runId: 'fixture-video-run' }); return
+  }
   if (url.pathname.endsWith('/creative-change-sets/asset-proposal/decision')) {
     observed.assetApproved = true
     response(res, { status: 'APPROVED', taskRunId: 'asset-child-run' }); return
@@ -209,8 +253,80 @@ try {
   await page.getByRole('button', { name: '确认并识别' }).click()
   await page.getByText('本章已识别 3 项资产', { exact: true }).waitFor()
   await page.getByRole('button', { name: '查看任务详情' }).waitFor()
+
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=shot-prompt-draft`)
+  await page.locator('.storyboard-video-generation summary').click()
+  await page.getByRole('combobox', { name: '画幅' }).click()
+  await page.getByRole('option', { name: '9:16' }).click()
+  const videoSeconds = page.locator('.image-generation-panel').getByRole('spinbutton', { name: '时长（秒）' })
+  await videoSeconds.fill('8')
+  await page.getByRole('button', { name: '编辑镜头', exact: true }).click()
+  const cancelledRequest = page.waitForResponse((result) => result.url().endsWith('/prompt-drafts') && result.request().method() === 'POST')
+  await page.getByRole('button', { name: 'AI 生成对白', exact: true }).click()
+  await cancelledRequest
+  await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+  await page.waitForTimeout(1400)
+  assert.equal(promptDrafts.get('prompt-1').reads, 0, 'leaving the edit scope stops its polling')
+  await page.getByRole('button', { name: '编辑镜头', exact: true }).click()
+  await page.getByRole('textbox', { name: '对白', exact: true }).fill('我听见雨声。')
+  await page.getByRole('textbox', { name: '声音与音效', exact: true }).fill('远处雨声。')
+  const videoPrompt = page.getByRole('textbox', { name: '视频提示词', exact: true })
+  const videoDraft = page.getByRole('button', { name: 'AI 生成视频提示词', exact: true })
+  await videoSeconds.fill('3')
+  assert.equal(await videoDraft.isDisabled(), true, 'invalid video duration disables only the video prompt draft')
+  assert.equal(await page.getByRole('button', { name: 'AI 生成对白', exact: true }).isEnabled(), true)
+  await videoSeconds.fill('8')
+  await videoDraft.press('Enter')
+  await videoPrompt.fill('人工调整的原文')
+  await page.getByText(promptResults.VIDEO_PROMPT, { exact: true }).waitFor()
+  assert.equal(await videoPrompt.inputValue(), '人工调整的原文', 'in-flight drafts preserve manual input')
+  const draftRequest = promptDrafts.get('prompt-2').request
+  assert.equal(draftRequest.chapterId, 5)
+  assert.equal(draftRequest.shotId, 7)
+  assert.deepEqual(draftRequest.shot, {
+    title: shotFixture.title, sceneName: shotFixture.sceneName, shotType: shotFixture.shotType,
+    cameraMovement: shotFixture.cameraMovement, durationSeconds: shotFixture.durationSeconds, content: shotFixture.content,
+    dialogue: '我听见雨声。', soundEffect: '远处雨声。', videoPrompt: '已有视频描述', seconds: 8, aspectRatio: '9:16',
+  })
+  await page.getByRole('button', { name: '应用', exact: true }).click()
+  assert.equal(await videoPrompt.inputValue(), promptResults.VIDEO_PROMPT)
+  await page.getByRole('button', { name: 'AI 生成声音与音效', exact: true }).click()
+  await page.getByRole('alert').filter({ hasText: '音效草稿生成失败' }).waitFor()
+  await page.getByRole('textbox', { name: '对白', exact: true }).fill('')
+  await page.getByRole('button', { name: 'AI 生成对白', exact: true }).click()
+  await page.waitForFunction((value) => document.querySelector('textarea[aria-label="对白"]')?.value === value, promptResults.SHOT_DIALOGUE)
+  await page.screenshot({ path: resolve(output, 'shot-prompt-draft.png'), fullPage: true })
+  assert.equal(observed.savedShot, undefined, 'draft actions never save the shot')
+  assert.equal(observed.videoRun, undefined, 'draft actions never start media generation')
+  await page.getByRole('button', { name: '保存镜头', exact: true }).click()
+  await page.getByRole('button', { name: '编辑镜头', exact: true }).waitFor()
+  assert.equal(observed.savedShot.videoPrompt, promptResults.VIDEO_PROMPT)
+  const videoRunResponse = page.waitForResponse((result) => result.url().endsWith('/creative-runs') && result.request().method() === 'POST')
+  await page.getByRole('button', { name: '创建视频生成提案', exact: true }).click()
+  await videoRunResponse
+  assert.equal(observed.videoRun.operationType, 'GENERATE_SHOT_VIDEO')
+  assert.deepEqual(JSON.parse(observed.videoRun.instruction), {
+    shotId: 7, configId: 12, prompt: promptResults.VIDEO_PROMPT, seconds: 8, aspectRatio: '9:16',
+  })
+
+  await page.setViewportSize({ width: 420, height: 880 })
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=image-prompt-draft`)
+  const imagePrompt = page.getByRole('textbox', { name: '提示词', exact: true })
+  await page.getByRole('button', { name: 'AI 生成提示词', exact: true }).click()
+  await page.getByText(promptResults.IMAGE_PROMPT, { exact: true }).waitFor()
+  assert.equal(await imagePrompt.inputValue(), '已有设定词')
+  assert.deepEqual(promptDrafts.get('prompt-5').request.image, {
+    visualKind: 'FRONT', prompt: '已有设定词', negativePrompt: '', referenceVisualIds: [22], width: 1536, height: 1024,
+  })
+  await page.getByRole('button', { name: '应用', exact: true }).click()
+  assert.equal(await imagePrompt.inputValue(), promptResults.IMAGE_PROMPT)
+  await page.getByRole('button', { name: 'AI 生成负面提示词', exact: true }).click()
+  await page.waitForFunction((value) => [...document.querySelectorAll('textarea')].some((input) => input.value === value),
+    promptResults.IMAGE_NEGATIVE_PROMPT)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+  await page.screenshot({ path: resolve(output, 'asset-prompt-draft-mobile.png'), fullPage: true })
   assert.deepEqual(errors, [])
-  console.log('Browser checks passed: streaming, tool results, history replay, chat avatars, long messages, asset task approval and repair confirmation')
+  console.log('Browser checks passed: streaming, tool results, history replay, chat avatars, long messages, asset task approval, repair confirmation, and field prompt drafts')
   console.log(`Screenshots: ${output}`)
 } finally {
   await browser.close(); await vite.close()

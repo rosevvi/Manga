@@ -6,6 +6,10 @@ export const IMAGE_MODEL = Object.freeze({ OPENAI: 'gpt-image-2', FAKE: 'fake-im
 export const IMAGE_SIZES = Object.freeze(['1024x1024', '1536x1024', '1024x1536'])
 /** 图片提案允许的提示词长度，与后端提案约束一致。 */
 export const IMAGE_PROMPT_MAX_LENGTH = 4000
+/** Default settings shared by storyboard video generation and its prompt drafts. */
+export const DEFAULT_VIDEO_SETTINGS = Object.freeze({ seconds: 5, aspectRatio: '16:9' })
+/** Seconds accepted by the video generation request. */
+export const VIDEO_SECONDS_RANGE = Object.freeze({ min: 4, max: 12 })
 /** 作业状态标签，不将未知结果误标为失败后自动重试。 */
 export const GENERATION_STATUS_LABEL = Object.freeze({
   PENDING_SUBMISSION: '排队等待提交', SUBMITTING: '正在生成', SUBMITTED: '供应商已受理', RUNNING: '供应商执行中',

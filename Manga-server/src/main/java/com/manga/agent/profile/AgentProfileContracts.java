@@ -18,6 +18,10 @@ public final class AgentProfileContracts {
     public static final int TOOL_DESCRIPTION_CHARACTERS = 320;
     /** 当前纯数据定义 schema 版本。 */
     public static final int SCHEMA_VERSION = 1;
+    /** 字段草稿每次仅允许一轮，Run 预算保留平台要求的一轮额外额度。 */
+    public static final int PROMPT_DESIGNER_MAX_TURNS = 1;
+    public static final AgentBudgetLimits PROMPT_DESIGNER_BUDGET =
+            new AgentBudgetLimits(1, 1, 1, 0, 1, PROMPT_DESIGNER_MAX_TURNS + 1);
     /** 管理员只读测试在系统提示词中明确覆盖 Worker 的正常结果提交流程。 */
     public static final String SANDBOX_PROMPT = "\n\n【管理员单 Agent 只读测试】本次用于检查提示词和读取能力。直接输出测试报告，不调用结果提交、委派或业务提案工具，不声称保存任何数据。平台只提供只读业务工具。";
     private AgentProfileContracts() { }

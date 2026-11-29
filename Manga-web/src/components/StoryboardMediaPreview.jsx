@@ -5,7 +5,8 @@ import GeneratedMediaPreview from './GeneratedMediaPreview'
 import ImageGenerationPanel from './ImageGenerationPanel'
 
 /** 工作台与镜头条共用镜头响应中的视频，生成参数按需展开。 */
-export default function StoryboardMediaPreview({ accessToken, projectId, shot, loading, prompt, unsavedShot }) {
+export default function StoryboardMediaPreview({ accessToken, projectId, shot, loading, prompt, unsavedShot,
+  videoSettings, onVideoSettingsChange }) {
   const [generationOpened, setGenerationOpened] = useState(false)
   const preview = shot?.videoPreview
 
@@ -22,7 +23,8 @@ export default function StoryboardMediaPreview({ accessToken, projectId, shot, l
     }}>
       <summary className="workspace-secondary">生成视频<ChevronDown size={14} aria-hidden="true" /></summary>
       {generationOpened && <ImageGenerationPanel accessToken={accessToken} projectId={projectId}
-        selectedShot={shot} mediaType="VIDEO" promptOverride={prompt} unsavedShot={unsavedShot} />}
+        selectedShot={shot} mediaType="VIDEO" promptOverride={prompt} unsavedShot={unsavedShot}
+        videoSettings={videoSettings} onVideoSettingsChange={onVideoSettingsChange} />}
     </details>}
   </>
 }

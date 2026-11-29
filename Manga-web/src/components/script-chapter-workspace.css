@@ -252,7 +252,8 @@
 .script-asset-field .workbench-select-trigger > svg { flex-shrink: 0; }
 .script-asset-field > div { min-width: 0; }
 .script-asset-prompt-field { display: grid; gap: 6px; margin-top: 13px; font-size: 12px; }
-.script-asset-prompt-field small { float: right; font-size: 11px; font-variant-numeric: tabular-nums; }
+.script-asset-prompt-heading { display: flex; align-items: center; gap: 3px; }
+.script-asset-prompt-heading small { margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; }
 .script-asset-required { color: var(--creative-danger); }
 .script-asset-prompt-field textarea {
   width: 100%;
