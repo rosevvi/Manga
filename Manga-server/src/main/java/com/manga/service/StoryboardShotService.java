@@ -129,10 +129,22 @@ public class StoryboardShotService {
     @Transactional
     public StoryboardShotResponse update(
             long projectId, long shotId, StoryboardShotUpdateRequest request) {
-        requireProject(projectId);
+        long userId = SecurityUtils.requireCurrentUserId();
+        updateForUser(projectId, shotId, userId, SecurityUtils.requireCurrentUsername(), request);
+        StoryboardShot saved = requireShot(projectId, shotId);
+        return toResponse(saved, previewImage(saved, userId));
+    }
+
+    /** 通过同一镜头更新逻辑支持已批准的异步写入。 */
+    @Transactional
+    public void updateForUser(long projectId, long shotId, long userId, String actor,
+            StoryboardShotUpdateRequest request) {
+        revisionService.edit(projectId, userId, null, actor);
         StoryboardShot current = requireShot(projectId, shotId);
-        advanceChapterRevision(projectId, current.getChapterId());
-        if (!Objects.equals(current.getChapterId(), request.chapterId())) advanceChapterRevision(projectId, request.chapterId());
+        advanceChapterRevision(projectId, current.getChapterId(), userId, actor);
+        if (!Objects.equals(current.getChapterId(), request.chapterId())) {
+            advanceChapterRevision(projectId, request.chapterId(), userId, actor);
+        }
         StoryboardShot shot = StoryboardShot.builder()
                 .id(shotId)
                 .chapterId(request.chapterId())
@@ -148,29 +160,32 @@ public class StoryboardShotService {
                 .notes(normalize(request.notes()))
                 .videoPrompt(stripVideoPrompt(request.videoPrompt()))
                 .status(request.status() == null ? current.getStatus() : request.status())
-                .updatedBy(SecurityUtils.requireCurrentUsername())
+                .updatedBy(actor)
                 .build();
         storyboardShotRepository.update(shot, projectId);
-        workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS,
-                SecurityUtils.requireCurrentUsername());
+        workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, actor);
         log.info("Storyboard shot updated projectId={} shotId={} status={}",
                 projectId, shotId, shot.getStatus());
-        StoryboardShot saved = requireShot(projectId, shotId);
-        return toResponse(saved, previewImage(saved, SecurityUtils.requireCurrentUserId()));
     }
 
     /** 删除项目分镜镜头并整理顺序。 */
     @Transactional
     public void delete(long projectId, long shotId) {
-        requireProject(projectId);
+        deleteForUser(projectId, shotId, SecurityUtils.requireCurrentUserId(), SecurityUtils.requireCurrentUsername());
+    }
+
+    /** 按显式身份删除项目镜头，同时整理保留镜头的顺序。 */
+    @Transactional
+    public void deleteForUser(long projectId, long shotId, long userId, String actor) {
+        revisionService.edit(projectId, userId, null, actor);
         StoryboardShot current = requireShot(projectId, shotId);
-        advanceChapterRevision(projectId, current.getChapterId());
+        advanceChapterRevision(projectId, current.getChapterId(), userId, actor);
         storyboardShotRepository.delete(shotId);
         List<Long> remainingIds = storyboardShotRepository.findAllByProjectId(projectId, null).stream()
                 .map(StoryboardShot::getId)
                 .toList();
         if (!remainingIds.isEmpty()) {
-            storyboardShotRepository.updateOrder(projectId, remainingIds, SecurityUtils.requireCurrentUsername());
+            storyboardShotRepository.updateOrder(projectId, remainingIds, actor);
         }
         log.info("Storyboard shot deleted projectId={} shotId={}", projectId, shotId);
     }
@@ -178,24 +193,34 @@ public class StoryboardShotService {
     /** 校验并批量调整分镜镜头顺序。 */
     @Transactional
     public List<StoryboardShotResponse> reorder(long projectId, StoryboardShotOrderRequest request) {
-        requireProject(projectId);
+        long userId = SecurityUtils.requireCurrentUserId();
+        reorderForUser(projectId, userId, SecurityUtils.requireCurrentUsername(), request);
+        return storyboardShotRepository.findAllByProjectId(projectId, null).stream()
+                .map(shot -> toResponse(shot, previewImage(shot, userId))).toList();
+    }
+
+    /** 验证并持久化整组镜头排序，审批和页面共用一致性校验。 */
+    @Transactional
+    public void reorderForUser(long projectId, long userId, String actor, StoryboardShotOrderRequest request) {
+        revisionService.edit(projectId, userId, null, actor);
         List<StoryboardShot> currentShots = storyboardShotRepository.findAllByProjectId(projectId, null);
         List<Long> currentIds = currentShots.stream().map(StoryboardShot::getId).toList();
         List<Long> requestedIds = request.shotIds();
+        requireCompleteOrder(currentIds, requestedIds);
+        storyboardShotRepository.updateOrder(projectId, requestedIds, actor);
+        currentShots.stream().map(StoryboardShot::getChapterId).filter(Objects::nonNull).distinct()
+                .forEach(chapterId -> advanceChapterRevision(projectId, chapterId, userId, actor));
+        workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, actor);
+        log.info("Storyboard order updated projectId={} shotCount={}", projectId, requestedIds.size());
+    }
+
+    /** 确认草稿顺序包含本项目全部镜头，且没有重复。 */
+    public static void requireCompleteOrder(List<Long> currentIds, List<Long> requestedIds) {
         boolean containsDuplicates = new HashSet<>(requestedIds).size() != requestedIds.size();
         if (containsDuplicates || currentIds.size() != requestedIds.size()
                 || !new HashSet<>(currentIds).equals(new HashSet<>(requestedIds))) {
             throw new BusinessException(ProjectResponseCode.STORYBOARD_ORDER_INVALID);
         }
-        storyboardShotRepository.updateOrder(projectId, requestedIds, SecurityUtils.requireCurrentUsername());
-        currentShots.stream().map(StoryboardShot::getChapterId).filter(Objects::nonNull).distinct()
-                .forEach(chapterId -> advanceChapterRevision(projectId, chapterId));
-        workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS,
-                SecurityUtils.requireCurrentUsername());
-        log.info("Storyboard order updated projectId={} shotCount={}", projectId, requestedIds.size());
-        long ownerId = SecurityUtils.requireCurrentUserId();
-        return storyboardShotRepository.findAllByProjectId(projectId, null).stream()
-                .map(shot -> toResponse(shot, previewImage(shot, ownerId))).toList();
     }
 
     /** 校验当前用户可访问目标项目。 */
@@ -205,8 +230,13 @@ public class StoryboardShotService {
 
     /** 手动镜头写入也推进目标章节版本，并校验章节属于项目。 */
     private void advanceChapterRevision(long projectId, Long chapterId) {
-        if (Objects.nonNull(chapterId)) revisionService.edit(projectId, SecurityUtils.requireCurrentUserId(),
-                chapterId, SecurityUtils.requireCurrentUsername());
+        advanceChapterRevision(projectId, chapterId, SecurityUtils.requireCurrentUserId(), SecurityUtils.requireCurrentUsername());
+    }
+
+    private void advanceChapterRevision(long projectId, Long chapterId, long userId, String actor) {
+        if (Objects.nonNull(chapterId)) {
+            revisionService.edit(projectId, userId, chapterId, actor);
+        }
     }
 
     /** 在审批事务中批量追加草稿；整批任一写入失败时全部回滚。 */

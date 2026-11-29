@@ -2,6 +2,9 @@
 const DEFAULT_AUTH_REQUEST_TIMEOUT_MS = 20_000
 const configuredAuthTimeout = Number(import.meta.env.VITE_AUTH_REQUEST_TIMEOUT_MS)
 
+/** 未提供自定义头像时，账号菜单和会话使用同一张头像。 */
+export const DEFAULT_ACCOUNT_AVATAR = '/assets/shadow-awakening.png'
+
 /** 认证接口与浏览器会话使用的集中配置。 */
 export const AUTH_CONFIG = Object.freeze({
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080/api/v1',

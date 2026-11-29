@@ -277,16 +277,10 @@
   padding: 0 13px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 8px;
-  outline: 0;
   background: rgba(255, 255, 255, 0.035);
   color: #f1edf4;
   font: inherit;
   font-size: 11px;
-}
-
-.account-panel-form > input:focus {
-  border-color: rgba(163, 84, 244, 0.65);
-  box-shadow: 0 0 0 3px rgba(140, 63, 220, 0.1);
 }
 
 .account-panel-form > input:disabled {

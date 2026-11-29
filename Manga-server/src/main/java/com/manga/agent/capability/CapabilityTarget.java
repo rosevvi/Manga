@@ -12,6 +12,7 @@ public record CapabilityTarget(
         /** 章节。 */ CHAPTER,
         /** 项目剧本。 */ SCRIPT,
         /** 章节或项目镜头列表。 */ SHOTS,
-        /** 不可变 Worker 结果。 */ STEP_RESULT
+        /** 不可变 Worker 结果。 */ STEP_RESULT,
+        /** 已受理的项目创作任务。 */ PROJECT_TASK
     }
 }

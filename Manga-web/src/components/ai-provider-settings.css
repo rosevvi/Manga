@@ -1,5 +1,30 @@
+.ai-config {
+  /* 沿用分镜工作台的标题、正文和表单字号层级。 */
+  --ai-config-title-size: 19px;
+  --ai-config-body-size: 13px;
+  --ai-config-label-size: 11px;
+  --ai-config-caption-size: 10px;
+  font-size: var(--ai-config-body-size);
+}
+
 .ai-config-heading {
   margin-bottom: 20px;
+}
+
+.ai-config .ai-config-heading h1,
+.ai-config .ai-config-editor h2 {
+  font-family: inherit;
+  font-size: var(--ai-config-title-size);
+  line-height: 1.25;
+}
+
+.ai-config .ai-config-heading p {
+  font-size: var(--ai-config-label-size);
+}
+
+.ai-config .workspace-empty h2 {
+  font-family: inherit;
+  font-size: 16px;
 }
 
 .ai-security-notice {
@@ -21,13 +46,13 @@
 
 .ai-security-notice strong {
   color: #ddd7e2;
-  font-size: 11px;
+  font-size: var(--ai-config-body-size);
 }
 
 .ai-security-notice p {
   margin: 0;
   color: #87808d;
-  font-size: 9px;
+  font-size: var(--ai-config-label-size);
   line-height: 1.6;
 }
 
@@ -48,7 +73,7 @@
   border-radius: 7px;
   color: #a49cac;
   background: rgba(255, 255, 255, 0.024);
-  font-size: 9px;
+  font-size: var(--ai-config-label-size);
 }
 
 .ai-config-grid {
@@ -97,7 +122,7 @@
 
 .ai-config-card > header > div > span {
   color: #805a9e;
-  font-size: 8px;
+  font-size: var(--ai-config-caption-size);
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -106,7 +131,7 @@
 .ai-config-card h2 {
   overflow: hidden;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--ai-config-body-size);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -119,14 +144,14 @@
   border-radius: 99px;
   color: #d1b2ff;
   background: rgba(110, 53, 180, 0.2);
-  font-size: 8px;
+  font-size: var(--ai-config-caption-size);
 }
 
 .ai-provider-description {
   min-height: 31px;
   margin: 12px 0 0;
   color: #7d7683;
-  font-size: 9px;
+  font-size: var(--ai-config-body-size);
   line-height: 1.55;
 }
 
@@ -144,7 +169,7 @@
   border-radius: 6px;
   color: #9ab7ff;
   background: rgba(61, 105, 205, 0.09);
-  font-size: 8px;
+  font-size: var(--ai-config-caption-size);
   font-weight: 700;
   line-height: 1;
 }
@@ -174,14 +199,14 @@
 
 .ai-config-details small {
   color: #716b76;
-  font-size: 8px;
+  font-size: var(--ai-config-label-size);
 }
 
 .ai-config-details strong {
   overflow: hidden;
   color: #aaa3af;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 9px;
+  font-size: var(--ai-config-body-size);
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -193,7 +218,7 @@
   border-radius: 6px;
   color: #817a86;
   background: rgba(255, 255, 255, 0.025);
-  font-size: 9px;
+  font-size: var(--ai-config-body-size);
   line-height: 1.55;
 }
 
@@ -206,7 +231,7 @@
   margin-top: 13px;
   padding: 9px 10px;
   border-radius: 6px;
-  font-size: 9px;
+  font-size: var(--ai-config-label-size);
 }
 
 .ai-test-message {
@@ -229,7 +254,7 @@
   background: #141118;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.36);
   content: attr(data-full-message);
-  font-size: 9px;
+  font-size: var(--ai-config-label-size);
   line-height: 1.65;
   opacity: 0;
   overflow-y: auto;
@@ -247,7 +272,7 @@
 
 .ai-test-result small {
   color: inherit;
-  font-size: 8px;
+  font-size: var(--ai-config-caption-size);
   opacity: 0.7;
 }
 
@@ -291,6 +316,7 @@
 
 .ai-config-card > footer > div {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
 }
 
@@ -306,7 +332,7 @@
   border-radius: 6px;
   color: #918a97;
   background: #151217;
-  font-size: 8px;
+  font-size: var(--ai-config-label-size);
   cursor: pointer;
 }
 
@@ -355,6 +381,18 @@
 
 .ai-config-editor {
   width: min(720px, 100%);
+}
+
+.ai-config-editor .workspace-field > span {
+  font-size: var(--ai-config-label-size);
+}
+
+.ai-config-editor .workbench-select {
+  font-size: inherit;
+}
+
+.ai-config-editor > footer > button {
+  font-size: 12px;
 }
 
 .ai-provider-presets {
@@ -412,7 +450,7 @@
 .ai-provider-presets strong {
   overflow: hidden;
   color: #ddd7e2;
-  font-size: 10px;
+  font-size: var(--ai-config-label-size);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -421,7 +459,7 @@
   display: -webkit-box;
   overflow: hidden;
   color: #817986;
-  font-size: 8px;
+  font-size: var(--ai-config-caption-size);
   line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -438,7 +476,7 @@
   align-items: center;
   gap: 8px;
   color: #c4808c;
-  font-size: 9px;
+  font-size: var(--ai-config-label-size);
 }
 
 .ai-clear-key input,
@@ -485,7 +523,7 @@
 .ai-proxy-error {
   margin: -2px 0 0;
   color: #d88a8f;
-  font-size: 8px;
+  font-size: var(--ai-config-label-size);
 }
 
 .ai-form-switch {
@@ -506,12 +544,12 @@
 
 .ai-form-switch strong {
   color: #c9c3ce;
-  font-size: 9px;
+  font-size: var(--ai-config-label-size);
 }
 
 .ai-form-switch small {
   color: #756f7a;
-  font-size: 8px;
+  font-size: var(--ai-config-caption-size);
   line-height: 1.45;
 }
 

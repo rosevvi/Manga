@@ -1,5 +1,6 @@
 package com.manga.repository;
 
+import com.manga.agent.domain.CreativeStepStatus;
 import com.manga.entity.CreativeStep;
 import com.manga.mapper.CreativeStepMapper;
 import lombok.RequiredArgsConstructor;
@@ -31,8 +32,14 @@ public class CreativeStepRepository {
     }
 
     /** 原子恢复等待步骤，保留原 Blueprint 快照。 */
-    public boolean resumeApproval(String stepId, String sessionId, String result, int maxAttempts, String actor) {
-        return mapper.resumeApproval(stepId, sessionId, result, maxAttempts, actor) == 1;
+    public boolean resumeApproval(String stepId, String sessionId, String result, int maxAttempts, String actor,
+            CreativeStepStatus waitingStatus) {
+        return mapper.resumeApproval(stepId, sessionId, result, maxAttempts, actor, waitingStatus) == 1;
+    }
+
+    /** 审批完成后释放执行器，等独立项目任务结束再恢复。 */
+    public boolean awaitProjectTask(String stepId, String actor) {
+        return mapper.awaitProjectTask(stepId, actor) == 1;
     }
 
     /** 调用方已持有 Run 锁，只写首次确定的执行规格，避免覆盖续租字段。 */

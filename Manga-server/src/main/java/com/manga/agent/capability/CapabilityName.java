@@ -29,6 +29,16 @@ public enum CapabilityName {
     PROPOSE_STORYBOARD_CHANGE("propose_storyboard_change"),
     /** 提交镜头图片提案，由平台按本轮审批方式推进生成。 */
     PROPOSE_IMAGE_GENERATION("propose_image_generation"),
+    /** 提交本项目单镜头视频提案。 */ PROPOSE_VIDEO_GENERATION("propose_video_generation"),
+    /** 读取本项目资产和图片项。 */ LIST_PROJECT_ASSETS("list_project_assets"),
+    /** 读取当前用户可用于项目的生成配置。 */ LIST_GENERATION_OPTIONS("list_generation_options"),
+    /** 读取本项目媒体生成进度。 */ LIST_GENERATION_JOBS("list_generation_jobs"),
+    /** 按业务类型启动本项目的专用创作任务。 */ START_PROJECT_TASK("start_project_task"),
+    /** 查询本项目已发起的创作任务与公开结果。 */ GET_PROJECT_TASK("get_project_task"),
+    /** 列出本项目的专用创作任务。 */ LIST_PROJECT_TASKS("list_project_tasks"),
+    /** 停止当前项目中的专用创作任务。 */ CANCEL_PROJECT_TASK("cancel_project_task"),
+    /** 提出对项目资产或其章节引用的编辑。 */ PROPOSE_ASSET_EDIT("propose_asset_edit"),
+    /** 提出对项目资料、剧本或已有分镜的编辑。 */ PROPOSE_PROJECT_EDIT("propose_project_edit"),
     /** 持久化委派计划并暂停 Director。 */ DELEGATE_CREATIVE_PLAN("delegate_creative_plan"),
     /** Worker 提交经过 schema 校验的不可变结果。 */ SUBMIT_CREATIVE_STEP_RESULT("submit_creative_step_result"),
     /** 读取授权范围内已完成的协作结果。 */ READ_DELEGATED_RESULT("read_delegated_result"),
@@ -72,6 +82,13 @@ public enum CapabilityName {
     /** 仅专用章节任务可以读取导入上下文和登记本章资产。 */
     public static Set<CapabilityName> chapterAssetCapabilities() {
         return Set.of(READ_CHAPTER_ASSET_CONTEXT, REGISTER_CHAPTER_ASSETS);
+    }
+
+    /** 平台通用业务入口，升级已有项目管理助手时一起提供。 */
+    public static Set<CapabilityName> directorProjectCapabilities() {
+        return Set.of(PROPOSE_VIDEO_GENERATION, LIST_PROJECT_ASSETS, LIST_GENERATION_OPTIONS,
+                LIST_GENERATION_JOBS, START_PROJECT_TASK, GET_PROJECT_TASK, LIST_PROJECT_TASKS, CANCEL_PROJECT_TASK,
+                PROPOSE_ASSET_EDIT, PROPOSE_PROJECT_EDIT);
     }
 
     /** 返回剧本解析 Agent 所需的最小只读能力集合。 */

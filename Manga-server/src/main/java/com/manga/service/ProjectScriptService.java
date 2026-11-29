@@ -133,9 +133,15 @@ public class ProjectScriptService {
     /** 删除一个章节。 */
     @Transactional
     public void deleteChapter(long projectId, long chapterId) {
-        ProjectScript script = requireScript(projectId, true);
-        ProjectScriptChapter chapter = chapterRepository.findByIdAndScript(chapterId, script.getId())
-                .orElseThrow(() -> new BusinessException(PROJECT_NOT_FOUND, HttpStatus.NOT_FOUND));
+        deleteChapterForUser(projectId, chapterId, SecurityUtils.requireCurrentUserId(), SecurityUtils.requireCurrentUsername());
+    }
+
+    /** 已批准的章节删除沿用项目归属、章节范围及写入版本校验。 */
+    @Transactional
+    public void deleteChapterForUser(long projectId, long chapterId, long userId, String actor) {
+        revisionService.edit(projectId, userId, null, actor);
+        ProjectScriptChapter chapter = revisionService.chapter(projectId, chapterId);
+        ProjectScript script = ensureScriptForOwner(projectId, userId, actor);
         chapterRepository.delete(chapter.getId());
         refreshChapterCount(script);
     }
@@ -293,6 +299,9 @@ public class ProjectScriptService {
         replaceScenes(chapter, proposal.scenes(), actor);
         refreshChapterCount(script);
         workflowService.advanceTo(projectId, ProjectWorkflowStage.STORYBOARD, actor);
+        if (Objects.isNull(proposal.chapterId())) {
+            events.publishEvent(new ChapterImported(projectId, chapter.getId(), userId));
+        }
         return chapter.getId();
     }
 

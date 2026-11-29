@@ -50,8 +50,10 @@ export default function useCreativeRunActivity(accessToken, runId, callbacks) {
       try {
         do {
           replayAgain = false
-          await loadTimelineSince((after) => getCreativeRunTimeline(accessToken, runId, after), sequence.cursor,
-            () => stopped, (items) => accept(items))
+          // History replaces the stored answer only after the complete journal page set is ready.
+          const loaded = await loadTimelineSince((after) => getCreativeRunTimeline(accessToken, runId, after), sequence.cursor,
+            () => stopped, historyOnly ? undefined : accept)
+          if (historyOnly && loaded) accept(loaded.items)
         } while (replayAgain && !stopped)
       } catch (failure) { if (!stopped) setError(failure.message) }
       finally { replayPending = false }

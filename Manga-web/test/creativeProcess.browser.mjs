@@ -13,20 +13,27 @@ const observed = { start: 0, graphResponses: 0, decisions: [], confirmed: false 
 const at = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, -1)
 const baseItem = { runId: 'stream-run', parentStepId: 'root', stepId: 'worker', ownerEpoch: 1,
   agentName: '剧本解析师', agentVersion: 9, planId: 'plan-1', round: 1, occurredAt: at, resourceLinks: [] }
+const longResult = ['章节正文已读取', ...Array.from({ length: 36 }, (_, index) => `第 ${index + 1} 段摘要`)].join('\n\n')
 const trace = [
   [0, { type: 'STEP_STARTED', actionName: 'STEP_STARTED', status: 'RUNNING' }],
   [150, { type: 'CONTENT_DELTA', resultSummary: '正在读取章节并整理场景。' }],
   [350, { type: 'REASONING_DELTA', resultSummary: '供应商返回的分析摘要。' }],
   [1400, { type: 'TOOL_STARTED', actionName: 'get_chapter_content', actionId: 'read-1', actionLabel: '读取章节「初入」', status: 'RUNNING' }],
-  [1750, { type: 'TOOL_COMPLETED', actionName: 'get_chapter_content', actionId: 'read-1', actionLabel: '读取章节「初入」', status: 'SUCCESS', resultSummary: '章节正文已读取' }],
+  [1750, { type: 'TOOL_COMPLETED', actionName: 'get_chapter_content', actionId: 'read-1', actionLabel: '读取章节「初入」', status: 'SUCCESS', resultSummary: longResult }],
   [1950, { type: 'CONTENT_DELTA', resultSummary: '已完成场景梳理。' }],
   [2200, { type: 'CONTENT_DELTA', resultSummary: '正在准备下一步。' }],
   [3200, { type: 'STEP_COMPLETED', actionName: 'STEP_COMPLETED', status: 'COMPLETED' }],
+  [3400, { type: 'CONTENT_DELTA', stepId: 'root', parentStepId: null, planId: null, resultSummary: '**已提交回答。**' }],
   [3600, { type: 'RUN_COMPLETED', stepId: null, parentStepId: null, actionName: 'RUN_COMPLETED', status: 'COMPLETED' }],
 ].map(([delay, item], index) => [delay, { ...baseItem, ...item, id: `stream-run:${index + 1}`, sequence: index + 1 }])
 const elapsed = () => observed.start ? Date.now() - observed.start : 0
 const visible = () => trace.filter(([delay]) => elapsed() >= delay).map(([, item]) => item)
 const response = (res, data) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ success: true, data })) }
+const assetProposal = { id: 23, changeSetId: 'asset-proposal', kind: 'PROJECT_TASK', projectId: 1, chapterId: 5,
+  runId: 'task-approval-run', stepId: 'director', expiresAt: at,
+  proposed: { operationType: 'EXTRACT_CHAPTER_ASSETS', resourceId: 5 } }
+const currentAssetProposal = () => ({ ...assetProposal, status: observed.assetApproved ? 'APPLIED' : 'PENDING',
+  taskRunId: observed.assetApproved ? 'asset-child-run' : null })
 
 const api = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -34,6 +41,20 @@ const api = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
   const url = new URL(req.url, 'http://fixture')
+  if (url.pathname.endsWith('/creative-change-sets/asset-proposal/decision')) {
+    observed.assetApproved = true
+    response(res, { status: 'APPROVED', taskRunId: 'asset-child-run' }); return
+  }
+  if (url.pathname.endsWith('/creative-change-sets/asset-proposal')) { response(res, currentAssetProposal()); return }
+  if (url.pathname.endsWith('/creative-change-sets') && url.searchParams.get('runId') === 'task-approval-run') {
+    response(res, [currentAssetProposal()]); return
+  }
+  if (url.pathname.endsWith('/creative-runs/asset-child-run')) {
+    response(res, { runId: 'asset-child-run', projectId: 1, status: 'COMPLETED' }); return
+  }
+  if (url.pathname.endsWith('/creative-runs/asset-child-run/graph')) {
+    response(res, { nodes: [{ parentStepId: null, resultSummary: '本章已识别 3 项资产' }] }); return
+  }
   const repair = url.pathname.includes('repair-run')
   const runId = repair ? 'repair-run' : 'stream-run'
   if (url.pathname.endsWith('/decide')) {
@@ -133,8 +154,63 @@ try {
   assert.equal(observed.decisions.length, 1)
   assert.equal(observed.decisions[0].action, 'CONFIRM_REPAIR')
   assert.equal(observed.decisions[0].comment, '保留原有镜头结构')
+
+  // The conversation uses the same event order for streaming and replay, with transient folds.
+  observed.start = 0
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=conversation`)
+  const worker = page.getByRole('button', { name: /剧本解析师/ })
+  const thought = page.getByRole('button', { name: /^思考/ })
+  await thought.waitFor()
+  assert.equal(await thought.getAttribute('aria-expanded'), 'true')
+  await page.locator('.conversation-thought .xmd-tail').waitFor()
+  await page.waitForFunction(() => document.querySelector('.conversation-thought-toggle')?.getAttribute('aria-expanded') === 'false')
+  await page.getByRole('button', { name: '展开工具结果' }).waitFor()
+  await page.getByRole('button', { name: '展开工具结果' }).click()
+  await page.getByText('第 36 段摘要', { exact: true }).scrollIntoViewIfNeeded()
+  await page.getByRole('button', { name: '收起结果' }).click()
+  await page.waitForFunction(() => document.querySelector('.conversation-worker-heading')?.getAttribute('aria-expanded') === 'false')
+  await worker.click()
+  await thought.click()
+  await page.getByText('供应商返回的分析摘要。', { exact: true }).waitFor()
+  await page.getByText('已提交回答。', { exact: true }).waitFor()
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=history`)
+  await worker.waitFor()
+  assert.equal(await worker.getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.getByText('已提交回答。', { exact: true }).count(), 1)
+  const userTurns = page.getByRole('article', { name: '你', exact: true })
+  const shortTurn = userTurns.filter({ hasText: '请继续完善这段剧本。' })
+  const longTurn = userTurns.filter({ hasText: '第 18 行创作要求' })
+  const assistantAvatar = page.getByRole('article', { name: '项目管理助手' }).locator('.conversation-avatar')
+  assert.equal(await shortTurn.getByRole('button').count(), 0, 'short messages do not need a disclosure')
+  assert.equal(await longTurn.locator('img.conversation-avatar').evaluate((image) => image.complete && image.naturalWidth > 0), true)
+  await assistantAvatar.waitFor()
+  for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 1000 }]) {
+    await page.setViewportSize(size)
+    const left = await assistantAvatar.boundingBox()
+    const right = await longTurn.locator('img.conversation-avatar').boundingBox()
+    assert.ok(left.x < 30 && size.width - right.x - right.width < 40, 'avatars stay close to opposite edges')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+  }
+  const content = longTurn.locator('.conversation-user-content')
+  const expand = longTurn.getByRole('button', { name: '展开消息' })
+  await expand.waitFor()
+  assert.equal(await expand.getAttribute('aria-expanded'), 'false')
+  assert.ok(await content.evaluate((element) => element.scrollHeight > element.clientHeight), 'the original text overflows the preview')
+  await expand.click()
+  const collapse = longTurn.getByRole('button', { name: '收起消息' })
+  assert.equal(await collapse.getAttribute('aria-expanded'), 'true')
+  assert.ok(await content.evaluate((element) => element.scrollHeight === element.clientHeight), 'expanding shows the whole message')
+  await collapse.click()
+  assert.equal(await expand.getAttribute('aria-expanded'), 'false')
+
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=conversation&run=task-approval-run`)
+  await page.getByText('识别章节资产提案', { exact: true }).waitFor()
+  assert.equal(await page.getByText('本章已识别 3 项资产', { exact: true }).count(), 0)
+  await page.getByRole('button', { name: '确认并识别' }).click()
+  await page.getByText('本章已识别 3 项资产', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '查看任务详情' }).waitFor()
   assert.deepEqual(errors, [])
-  console.log('Browser checks passed: early streaming, provider analysis, collapse, refresh, mobile, repair preview and confirmation')
+  console.log('Browser checks passed: streaming, tool results, history replay, chat avatars, long messages, asset task approval and repair confirmation')
   console.log(`Screenshots: ${output}`)
 } finally {
   await browser.close(); await vite.close()

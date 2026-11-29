@@ -64,6 +64,7 @@ public final class CreativeStepStateMachine {
         ));
         EnumSet<CreativeStepStatus> approvalTransitions = resumeTransitions();
         approvalTransitions.add(CreativeStepStatus.WAITING_JOB);
+        approvalTransitions.add(CreativeStepStatus.WAITING_CHILDREN);
         transitions.put(CreativeStepStatus.WAITING_APPROVAL, approvalTransitions);
         transitions.put(CreativeStepStatus.WAITING_JOB, resumeTransitions());
         EnumSet<CreativeStepStatus> childrenTransitions = resumeTransitions();

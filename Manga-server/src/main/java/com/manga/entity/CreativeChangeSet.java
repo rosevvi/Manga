@@ -52,6 +52,8 @@ public class CreativeChangeSet {
     private String payloadJson;
     /** 应用或拒绝后持久化的结构化恢复结果。 */
     private String resultJson;
+    /** 已批准提案等待的项目任务运行标识，可在同一项目的多个提案间复用。 */
+    private String taskRunId;
     /** 创建时间。 */
     private LocalDateTime createdAt;
     /** 更新时间。 */

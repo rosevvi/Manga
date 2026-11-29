@@ -124,14 +124,8 @@
   padding: 0 10px;
   border: 1px solid #302a34;
   border-radius: 6px;
-  outline: 0;
   color: #eeeaf0;
   background: #0e0c10;
   font: inherit;
   font-size: 10px;
-}
-
-.manga-image-url:focus {
-  border-color: #7044a9;
-  box-shadow: 0 0 0 3px rgba(111, 65, 169, 0.12);
 }

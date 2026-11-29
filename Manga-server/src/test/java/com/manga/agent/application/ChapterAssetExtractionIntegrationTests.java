@@ -5,8 +5,19 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintPreflight;
 import com.manga.agent.capability.*;
+import com.manga.agent.changeset.ApprovalDecision;
+import com.manga.agent.changeset.ApprovalStatus;
+import com.manga.agent.changeset.ChangeSetApprovalService;
+import com.manga.agent.changeset.ChangeSetKind;
+import com.manga.agent.changeset.ChangeSetQueryService;
+import com.manga.agent.changeset.ChangeSetStatus;
+import com.manga.agent.changeset.ScriptChangeSet;
+import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.agent.harness.MangaAgentInvoker;
+import com.manga.agent.profile.AgentProfileKey;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.security.AuthenticatedUser;
 import com.manga.entity.AiProviderConfig;
@@ -32,6 +43,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
@@ -52,6 +64,10 @@ class ChapterAssetExtractionIntegrationTests {
     @Autowired AgentBlueprintPreflight preflight;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
+    @Autowired RunAdmissionService admission;
+    @Autowired ChangeSetApprovalService approvals;
+    @Autowired ChangeSetQueryService proposals;
+    @Autowired CreativeRunQueryService runs;
     @MockitoBean MangaAgentInvoker model;
     @MockitoBean AiProviderConfigRepository configs;
 
@@ -97,6 +113,65 @@ class ChapterAssetExtractionIntegrationTests {
         String error = waitFor(project, chapter, CreativeRunStatus.FAILED).errorMessage();
         assertThat(error).contains("模型");
         assertThat(scripts.findChapterForUser(project, chapter, USER).rawContent()).contains("铜铃");
+    }
+
+    @Test
+    void directorCanRequestAndApproveAnOwnedChaptersAssetExtraction() {
+        long project = project();
+        long chapter = single(project);
+        var previous = waitFor(project, chapter, CreativeRunStatus.FAILED);
+        configureModel();
+        var resumed = new AtomicReference<String>();
+        when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
+            AgentBlueprint blueprint = call.getArgument(0);
+            AgentRuntimeContext context = call.getArgument(1);
+            if (blueprint.profileKey() == AgentProfileKey.MANGA_DIRECTOR) {
+                assertThat(blueprint.capabilities()).extracting(item -> item.name())
+                        .contains(CapabilityName.START_PROJECT_TASK, CapabilityName.GET_PROJECT_TASK);
+                if (proposals.list(USER, context.runId(), null, null).isEmpty()) {
+                    var input = json.createObjectNode().put("operationType", "EXTRACT_CHAPTER_ASSETS").put("resourceId", chapter);
+                    tools.require(CapabilityName.START_PROJECT_TASK).execute(new CapabilityCommand(input), context);
+                } else {
+                    resumed.set(call.getArgument(2));
+                }
+            } else {
+                saveBell(context);
+            }
+            return Flux.empty();
+        }));
+
+        var parent = admission.admit(new StartCreativeRunCommand(USER, UUID.randomUUID().toString(),
+                CreativeRunTriggerSource.CONVERSATION, CreativeOperationType.ASSISTANT_CHAT, null, project, null,
+                AgentPermissionPolicy.PROPOSE_CHANGES, "识别并保存初遇的资产"));
+        var proposal = await().atMost(Duration.ofSeconds(15)).until(() -> proposals.list(USER, parent.runId(), null, null),
+                rows -> !rows.isEmpty()).getFirst();
+        assertThat(proposal.kind()).isEqualTo(ChangeSetKind.PROJECT_TASK);
+        assertThat(proposal.status()).isEqualTo(ChangeSetStatus.PENDING);
+        assertThat(extraction.latest(project, chapter, USER).runId()).isEqualTo(previous.runId());
+
+        var approval = approvals.decide(proposal.changeSetId(), USER, ApprovalDecision.APPROVE, null);
+        assertThat(approval.status()).isEqualTo(ApprovalStatus.APPROVED);
+        assertThat(approvals.decide(proposal.changeSetId(), USER, ApprovalDecision.APPROVE, null).taskRunId()).isEqualTo(approval.taskRunId());
+        assertThat(waitFor(project, chapter, CreativeRunStatus.COMPLETED).runId()).isEqualTo(approval.taskRunId());
+        assertThat(proposals.find(USER, proposal.changeSetId()).taskRunId()).isEqualTo(approval.taskRunId());
+        assertThat(assets.chapter(project, chapter, USER)).hasSize(1);
+        await().atMost(Duration.ofSeconds(15)).until(() -> runs.findOwned(parent.runId(), USER).status(),
+                status -> status == CreativeRunStatus.COMPLETED);
+        assertThat(resumed.get()).contains("<project_task_result>", "本章已识别 1 项资产");
+    }
+
+    @Test
+    void applyingAnApprovedNewChapterAutomaticallyStartsExtraction() {
+        configureModel();
+        when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
+            saveBell(call.getArgument(1));
+            return Flux.empty();
+        }));
+        long project = project();
+        long chapter = scripts.applyApproved(project, USER, ACTOR,
+                new ScriptChangeSet(null, "初遇", null, "阿宁在渡口拾起铜铃。", List.of()));
+        waitFor(project, chapter, CreativeRunStatus.COMPLETED);
+        assertThat(assets.chapter(project, chapter, USER)).hasSize(1);
     }
 
     @Test
@@ -156,6 +231,13 @@ class ChapterAssetExtractionIntegrationTests {
         when(configs.findDefaultOwnedBy(USER)).thenReturn(Optional.of(AiProviderConfig.builder()
                 .id(1L).enabled(true).providerType(AiProviderType.OPENAI_COMPATIBLE)
                 .baseUrl("https://example.invalid/v1").defaultModel("test-model").build()));
+    }
+
+    private void saveBell(AgentRuntimeContext context) {
+        var source = extraction.read(context, 0);
+        ObjectNode input = json.createObjectNode().put("revision", source.revision()).put("synopsis", "阿宁拾起铜铃。");
+        input.putArray("assets").addObject().put("assetKind", "PROP").putObject("fields").put("displayName", "铜铃");
+        tools.require(CapabilityName.REGISTER_CHAPTER_ASSETS).execute(new CapabilityCommand(input), context);
     }
 
     private long project() {

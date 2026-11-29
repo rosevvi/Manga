@@ -1,6 +1,7 @@
 package com.manga.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.manga.agent.domain.CreativeStepStatus;
 import com.manga.entity.CreativeStep;
 import org.apache.ibatis.annotations.Param;
 
@@ -22,7 +23,11 @@ public interface CreativeStepMapper extends BaseMapper<CreativeStep> {
 
     /** 审批恢复时替换状态会话，仅推进调度版本，不修改 Blueprint。 */
     int resumeApproval(@Param("stepId") String stepId, @Param("sessionId") String sessionId,
-            @Param("result") String result, @Param("maxAttempts") int maxAttempts, @Param("actor") String actor);
+            @Param("result") String result, @Param("maxAttempts") int maxAttempts, @Param("actor") String actor,
+            @Param("waitingStatus") CreativeStepStatus waitingStatus);
+
+    /** 进入专用项目任务等待，保留冻结的 Blueprint。 */
+    int awaitProjectTask(@Param("stepId") String stepId, @Param("actor") String actor);
 
     /** 持有 Run 锁时为首次执行的导入任务补齐模型快照。 */
     int freezeBlueprint(@Param("stepId") String stepId, @Param("snapshot") String snapshot,

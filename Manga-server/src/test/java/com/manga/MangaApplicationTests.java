@@ -17,6 +17,9 @@ import com.manga.agent.changeset.ChangeSetProposalService;
 import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.agent.changeset.ChangeSetConstants;
 import com.manga.agent.capability.AgentRuntimeContext;
+import com.manga.agent.capability.CapabilityCommand;
+import com.manga.agent.capability.CapabilityName;
+import com.manga.agent.capability.ProposeVideoGenerationCapability;
 import com.manga.agent.changeset.ApprovalDecision;
 import com.manga.agent.changeset.ApprovalStatus;
 import com.manga.agent.generation.AgnesVideoProvider;
@@ -28,6 +31,7 @@ import com.manga.agent.generation.GenerationSubmission;
 import com.manga.service.security.SecretCipher;
 import com.manga.service.TokenService;
 import com.manga.common.enums.UserRole;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Set;
 import org.springframework.http.MediaType;
@@ -104,6 +108,8 @@ class MangaApplicationTests {
     private GenerationJobQueryService generationQueries;
     @Autowired
     private ChangeSetProposalService proposals;
+    @Autowired
+    private ProposeVideoGenerationCapability videoProposal;
 
     /** 模型边界模拟提案工具，真实验证文本与工具落库、等待审批、幂等应用和原规格恢复。 */
     @ParameterizedTest
@@ -405,9 +411,10 @@ class MangaApplicationTests {
         assertThat(videos).doesNotContain(name);
     }
 
-    /** 验证拒绝与审批后轮询、MP4 转存和 Run 恢复。 */
-    @Test
-    void videoProposalAndJobCompleteWithoutUsingTextModel() throws Exception {
+    /** 验证手动入口和助手工具共用审批、轮询、MP4 转存和 Run 恢复。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void videoProposalAndJobCompleteAfterApproval(boolean fromAssistant) throws Exception {
         Long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
         String name = "video-test-" + UUID.randomUUID();
         jdbcTemplate.update("INSERT INTO manga_project (owner_user_id, name, created_by, updated_by) VALUES (?, ?, 'test', 'test')",
@@ -442,14 +449,16 @@ class MangaApplicationTests {
                 Integer.class, run.runId())).isZero();
 
         String resultUrl = "https://platform-outputs.agnes-ai.space/video.mp4";
-        doReturn(new GenerationSubmission("video-test", new GenerationSnapshot(GenerationJobStatus.SUBMITTED, 0, null, null)))
+        doReturn(new GenerationSubmission("video-test-" + UUID.randomUUID(), new GenerationSnapshot(GenerationJobStatus.SUBMITTED, 0, null, null)))
                 .when(agnes).submit(any());
         doReturn(new GenerationSnapshot(GenerationJobStatus.MATERIALIZING, 100, null, null, resultUrl))
                 .when(agnes).query(any());
         doReturn(new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0})
                 .when(agnes).download(any());
-        var approved = startVideo(userId, projectId, shotId, input);
+        var approved = fromAssistant ? startAssistantVideo(userId, projectId, input) : startVideo(userId, projectId, shotId, input);
         awaitRunStatus(approved.runId(), CreativeRunStatus.WAITING);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE run_id = ?",
+                Integer.class, approved.runId())).isZero();
         String approvedProposal = jdbcTemplate.queryForObject("SELECT change_set_id FROM manga_creative_change_set WHERE run_id = ?",
                 String.class, approved.runId());
         assertThat(changeSetApprovals.decide(approvedProposal, userId, ApprovalDecision.APPROVE, null).status())
@@ -476,6 +485,30 @@ class MangaApplicationTests {
         return creativeRuntime.start(StartCreativeRunCommand.manual(userId, UUID.randomUUID().toString(), projectId,
                 CreativeOperationType.GENERATE_SHOT_VIDEO, new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, shotId),
                 AgentPermissionPolicy.PROPOSE_CHANGES, input));
+    }
+
+    /** 模拟模型选择视频工具，提案、权限和作业仍使用真实实现。 */
+    private CreativeRunStartResult startAssistantVideo(long userId, long projectId, String input) throws JsonProcessingException {
+        String callId = "video-tool";
+        String toolName = CapabilityName.PROPOSE_VIDEO_GENERATION.code();
+        var command = new CapabilityCommand(objectMapper.readTree(input), callId);
+        AtomicBoolean proposed = new AtomicBoolean();
+        when(invoker.invokeUntil(any(), any(), any(), any())).thenAnswer(invocation -> {
+            AgentRuntimeContext context = invocation.getArgument(1);
+            return Flux.defer(() -> {
+                if (proposed.getAndSet(true)) {
+                    return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block", "视频已生成"));
+                }
+                return Flux.just((AgentEvent) new ToolResultStartEvent("reply", callId, toolName))
+                        .concatWith(Flux.defer(() -> {
+                            videoProposal.execute(command, context);
+                            return Flux.just(new ToolResultEndEvent("reply", callId, toolName, ToolResultState.SUCCESS));
+                        }));
+            });
+        });
+        return creativeRuntime.start(new StartCreativeRunCommand(userId, UUID.randomUUID().toString(),
+                CreativeRunTriggerSource.CONVERSATION, CreativeOperationType.ASSISTANT_CHAT, null, projectId,
+                null, AgentPermissionPolicy.PROPOSE_CHANGES, "为当前镜头生成视频"));
     }
 
     /**

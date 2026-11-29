@@ -107,7 +107,14 @@ public class ProjectService {
     @Transactional
     public ProjectResponse update(long projectId, ProjectUpdateRequest request) {
         long ownerUserId = SecurityUtils.requireCurrentUserId();
-        revisionService.edit(projectId, ownerUserId, null, SecurityUtils.requireCurrentUsername());
+        updateForUser(projectId, ownerUserId, SecurityUtils.requireCurrentUsername(), request);
+        return toResponse(requireOwnedProject(projectId, ownerUserId));
+    }
+
+    /** 应用已审批的项目设置，沿用页面写入和审计规则。 */
+    @Transactional
+    public void updateForUser(long projectId, long ownerUserId, String actor, ProjectUpdateRequest request) {
+        revisionService.edit(projectId, ownerUserId, null, actor);
         requireOwnedProject(projectId, ownerUserId);
         MangaProject project = MangaProject.builder()
                 .id(projectId)
@@ -124,12 +131,17 @@ public class ProjectService {
                 .artStyleDescription(normalize(request.artStyleDescription()))
                 .artStyleImagePrompt(normalize(request.artStyleImagePrompt()))
                 .artStyleImageUrl(normalize(request.artStyleImageUrl()))
-                .updatedBy(SecurityUtils.requireCurrentUsername())
+                .updatedBy(actor)
                 .build();
         projectRepository.update(project, ownerUserId);
         log.info("Project updated projectId={} ownerUserId={} status={}",
                 projectId, ownerUserId, project.getStatus());
-        return toResponse(requireOwnedProject(projectId, ownerUserId));
+    }
+
+    /** 验证项目设置中的领域选项，供审批草稿使用。 */
+    public void validateSettings(ProjectUpdateRequest request) {
+        resolveAspectRatio(request.aspectRatio());
+        resolveArtStyle(request.artStyle());
     }
 
     /** 删除当前用户拥有的项目。 */

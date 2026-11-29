@@ -425,7 +425,6 @@
   width: 100%;
   border: 1px solid #302a34;
   border-radius: 6px;
-  outline: 0;
   color: #eeeaf0;
   background: #0e0c10;
   font: inherit;
@@ -670,13 +669,6 @@
 .project-image-field.field-wide .manga-image-empty {
   min-height: 0;
   aspect-ratio: 16 / 9;
-}
-
-.workspace-field input:focus,
-.workspace-field select:focus,
-.workspace-field textarea:focus {
-  border-color: #7044a9;
-  box-shadow: 0 0 0 3px rgba(111, 65, 169, 0.12);
 }
 
 .workspace-modal > footer {

@@ -1,6 +1,7 @@
 package com.manga.agent.blueprint;
 
 import com.manga.agent.capability.CapabilityDescriptor;
+import com.manga.agent.application.DirectorProjectTask;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.capability.CapabilityRegistry;
 import com.manga.agent.config.CreativeAgentProperties;
@@ -24,6 +25,7 @@ import com.manga.repository.AiProviderConfigRepository;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.EnumSet;
 import java.util.Objects;
 
 /**
@@ -88,11 +90,19 @@ public class AgentBlueprintCompiler {
             policy = new AgentExecutionPolicy(policy.profileId(), policy.displayName(), policy.model(),
                     new AgentBudgetLimits(1, 1, 1, 0, 1, turns + 1), true);
         }
-        List<CapabilityManifest> capabilities = capabilityRegistry.descriptors(profile.allowedCapabilities()).stream()
+        boolean projectDirector = !sandbox && profile.key() == AgentProfileKey.MANGA_DIRECTOR
+                && (request.profileId() == null || AgentProfileKey.MANGA_DIRECTOR.code().equals(request.profileId()));
+        var allowed = EnumSet.noneOf(CapabilityName.class);
+        allowed.addAll(profile.allowedCapabilities());
+        if (projectDirector) {
+            allowed.addAll(CapabilityName.directorProjectCapabilities());
+        }
+        List<CapabilityManifest> capabilities = capabilityRegistry.descriptors(allowed).stream()
                 .filter(capability -> request.permissionPolicy().allows(capability.requiredPermission()))
                 .filter(capability -> !sandbox || CapabilityName.phaseTwoReadOnlyCapabilities().contains(capability.name()))
                 .map(this::manifest).toList();
-        String prompt = profile.systemPrompt() + (sandbox ? AgentProfileContracts.SANDBOX_PROMPT : "");
+        String prompt = profile.systemPrompt() + (sandbox ? AgentProfileContracts.SANDBOX_PROMPT
+                : projectDirector ? DirectorProjectTask.DIRECTOR_GUIDANCE : "");
         var material = new AgentBlueprintFingerprintMaterial(profile.key(), profile.version(), model, prompt,
                 request.stableVariables(), capabilities, request.permissionPolicy(), turns, policy);
         String fingerprint = blueprintCodec.fingerprint(material);

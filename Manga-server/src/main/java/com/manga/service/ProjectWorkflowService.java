@@ -15,6 +15,7 @@ import java.util.Optional;
 public class ProjectWorkflowService {
 
     private final ProjectWorkflowRepository workflowRepository;
+    private final ProjectRevisionService revisions;
 
     /** 获取项目工作流记录，不存在时创建初始记录。 */
     @Transactional
@@ -34,7 +35,8 @@ public class ProjectWorkflowService {
 
     /** 手动设置项目当前工作阶段。 */
     @Transactional
-    public ProjectWorkflow setStage(long projectId, ProjectWorkflowStage stage, String actor) {
+    public ProjectWorkflow setStage(long projectId, long userId, ProjectWorkflowStage stage, String actor) {
+        revisions.edit(projectId, userId, null, actor);
         ProjectWorkflow workflow = getOrCreate(projectId, actor);
         workflow.setCurrentStage(stage);
         workflow.setUpdatedBy(actor);

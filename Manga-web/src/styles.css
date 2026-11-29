@@ -111,14 +111,16 @@ input[type=radio] {
   font-size: 12px;
 }
 
-button:focus-visible,
+button:where(:not([role=combobox])):focus-visible,
 a:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
 summary:focus-visible {
   outline: 2px solid #a768ff;
   outline-offset: 3px;
+}
+
+:is(input, select, textarea, [role=combobox]):focus-visible {
+  outline: 1px solid var(--muted);
+  outline-offset: -1px;
 }
 
 .site-shell {
@@ -770,17 +772,10 @@ summary:focus-visible {
   padding: 0 13px;
   border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 7px;
-  outline: 0;
   background: rgba(3, 3, 6, 0.62);
   color: #ffffff;
   font: inherit;
   font-size: 13px;
-  transition: border-color 160ms ease, box-shadow 160ms ease;
-}
-
-.login-form input:focus {
-  border-color: rgba(167, 104, 255, 0.72);
-  box-shadow: 0 0 0 3px rgba(146, 80, 245, 0.12);
 }
 
 .login-error {

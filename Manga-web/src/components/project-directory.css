@@ -64,7 +64,7 @@
   background: var(--workspace-inset);
 }
 
-.project-directory-search:focus-within { border-color: var(--workspace-accent); }
+.project-directory-search:focus-within { border-color: var(--muted); }
 .project-directory-search svg { flex-shrink: 0; }
 .project-directory-search input { min-height: 36px; padding: 0; font-size: 12px; }
 .project-directory-search input:focus-visible { outline: none; }

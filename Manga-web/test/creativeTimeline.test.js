@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { timelineCards, loadTimelineSince, createSequenceBuffer, unprojectedRootText, taskActionSequences, orderedExecutionSections, groupConversationThoughts } from '../src/components/creativeTimeline.js'
+import { buildConversationTimeline } from '../src/components/conversationTimelineModel.js'
 import { imageRegenerationRequest } from '../src/components/changeSetPreview.js'
 
 const started = { id: 'r:1', sequence: 1, type: 'TOOL_STARTED', stepId: 's', ownerEpoch: 1, actionId: 'tool', status: 'RUNNING', startedAt: '2026-11-14T12:00:00' }
@@ -101,6 +102,32 @@ test('conversation groups consecutive thoughts without moving tool results or mi
   assert.deepEqual(grouped.map(({ id }) => id), ['first', 'tool', 'after-tool', 'new-attempt'])
   assert.equal(grouped[0].resultSummary, '正在查询项目。')
   assert.equal(items[0].resultSummary, '正在查询')
+})
+
+test('conversation closes the previous attempt and keeps tool results and child work in journal order', () => {
+  const root = { stepId: 'director', ownerEpoch: 1 }
+  const child = { stepId: 'worker', parentStepId: 'director', ownerEpoch: 1 }
+  const events = [
+    { ...root, type: 'REASONING_DELTA', resultSummary: '第一次分析' },
+    { ...root, ownerEpoch: 2, type: 'STEP_STARTED' },
+    { ...root, ownerEpoch: 2, type: 'TOOL_STARTED', actionId: 'tool', status: 'RUNNING' },
+    { ...child, type: 'STEP_STARTED' },
+    { ...child, type: 'CONTENT_DELTA', resultSummary: '协作结果' },
+    { ...root, ownerEpoch: 2, type: 'TOOL_COMPLETED', actionId: 'tool', status: 'SUCCESS', resultSummary: '查询完成' },
+    { ...child, type: 'STEP_COMPLETED' },
+    { ...root, ownerEpoch: 2, type: 'CONTENT_DELTA', resultSummary: '最终回答' },
+  ].map((item, index) => ({ ...item, id: `r:${index + 1}`, sequence: index + 1 }))
+  const retry = buildConversationTimeline({ events: events.slice(0, 2) })
+  assert.equal(retry.items[0].streaming, false)
+  const live = buildConversationTimeline({ events })
+  assert.deepEqual(live.items.map(({ id }) => id), ['r:1', 'r:3', 'worker', 'r:8'])
+  assert.equal(live.items[1].resultSummary, '查询完成')
+  assert.equal(live.items[2].children[0].resultSummary, '协作结果')
+  assert.equal(live.items[2].active, false)
+  assert.equal(live.items[3].streaming, true)
+  const restored = buildConversationTimeline({ events, historyOnly: true, persistedAnswer: '最终回答' })
+  assert.equal(restored.items.filter((item) => item.resultSummary === '最终回答').length, 1)
+  assert.equal(restored.items[3].streaming, false)
 })
 
 test('collaboration appears between the director output before and after delegation', () => {

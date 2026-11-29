@@ -25,6 +25,10 @@ public class CreativeChangeSetRepository {
     public List<CreativeChangeSet> findVisible(long userId, String runId, String conversationId, Long beforeId, int limit) {
         return mapper.findVisible(userId, runId, conversationId, beforeId, limit);
     }
+    /** 返回具有持久化终态结果的待恢复提案。 */
+    public List<String> findReadyProjectTaskApprovals(String taskRunId, int limit) {
+        return mapper.findReadyProjectTaskApprovals(taskRunId, limit);
+    }
     /** 首次保存不可变提案。 */
     public void create(CreativeChangeSet value) { mapper.insert(value); }
     /** 在持有 Run 锁时推进聚合状态。 */

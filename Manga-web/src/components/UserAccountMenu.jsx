@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { changeCurrentPassword, updateCurrentUser } from '../api/authApi'
-import { AUTH_CONFIG, REGISTRATION_SOURCE } from '../constants/auth'
+import { AUTH_CONFIG, DEFAULT_ACCOUNT_AVATAR, REGISTRATION_SOURCE } from '../constants/auth'
 import { useLanguage } from '../i18n/LanguageContext'
 import './user-account.css'
 
@@ -161,7 +161,7 @@ function UserAccountMenu({ authSession, displayName, onLogout, onUserUpdated }) 
         aria-expanded={menuOpen}
         onClick={() => setMenuOpen((open) => !open)}
       >
-        <img src="/assets/shadow-awakening.png" alt="" />
+        <img src={DEFAULT_ACCOUNT_AVATAR} alt="" />
         <span>{displayName}</span>
         <ChevronRight size={13} className={menuOpen ? 'profile-chevron open' : 'profile-chevron'} />
       </button>
@@ -169,7 +169,7 @@ function UserAccountMenu({ authSession, displayName, onLogout, onUserUpdated }) 
       {menuOpen && (
         <div className="account-dropdown" role="menu">
           <div className="account-dropdown-header">
-            <img src="/assets/shadow-awakening.png" alt="" />
+            <img src={DEFAULT_ACCOUNT_AVATAR} alt="" />
             <div>
               <strong>{displayName}</strong>
               <span>@{user?.username ?? 'preview'}</span>
@@ -209,7 +209,7 @@ function UserAccountMenu({ authSession, displayName, onLogout, onUserUpdated }) 
             {activePanel === ACCOUNT_PANEL.PROFILE && (
               <form className="account-panel-form" onSubmit={submitProfile}>
                 <div className="profile-summary-card">
-                  <img src="/assets/shadow-awakening.png" alt="" />
+                  <img src={DEFAULT_ACCOUNT_AVATAR} alt="" />
                   <div><strong>{displayName}</strong><span>@{user?.username ?? 'preview'}</span></div>
                   <span>{user?.status ?? (user?.guest ? 'GUEST' : 'ACTIVE')}</span>
                 </div>

@@ -1,6 +1,8 @@
 package com.manga.agent.changeset;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.manga.agent.application.DirectorProjectTask;
+import com.manga.agent.application.DirectorProjectTaskService;
 import com.manga.agent.collaboration.CreativeReviewGate;
 import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.domain.AgentPermissionPolicy;
@@ -55,6 +57,8 @@ public class ChangeSetProposalService {
     private final VideoGenerationConfigService videoConfigs;
     private final StoryboardShotRepository shots;
     private final CreativeReviewGate reviewGate;
+    private final AssetEditApprovalService assetEdits;
+    private final ProjectEditorApplication projectEdits;
 
     /** 围栏校验、目标归属和 Schema 校验后保存单步骤唯一草稿；重试只返回原草稿。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -63,20 +67,46 @@ public class ChangeSetProposalService {
         CreativeRun run = runs.lockByRunId(context.runId());
         CreativeStep step = steps.findByStepId(context.stepId()).orElse(null);
         requireOwner(run, step, context);
+        if ((kind == ChangeSetKind.PROJECT_TASK || kind == ChangeSetKind.ASSET_EDIT || kind == ChangeSetKind.PROJECT_EDIT)
+                && !DirectorProjectTaskService.isDirectorChat(run, step.getParentStepId())) {
+            throw new BusinessException(ChangeSetResponseCode.INVALID);
+        }
         reviewGate.requireCandidate(step, kind, input);
         CreativeChangeSet existing = proposals.findByStep(context.stepId()).orElse(null);
         if (Objects.nonNull(existing)) {
-            if (existing.getStatus() != ChangeSetStatus.DRAFT) {
+            if (existing.getStatus() != ChangeSetStatus.DRAFT || existing.getKind() != kind) {
                 throw new BusinessException(ChangeSetResponseCode.ALREADY_PROPOSED, HttpStatus.CONFLICT);
             }
             return new ProposalReceipt(existing.getChangeSetId(), existing.getStatus());
         }
         Object payload;
+        Object editSnapshot = null;
         Long chapterId;
         Long mediaShotId = null;
         boolean assetImage = run.getOperationType() == CreativeOperationType.GENERATE_ASSET_IMAGE;
         if (assetImage && kind != ChangeSetKind.IMAGE_GENERATION) throw new BusinessException(ChangeSetResponseCode.INVALID);
-        if (kind == ChangeSetKind.SCRIPT) {
+        MangaProject project = revisions.lock(run.getProjectId(), run.getUserId());
+        if (!Objects.equals(project.getRevision(), step.getBaseProjectRevision())) {
+            throw new BusinessException(ChangeSetResponseCode.REVISION_CONFLICT, HttpStatus.CONFLICT);
+        }
+        if (kind == ChangeSetKind.ASSET_EDIT) {
+            var edit = assetEdits.prepare(input, project.getId(), run.getUserId());
+            payload = edit.proposed();
+            chapterId = edit.proposed().chapterId();
+            editSnapshot = edit.before();
+        } else if (kind == ChangeSetKind.PROJECT_EDIT) {
+            var edit = projectEdits.prepare(project.getId(), run.getUserId(), input);
+            payload = edit.proposed();
+            chapterId = edit.chapterId();
+            editSnapshot = edit.before();
+        } else if (kind == ChangeSetKind.PROJECT_TASK) {
+            DirectorProjectTask task = codec.validate(input, DirectorProjectTask.class);
+            if (!task.operationType().requiresLaunchApproval()) {
+                throw new BusinessException(ChangeSetResponseCode.INVALID);
+            }
+            payload = task;
+            chapterId = task.resourceId();
+        } else if (kind == ChangeSetKind.SCRIPT) {
             ScriptChangeSet script = codec.validate(input, ScriptChangeSet.class);
             payload = script;
             chapterId = script.chapterId();
@@ -106,10 +136,6 @@ public class ChangeSetProposalService {
                 && (kind != ChangeSetKind.VIDEO_GENERATION || !Objects.equals(mediaShotId, run.getTargetId())))) {
             throw new BusinessException(ChangeSetResponseCode.INVALID);
         }
-        MangaProject project = revisions.lock(run.getProjectId(), run.getUserId());
-        if (!Objects.equals(project.getRevision(), step.getBaseProjectRevision())) {
-            throw new BusinessException(ChangeSetResponseCode.REVISION_CONFLICT, HttpStatus.CONFLICT);
-        }
         ProjectScriptChapter chapter = Objects.isNull(chapterId) ? null : revisions.chapter(project.getId(), chapterId);
         Object before;
         if (kind == ChangeSetKind.SCRIPT) {
@@ -118,7 +144,9 @@ public class ChangeSetProposalService {
             before = Objects.isNull(current) ? null : new ScriptChangeSet(chapterId, current.title(), current.synopsis(), current.rawContent(), current.scenes());
         } else if (kind == ChangeSetKind.STORYBOARD) {
             before = storyboards.findAllForUser(project.getId(), run.getUserId(), chapterId);
-        } else if (assetImage) {
+        } else if (kind == ChangeSetKind.PROJECT_EDIT || kind == ChangeSetKind.ASSET_EDIT) {
+            before = editSnapshot;
+        } else if (assetImage || kind == ChangeSetKind.PROJECT_TASK) {
             // 资产图片设置保存在关系型字段中，提案无需额外复制资产资料。
             before = null;
         } else {

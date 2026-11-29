@@ -63,7 +63,7 @@ public class ChangeSetQueryService {
                 proposal.getBaseProjectRevision(), proposal.getBaseChapterRevision(), codec.tree(proposal.getBeforeJson()), proposedView(proposal),
                 Objects.isNull(approval) ? null : approval.getStatus(), Objects.isNull(approval) ? null : approval.getExpiresAt(),
                 Objects.isNull(approval) ? null : approval.getDecidedBy(), Objects.isNull(approval) ? null : approval.getDecidedAt(),
-                Objects.isNull(approval) ? null : approval.getComment());
+                Objects.isNull(approval) ? null : approval.getComment(), proposal.getTaskRunId());
     }
 
     /** 媒体提案以当前 Schema 输出，兼容数据库中已冻结的旧载荷。 */

@@ -231,7 +231,13 @@
         SET status = 'READY', schedule_version = schedule_version + 1, owner_instance_id = NULL,
             lease_until = NULL, state_session_id = #{sessionId}, approval_result_json = #{result},
             max_attempts = attempt_no + #{maxAttempts}, updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP
+        WHERE step_id = #{stepId} AND status = #{waitingStatus} AND approval_result_json IS NULL
+    </update>
+    <update id="awaitProjectTask">
+        UPDATE manga_creative_step
+        SET status = 'WAITING_CHILDREN', updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP
         WHERE step_id = #{stepId} AND status = 'WAITING_APPROVAL' AND approval_result_json IS NULL
+          AND owner_instance_id IS NULL AND lease_until IS NULL
     </update>
     <update id="awaitJob">
         UPDATE manga_creative_step

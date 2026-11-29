@@ -3,26 +3,41 @@
 <mapper namespace="com.manga.mapper.CreativeChangeSetMapper">
     <update id="updateState">
         UPDATE manga_creative_change_set
-        SET status = #{value.status}, result_json = #{value.resultJson}, updated_by = #{value.updatedBy}, updated_at = CURRENT_TIMESTAMP
+        SET status = #{value.status}, result_json = #{value.resultJson}, task_run_id = #{value.taskRunId},
+            updated_by = #{value.updatedBy}, updated_at = CURRENT_TIMESTAMP
         WHERE change_set_id = #{value.changeSetId} AND status IN ('DRAFT', 'PENDING')
     </update>
     <select id="findByStep" resultType="com.manga.entity.CreativeChangeSet">
-        SELECT id, change_set_id, run_id, step_id, user_id, project_id, chapter_id, kind, schema_version, instruction, status, base_project_revision, base_chapter_revision, before_json, payload_json, result_json, created_at, updated_at, created_by, updated_by
+        SELECT id, change_set_id, run_id, step_id, user_id, project_id, chapter_id, kind, schema_version, instruction, status, base_project_revision, base_chapter_revision, before_json, payload_json, result_json, task_run_id, created_at, updated_at, created_by, updated_by
         FROM manga_creative_change_set WHERE step_id = #{stepId}
     </select>
     <select id="findByRun" resultType="com.manga.entity.CreativeChangeSet">
-        SELECT id, change_set_id, run_id, step_id, user_id, project_id, chapter_id, kind, schema_version, instruction, status, base_project_revision, base_chapter_revision, before_json, payload_json, result_json, created_at, updated_at, created_by, updated_by
+        SELECT id, change_set_id, run_id, step_id, user_id, project_id, chapter_id, kind, schema_version, instruction, status, base_project_revision, base_chapter_revision, before_json, payload_json, result_json, task_run_id, created_at, updated_at, created_by, updated_by
         FROM manga_creative_change_set WHERE run_id = #{runId} ORDER BY id ASC
     </select>
     <select id="findVisible" resultType="com.manga.entity.CreativeChangeSet">
         SELECT c.id, c.change_set_id, c.run_id, c.step_id, c.user_id, c.project_id, c.chapter_id, c.kind,
                c.schema_version, c.instruction, c.status, c.base_project_revision, c.base_chapter_revision,
-               c.before_json, c.payload_json, c.result_json, c.created_at, c.updated_at, c.created_by, c.updated_by
+               c.before_json, c.payload_json, c.result_json, c.task_run_id, c.created_at, c.updated_at, c.created_by, c.updated_by
         FROM manga_creative_change_set c JOIN manga_creative_run r ON r.run_id = c.run_id
         WHERE c.user_id = #{userId} AND c.status != 'DRAFT'
         <if test="runId != null">AND c.run_id = #{runId}</if>
         <if test="conversationId != null">AND r.conversation_id = #{conversationId}</if>
         <if test="beforeId != null">AND c.id &lt; #{beforeId}</if>
         ORDER BY c.id DESC LIMIT #{limit}
+    </select>
+    <select id="findReadyProjectTaskApprovals" resultType="java.lang.String">
+        SELECT c.change_set_id
+        FROM manga_creative_change_set c
+        JOIN manga_creative_step s ON s.step_id = c.step_id
+        JOIN manga_creative_run parent ON parent.run_id = c.run_id
+        JOIN manga_creative_run task ON task.run_id = c.task_run_id
+            AND task.user_id = c.user_id AND task.project_id = c.project_id AND task.target_id = c.chapter_id
+        WHERE c.kind = 'PROJECT_TASK' AND c.status = 'APPLIED' AND parent.status = 'WAITING'
+            AND s.status = 'WAITING_CHILDREN' AND s.approval_result_json IS NULL
+            AND task.operation_type = 'EXTRACT_CHAPTER_ASSETS' AND task.target_type = 'CHAPTER'
+            AND task.status IN ('COMPLETED', 'FAILED', 'CANCELLED')
+        <if test="taskRunId != null">AND task.run_id = #{taskRunId}</if>
+        ORDER BY c.id LIMIT #{limit}
     </select>
 </mapper>

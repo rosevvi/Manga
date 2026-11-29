@@ -360,7 +360,6 @@
   padding: 0 10px;
   border: 1px solid #302a34;
   border-radius: 6px;
-  outline: 0;
   color: #eeeaf0;
   background: #0e0c10;
   font: inherit;
@@ -468,7 +467,6 @@
   padding: 10px 11px;
   border: 1px solid #302a34;
   border-radius: 7px;
-  outline: 0;
   color: #eeeaf0;
   background: #0e0c10;
   font: inherit;
@@ -482,13 +480,6 @@
   color: #d3bcff;
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 10px;
-}
-
-.script-raw-input:focus,
-.script-structure-input:focus,
-.script-ai-panel textarea:focus {
-  border-color: #7044a9;
-  box-shadow: 0 0 0 3px rgba(111, 65, 169, 0.12);
 }
 
 .script-panel-footer,

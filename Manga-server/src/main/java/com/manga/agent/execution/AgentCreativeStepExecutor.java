@@ -190,7 +190,9 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             return delegation.hasDraft(step.runId(), step.stepId());
         }
         return Set.of(CapabilityName.PROPOSE_SCRIPT_CHANGE.code(), CapabilityName.PROPOSE_STORYBOARD_CHANGE.code(),
-                CapabilityName.PROPOSE_IMAGE_GENERATION.code()).contains(toolName) && approvals.hasDraft(step.stepId());
+                CapabilityName.PROPOSE_IMAGE_GENERATION.code(), CapabilityName.PROPOSE_VIDEO_GENERATION.code(),
+                CapabilityName.PROPOSE_ASSET_EDIT.code(), CapabilityName.PROPOSE_PROJECT_EDIT.code(),
+                CapabilityName.START_PROJECT_TASK.code()).contains(toolName) && approvals.hasDraft(step.stepId());
     }
 
     /** 恢复 Blueprint，并复核 Step 独立保存的指纹列。 */

@@ -380,7 +380,7 @@ function AiProviderSettings({ accessToken, isGuest }) {
   }
 
   return (
-    <section className="workspace-module" aria-labelledby="ai-config-title">
+    <section className="workspace-module ai-config" aria-labelledby="ai-config-title">
       <header className="workspace-heading ai-config-heading">
         <div>
           <span className="workspace-eyebrow">{translate('aiConfig.eyebrow')}</span>

@@ -265,7 +265,6 @@
   font: inherit;
   line-height: 1.55;
 }
-.script-asset-prompt-field textarea:focus-visible { outline: 1px solid var(--creative-accent); }
 .script-asset-drawer-section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--creative-line); }
 .script-asset-drawer-section h3 { margin: 0 0 7px; font-size: 12px; }
 .script-asset-reference-grid, .script-reference-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(74px, 100%), 1fr)); gap: 7px; }

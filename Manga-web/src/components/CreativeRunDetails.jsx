@@ -8,6 +8,8 @@ import { CHAPTER_EXTRACTION_STARTED, RUN_STATUS_LABEL, creativeTaskName } from '
 import CreativeChangeSetPanel from './CreativeChangeSetPanel'
 import GenerationJobsPanel from './GenerationJobsPanel'
 import CreativeExecutionTimeline from './CreativeExecutionTimeline'
+import ConversationTimeline from './ConversationTimeline'
+import { ConversationAssistantTurn } from './ConversationTurns'
 import CreativeRepairPanel from './CreativeRepairPanel'
 import useCreativeRunActivity from './useCreativeRunActivity'
 import { imageProposalInstruction, imageRegenerationRequest, regenerationInstruction } from './changeSetPreview'
@@ -16,20 +18,42 @@ import './project-workspace.css'
 import './project-module.css'
 import './creative-workbench.css'
 
-/** 在历史回答旁恢复执行过程，正文继续由消息历史展示。 */
-export function ConversationTurnHistory({ accessToken, runId }) {
+/** 还原当前可见历史轮次的事件和正文，避免加载整段会话时并发拉取所有运行。 */
+export function ConversationTurnHistory({ accessToken, runId, answer, onOpenTask }) {
+  const [visible, setVisible] = useState(false)
+  const marker = useRef(null)
+  useEffect(() => {
+    const element = marker.current
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true)
+        observer.disconnect()
+      }
+    }, { root: element.closest('.task-center-scroll'), rootMargin: '240px 0px' })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  return <ConversationAssistantTurn ref={marker}>
+    {visible ? <RestoredConversationTurn accessToken={accessToken} runId={runId} answer={answer} onOpenTask={onOpenTask} />
+      : <ConversationTimeline events={[]} persistedAnswer={answer} historyOnly />}
+  </ConversationAssistantTurn>
+}
+
+function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask }) {
   const { run, graph, events, error, refreshRef } = useCreativeRunActivity(accessToken, runId, { historyOnly: true })
-  return <div className="chat-history-activity">
+  return <>
+    <ConversationTimeline events={events} graph={graph} run={run} persistedAnswer={answer} onOpenTask={onOpenTask} historyOnly />
+    <CreativeChangeSetPanel accessToken={accessToken} runId={runId} onOpenTask={onOpenTask} historyOnly />
+    {run?.errorMessage && <p className="conversation-failed" role="alert">{run.errorMessage}</p>}
     {error && <p role="alert" className="workspace-alert">{error}
       <button type="button" className="message-execution-link" onClick={() => refreshRef.current?.()}>重试读取</button></p>}
-    {!error && !run && <p className="process-muted" role="status">正在读取本轮过程…</p>}
-    <CreativeExecutionTimeline runId={runId} graph={graph} events={events} run={run} conversationView historyOnly />
-  </div>
+  </>
 }
 
 /** 对话内展示回复和业务操作，显式打开执行记录时展示运行详情。 */
 export default function CreativeRunDetails({ accessToken, runId, assistantFallback, originalInstruction, onRunChanged, onChanged, onRegenerate,
-  conversationView = false, stopInComposer = false }) {
+  conversationView = false, stopInComposer = false, onOpenTask }) {
   const [busy, setBusy] = useState(false)
   const [clock, setClock] = useState(Date.now())
   const callbacks = useRef({ onRunChanged, onRegenerate })
@@ -89,22 +113,24 @@ export default function CreativeRunDetails({ accessToken, runId, assistantFallba
   const canRetry = ['FAILED', 'CANCELLED'].includes(run?.status)
     && (run.triggerSource === CREATIVE_TRIGGER.CONVERSATION && originalInstruction?.trim() && callbacks.current.onRegenerate
       || run.triggerSource === CREATIVE_TRIGGER.MANUAL && ['PARSE_SCRIPT', 'GENERATE_SCRIPT_CHAPTER', 'GENERATE_CHAPTER_STORYBOARD', CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS].includes(run.operationType))
-  return <section className="task-detail" data-event-sequence={appliedSequence}>
+  const detail = <section className="task-detail" data-event-sequence={appliedSequence}>
     {!conversationView && <header className="task-detail-header"><div><h2>{creativeTaskName(run)}</h2><p><span className={`task-status ${run?.status?.toLowerCase()}`}>{stage || '正在恢复任务…'}</span><span><Clock3 size={12} /> {elapsed} 秒</span></p>
       <small>最后活动 {last?.occurredAt?.replace('T', ' ') || '等待执行记录'}</small></div>
       {!stopInComposer && run && !CREATIVE_TERMINAL_STATUSES.has(run.status) && <button type="button" className="workspace-secondary" disabled={busy} onClick={stop}><Square size={13} />停止</button>}
       {canRetry && <button type="button" className="workspace-primary" disabled={busy} onClick={() => regenerate()}>重新生成</button>}
     </header>}
     {run?.errorMessage && <div className="workspace-alert" role="alert">{!conversationView && <strong>{run.errorCode}</strong>}<p>{run.errorMessage}</p></div>}
-    <CreativeExecutionTimeline runId={runId} graph={graph} events={events} run={run} assistantFallback={assistantFallback}
-      conversationView={conversationView} />
+    {conversationView
+      ? <ConversationTimeline events={events} graph={graph} run={run} persistedAnswer={assistantFallback} onOpenTask={onOpenTask} />
+      : <CreativeExecutionTimeline runId={runId} graph={graph} events={events} run={run} assistantFallback={assistantFallback} />}
     {conversationView && canRetry && <button type="button" className="workspace-secondary" disabled={busy} onClick={() => regenerate()}>重试本轮</button>}
     <CreativeRepairPanel accessToken={accessToken} runId={runId} decisions={repairs} onChanged={() => refreshRef.current?.()} />
-    <CreativeChangeSetPanel accessToken={accessToken} runId={runId} wakeSequence={approval} onDecided={() => refreshRef.current?.()}
+    <CreativeChangeSetPanel accessToken={accessToken} runId={runId} wakeSequence={approval} onDecided={() => refreshRef.current?.()} onOpenTask={onOpenTask}
       onRegenerate={terminal ? regenerate : undefined} />
     {run?.projectId && <GenerationJobsPanel accessToken={accessToken} projectId={run.projectId} runId={runId}
       wakeSequence={media} waitingForJob={graph?.nodes.some((node) => node.status === 'WAITING_JOB')}
       canRegenerate={terminal} onImageRegenerate={regenerateImage} onAdopted={() => refreshRef.current?.()} />}
     {error && <p role="alert" className="workspace-alert">{error}</p>}
   </section>
+  return conversationView ? <ConversationAssistantTurn>{detail}</ConversationAssistantTurn> : detail
 }

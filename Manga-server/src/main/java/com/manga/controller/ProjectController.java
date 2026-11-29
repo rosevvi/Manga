@@ -106,9 +106,8 @@ public class ProjectController {
     public ApiResponse<ProjectResponse> updateWorkflowStage(
             @PathVariable long projectId,
             @Valid @RequestBody ProjectWorkflowStageUpdateRequest request) {
-        projectService.requireOwnedProject(projectId, SecurityUtils.requireCurrentUserId());
         ProjectWorkflow workflow = workflowService.setStage(
-                projectId, request.stage(), SecurityUtils.requireCurrentUsername());
+                projectId, SecurityUtils.requireCurrentUserId(), request.stage(), SecurityUtils.requireCurrentUsername());
         ProjectResponse result = projectService.findById(projectId);
         log.info("[ProjectController#updateWorkflowStage] response projectId={} stage={} revision={}",
                 projectId, workflow.getCurrentStage(), workflow.getStageRevision());

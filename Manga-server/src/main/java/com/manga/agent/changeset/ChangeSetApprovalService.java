@@ -2,12 +2,14 @@ package com.manga.agent.changeset;
 
 import com.manga.agent.application.CreativeEventService;
 import com.manga.agent.application.CreativeIdentifierGenerator;
+import com.manga.agent.application.DirectorProjectTaskService;
 import com.manga.agent.config.CreativeRuntimeProperties;
 import com.manga.agent.domain.CreativeActor;
 import com.manga.agent.domain.CreativeDispatchOutboxStatus;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeEventType;
 import com.manga.agent.domain.CreativeOperationType;
+import com.manga.agent.domain.CreativeResourceType;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.domain.CreativeStepStateMachine;
 import com.manga.agent.domain.CreativeStepStatus;
@@ -36,11 +38,13 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /** 用 Run 行锁串行化开放审批、批准、拒绝、过期和取消竞争。 */
 @Service
@@ -61,6 +65,7 @@ public class ChangeSetApprovalService {
     private final CreativeIdentifierGenerator identifiers;
     private final ApplicationEventPublisher publisher;
     private final GenerationJobService generationJobs;
+    private final DirectorProjectTaskService projectTasks;
 
     /** 工具结果后停止流，也用于进程重启后发现已落库草稿的步骤。 */
     @Transactional(readOnly = true)
@@ -114,11 +119,12 @@ public class ChangeSetApprovalService {
         events.append(run.getRunId(), claim.stepId(), CreativeEventType.CHANGESET_PROPOSED,
                 CreativeEventSources.RUNTIME, proposal.getChangeSetId(), new ProposalEvent(proposal.getChangeSetId(), proposal.getKind()));
         boolean fullAccess = Boolean.TRUE.equals(run.getAutoApproveRiskyChanges());
-        if (Boolean.TRUE.equals(run.getAutoApplyChanges()) && (fullAccess || isLowRisk(proposal))) {
+        if (Boolean.TRUE.equals(run.getAutoApplyChanges()) && (fullAccess || isLowRisk(proposal))
+                && !requiresExplicitApproval(proposal)) {
             long userId = run.getUserId();
             String comment = fullAccess ? ChangeSetConstants.FULL_ACCESS_APPROVAL_COMMENT : ChangeSetConstants.AUTO_APPLIED_COMMENT;
             ApprovalResult result = application.apply(proposal, userId, CreativeActor.user(userId), comment);
-            finish(proposal, approval, run, result.status(), comment, userId, result.resourceIds(), true);
+            finish(proposal, approval, run, result.status(), comment, userId, result.resourceIds(), result.taskRunId(), true);
             return true;
         }
         events.append(run.getRunId(), claim.stepId(), CreativeEventType.APPROVAL_REQUIRED,
@@ -130,7 +136,14 @@ public class ChangeSetApprovalService {
     /** 新增章节和追加分镜不会覆盖已保存内容，也不会提交外部生成。 */
     private boolean isLowRisk(CreativeChangeSet proposal) {
         return proposal.getKind() == ChangeSetKind.STORYBOARD
+                || proposal.getKind() == ChangeSetKind.PROJECT_TASK
                 || proposal.getKind() == ChangeSetKind.SCRIPT && Objects.isNull(proposal.getChapterId());
+    }
+
+    /** 涉及删除、可见性或产物替换的项目操作始终单独确认。 */
+    private boolean requiresExplicitApproval(CreativeChangeSet proposal) {
+        return proposal.getKind() == ChangeSetKind.PROJECT_EDIT
+                && codec.read(proposal.getPayloadJson(), ProjectEdit.class).requiresExplicitApproval();
     }
 
     /** 同一决定可幂等重放；批准、领域写入、审批人、结果和恢复 Outbox 在同一事务提交。 */
@@ -163,7 +176,7 @@ public class ChangeSetApprovalService {
             return finish(proposal, approval, run, ApprovalStatus.REJECTED, comment, userId, List.of(), true);
         }
         ApprovalResult applied = application.apply(proposal, userId, CreativeActor.user(userId), comment);
-        return finish(proposal, approval, run, applied.status(), comment, userId, applied.resourceIds(), true);
+        return finish(proposal, approval, run, applied.status(), comment, userId, applied.resourceIds(), applied.taskRunId(), true);
     }
 
     /** 有界扫描的单项补偿；和用户决定共用 Run 锁，不会重复恢复或应用。 */
@@ -179,6 +192,40 @@ public class ChangeSetApprovalService {
         boolean resume = run.getStatus() == CreativeRunStatus.WAITING;
         finish(proposal, approval, run, resume ? ApprovalStatus.EXPIRED : ApprovalStatus.CANCELLED,
                 resume ? ChangeSetConstants.EXPIRED_COMMENT : ChangeSetConstants.CANCELLED_COMMENT, null, List.of(), resume);
+    }
+
+    /** 只恢复仍在等待同一已批准任务的父步骤，允许提交后唤醒和补偿扫描竞态。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public void resumeAfterProjectTask(String changeSetId) {
+        var candidate = proposals.find(changeSetId).orElse(null);
+        if (candidate == null) {
+            return;
+        }
+        CreativeRun run = runs.lockByRunId(candidate.getRunId());
+        if (run == null || run.getStatus() != CreativeRunStatus.WAITING) {
+            return;
+        }
+        CreativeChangeSet proposal = proposals.find(changeSetId).orElseThrow();
+        if (proposal.getKind() != ChangeSetKind.PROJECT_TASK || proposal.getStatus() != ChangeSetStatus.APPLIED
+                || terminalProjectTask(proposal).isEmpty() || steps.findByStepId(proposal.getStepId())
+                .filter(step -> step.getStatus() == CreativeStepStatus.WAITING_CHILDREN).isEmpty()) {
+            return;
+        }
+        resume(run, proposal, SystemActor.CREATIVE_RUNTIME.code(), CreativeStepStatus.WAITING_CHILDREN);
+        log.info("Creative approval task settled runId={} stepId={} taskRunId={}",
+                run.getRunId(), proposal.getStepId(), proposal.getTaskRunId());
+    }
+
+    /** 即使任务被多个审批复用，报告也以项目、用户及章节都一致的终态为准。 */
+    private Optional<CreativeRun> terminalProjectTask(CreativeChangeSet proposal) {
+        if (proposal.getTaskRunId() == null) {
+            return Optional.empty();
+        }
+        return runs.findOwned(proposal.getTaskRunId(), proposal.getUserId())
+                .filter(task -> task.getStatus().isTerminal() && Objects.equals(task.getProjectId(), proposal.getProjectId())
+                        && task.getOperationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS
+                        && task.getTargetType() == CreativeResourceType.CHAPTER
+                        && Objects.equals(task.getTargetId(), proposal.getChapterId()));
     }
 
     /** 将审批结果注入原始输入；恢复不读取当前 Profile 或重新编译 Blueprint。 */
@@ -201,6 +248,11 @@ public class ChangeSetApprovalService {
                 proposal.getChapterId(), title, resourceCount);
         // 正文留在不可变提案中；恢复只解释审批结果，避免把完整长章节再次灌入模型上下文。
         String instruction = ChangeSetConstants.RESUME_TEMPLATE.formatted(original, codec.write(summary), step.getApprovalResultJson());
+        if (proposal.getTaskRunId() != null) {
+            var task = terminalProjectTask(proposal)
+                    .orElseThrow(() -> new BusinessException(ChangeSetResponseCode.STATE_CONFLICT, HttpStatus.CONFLICT));
+            return instruction + ChangeSetConstants.PROJECT_TASK_RESUME.formatted(codec.write(projectTasks.describe(task)));
+        }
         return Objects.isNull(step.getGenerationResultJson()) ? instruction
                 : instruction + GenerationConstants.RESUME.formatted(step.getGenerationResultJson());
     }
@@ -208,6 +260,11 @@ public class ChangeSetApprovalService {
     /** 记录终态并创建逻辑恢复命令；在此之前发生的任何异常都会回滚业务写入。 */
     private ApprovalResult finish(CreativeChangeSet proposal, CreativeApproval approval, CreativeRun run,
             ApprovalStatus status, String comment, Long actorId, List<Long> ids, boolean resume) {
+        return finish(proposal, approval, run, status, comment, actorId, ids, null, resume);
+    }
+
+    private ApprovalResult finish(CreativeChangeSet proposal, CreativeApproval approval, CreativeRun run,
+            ApprovalStatus status, String comment, Long actorId, List<Long> ids, String taskRunId, boolean resume) {
         ChangeSetStatus target = switch (status) {
             case APPROVED -> ChangeSetStatus.APPLIED;
             case REJECTED -> ChangeSetStatus.REJECTED;
@@ -219,9 +276,10 @@ public class ChangeSetApprovalService {
         ChangeSetStateMachine.requireTransition(proposal.getStatus(), target);
         ApprovalStateMachine.requireDecision(approval.getStatus(), status);
         String actor = Objects.isNull(actorId) ? SystemActor.CREATIVE_RUNTIME.code() : CreativeActor.user(actorId);
-        ApprovalResult result = new ApprovalResult(proposal.getChangeSetId(), status, comment, ids);
+        ApprovalResult result = new ApprovalResult(proposal.getChangeSetId(), status, comment, ids, taskRunId);
         proposal.setStatus(target);
         proposal.setResultJson(codec.write(result));
+        proposal.setTaskRunId(taskRunId);
         proposal.setUpdatedBy(actor);
         proposals.update(proposal);
         approval.setStatus(status);
@@ -237,21 +295,29 @@ public class ChangeSetApprovalService {
                             ? CreativeEventType.CHANGESET_APPLIED : CreativeEventType.CHANGESET_CONFLICTED,
                     CreativeEventSources.RUNTIME, proposal.getChangeSetId(), result);
         }
-        if (resume && status == ApprovalStatus.APPROVED && proposal.getKind().waitsForJob()) {
+        if (resume && taskRunId != null) {
+            CreativeStepStateMachine.requireTransition(CreativeStepStatus.WAITING_APPROVAL, CreativeStepStatus.WAITING_CHILDREN);
+            if (!steps.awaitProjectTask(proposal.getStepId(), actor)) {
+                throw new BusinessException(ChangeSetResponseCode.STATE_CONFLICT, HttpStatus.CONFLICT);
+            }
+        } else if (resume && status == ApprovalStatus.APPROVED && proposal.getKind().waitsForJob()) {
             generationJobs.await(proposal, proposal.getResultJson(), actor);
-        } else if (resume) resume(run, proposal, actor);
+        } else if (resume) {
+            resume(run, proposal, actor, CreativeStepStatus.WAITING_APPROVAL);
+        }
         log.info("Creative approval decided runId={} stepId={} changeSetId={} status={} actorId={}",
                 run.getRunId(), proposal.getStepId(), proposal.getChangeSetId(), status, actorId);
         return result;
     }
 
     /** 新 StateSession 隔离旧 Harness 晚到写入，调度重试不重复执行业务应用。 */
-    private void resume(CreativeRun run, CreativeChangeSet proposal, String actor) {
+    private void resume(CreativeRun run, CreativeChangeSet proposal, String actor, CreativeStepStatus waitingStatus) {
         // 前面的审批事件已推进 sequence/cursor，更新 deadline 前必须重新读取，不能覆盖事件水位。
         run = runs.lockByRunId(run.getRunId());
         String sessionId = run.getOperationType().usesManualMediaProposal() ? null : identifiers.nextStateSessionId();
-        CreativeStepStateMachine.requireTransition(CreativeStepStatus.WAITING_APPROVAL, CreativeStepStatus.READY);
-        if (!steps.resumeApproval(proposal.getStepId(), sessionId, proposal.getResultJson(), ChangeSetConstants.RESUME_MAX_ATTEMPTS, actor)) {
+        CreativeStepStateMachine.requireTransition(waitingStatus, CreativeStepStatus.READY);
+        if (!steps.resumeApproval(proposal.getStepId(), sessionId, proposal.getResultJson(),
+                ChangeSetConstants.RESUME_MAX_ATTEMPTS, actor, waitingStatus)) {
             throw new BusinessException(ChangeSetResponseCode.STATE_CONFLICT, HttpStatus.CONFLICT);
         }
         run.setDeadlineAt(LocalDateTime.now().plus(runtimeProperties.executionTimeout(run.getOperationType())));
