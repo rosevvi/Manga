@@ -47,11 +47,16 @@
                (SELECT s.kind FROM manga_creative_change_set s
                 WHERE s.change_set_id = manga_generation_job.change_set_id) AS media_kind,
                project_id, shot_id, target_visual_id, provider, config_id, config_snapshot_json, request_json,
-               status, provider_job_id, progress, cancel_requested, result_base64, result_url, error_code,
+               status, provider_job_id, progress, cancel_requested, result_url, error_code,
                error_message, owner_instance_id, owner_epoch, lease_until, attempts, next_action_at,
                submitted_at, finished_at, reconciled_by, reconciled_at, reconciliation_note, created_at,
                updated_at, created_by, updated_by
         FROM manga_generation_job WHERE job_id = #{jobId} FOR UPDATE
+    </select>
+    <select id="findMaterializationBase64" resultType="string">
+        SELECT result_base64 FROM manga_generation_job
+        WHERE job_id = #{jobId} AND status = 'MATERIALIZING'
+          AND owner_instance_id = #{owner} AND owner_epoch = #{epoch} AND lease_until &gt; #{now}
     </select>
     <select id="findDue" resultType="string">
         SELECT job_id FROM manga_generation_job
@@ -98,7 +103,7 @@
         provider_job_id = #{job.providerJobId},
         progress = #{job.progress},
         cancel_requested = #{job.cancelRequested},
-        result_base64 = #{job.resultBase64},
+        <if test="replaceResult or job.status.terminal">result_base64 = #{job.resultBase64},</if>
         result_url = #{job.resultUrl},
         error_code = #{job.errorCode},
         error_message = #{job.errorMessage},

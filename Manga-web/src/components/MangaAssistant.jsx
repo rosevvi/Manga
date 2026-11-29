@@ -18,6 +18,7 @@ import './creative-workbench.css'
 
 const SELECTION_STORAGE_PREFIX = 'manga.creative.conversation.'
 const APPROVAL_MODE = Object.freeze({ ASK: 'ASK', ASSISTED: 'ASSISTED', FULL: 'FULL' })
+const DEFAULT_APPROVAL_MODE = APPROVAL_MODE.FULL
 const APPROVAL_OPTIONS = [
   { value: APPROVAL_MODE.ASK, label: '请求批准', icon: Hand, description: '保存章节、分镜或提交生成前始终询问' },
   { value: APPROVAL_MODE.ASSISTED, label: '帮我批准', icon: ShieldCheck, description: '新增内容自动应用，覆盖章节或媒体生成时询问' },
@@ -45,7 +46,7 @@ export default function MangaAssistant({ accessToken, userId, projectId, project
   const [error, setError] = useState('')
   const [modelOptions, setModelOptions] = useState([])
   const [selectedModel, setSelectedModel] = useState('')
-  const [approvalMode, setApprovalMode] = useState(APPROVAL_MODE.ASK)
+  const [approvalMode, setApprovalMode] = useState(DEFAULT_APPROVAL_MODE)
   const [stopRequested, setStopRequested] = useState(null)
   const selectedRef = useRef(null)
   const pagingMessages = useRef(false)
@@ -75,7 +76,7 @@ export default function MangaAssistant({ accessToken, userId, projectId, project
     setMessages([])
     setActiveRun(null)
     setNextBeforeId(null)
-    setApprovalMode(APPROVAL_MODE.ASK)
+    setApprovalMode(DEFAULT_APPROVAL_MODE)
     setLoading(false)
     setError('')
     try {
@@ -86,10 +87,13 @@ export default function MangaAssistant({ accessToken, userId, projectId, project
     } catch { /* 浏览器禁用会话存储时仍可打开历史。 */ }
   }, [selectionKey])
 
-  /** 保存页面操作的执行引用，刷新后可以恢复同一个审批或结果。 */
+  /** 保存页面操作的执行引用，返回会话时同时清除恢复记录。 */
   const showOperation = useCallback((id) => {
     setLinkedRunId(id)
-    try { sessionStorage.setItem(`${selectionKey}.operation`, id) } catch { /* 仅保存执行引用。 */ }
+    try {
+      if (id) sessionStorage.setItem(`${selectionKey}.operation`, id)
+      else sessionStorage.removeItem(`${selectionKey}.operation`)
+    } catch { /* 仅保存执行引用。 */ }
   }, [selectionKey])
 
   /** 定位同一个项目任务会话，保留页面直接打开的执行引用。 */
@@ -235,7 +239,7 @@ export default function MangaAssistant({ accessToken, userId, projectId, project
       try { sessionStorage.removeItem(`${selectionKey}.operation`) } catch { /* 仅清理执行引用。 */ }
       setLastRunId(run.runId)
       setActiveRun(run)
-      setApprovalMode(APPROVAL_MODE.ASK)
+      setApprovalMode(DEFAULT_APPROVAL_MODE)
       await Promise.all([refreshHistory(run.conversationId), refreshList()])
     } catch (failure) { if (scope === scopeRef.current) setError(failure.message) }
     finally { setSubmitting(false) }
@@ -249,7 +253,8 @@ export default function MangaAssistant({ accessToken, userId, projectId, project
   }
 
   const detailRunId = linkedRunId || activeRun?.runId || lastRunId || messages.at(-1)?.runId
-  const inlineRun = Boolean(conversationId) && !linkedRunId
+  const taskView = Boolean(linkedRunId)
+  const showConversation = !taskProjectId && !taskView
   const assistantFallback = messages.filter((message) => message.runId === detailRunId && message.role === CREATIVE_MESSAGE_ROLE.ASSISTANT)
     .map((message) => message.content).filter(Boolean).join('\n\n')
   const originalInstruction = messages.find((message) =>
@@ -269,7 +274,7 @@ export default function MangaAssistant({ accessToken, userId, projectId, project
     {open && <div className="task-center-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false) }}>
       <section className="task-center" role="dialog" aria-modal="true" aria-labelledby="task-center-title" tabIndex={-1} ref={dialogRef}>
         <header className="task-center-header"><div><span className="task-center-brand"><Bot size={20} /></span>
-          <div><h1 id="task-center-title">项目管理助手</h1><small>{taskProjectId ? '项目任务' : conversation?.title || '新会话'}</small></div></div>
+          <div><h1 id="task-center-title">项目管理助手</h1><small>{taskView ? '任务详情' : taskProjectId ? '项目任务' : conversation?.title || '新会话'}</small></div></div>
           <button type="button" className="workbench-icon-button" aria-label="关闭助手" onClick={() => setOpen(false)}><X size={20} /></button></header>
         <div className="task-center-body">
           <nav className="task-center-sidebar" aria-label="项目会话">
@@ -284,27 +289,29 @@ export default function MangaAssistant({ accessToken, userId, projectId, project
             }}>加载更早会话</button>}
           </nav>
           <main className="task-center-main">
-            <ConversationViewport enabled={!linkedRunId && !taskProjectId} conversationKey={conversationId}>
+            {taskView && (taskProjectId || conversationId) && <div className="project-task-navigation">
+              <button className="workspace-secondary" type="button" onClick={() => showOperation(null)}>
+                <ArrowLeft size={15} />{taskProjectId ? '返回项目任务' : '返回当前轮'}
+              </button>
+            </div>}
+            <ConversationViewport enabled={showConversation || taskView} conversationKey={linkedRunId || conversationId}>
               {taskProjectId && !linkedRunId && <ProjectTaskConversation
                 key={taskProjectId} accessToken={accessToken} projectId={taskProjectId} onSelect={showOperation} />}
-              {taskProjectId && linkedRunId && <button className="workspace-secondary project-task-back" type="button"
-                onClick={() => openProjectTasks(taskProjectId)}><ArrowLeft size={15} />返回项目任务</button>}
-              {nextBeforeId && <button className="task-load-more" type="button" disabled={loading} onClick={() => {
+              {showConversation && nextBeforeId && <button className="task-load-more" type="button" disabled={loading} onClick={() => {
                 setLoading(true)
                 void refreshHistory(conversationId, nextBeforeId).catch((failure) => setError(failure.message)).finally(() => setLoading(false))
               }}>加载更早消息</button>}
-              {!taskProjectId && !messages.length && !detailRunId && <div className="workbench-empty"><Bot size={36} /><h2>今天要创作什么？</h2>
+              {showConversation && !messages.length && !detailRunId && <div className="workbench-empty"><Bot size={36} /><h2>今天要创作什么？</h2>
                 {submitting ? <ConversationLoading>正在提交…</ConversationLoading> : <p>{loading ? '正在恢复会话…' : '选择项目后，可以直接在这里创作。'}</p>}</div>}
-              {messages.filter((message) => message.role !== CREATIVE_MESSAGE_ROLE.TOOL
+              {showConversation && messages.filter((message) => message.role !== CREATIVE_MESSAGE_ROLE.TOOL
                 && (message.role !== CREATIVE_MESSAGE_ROLE.ASSISTANT || message.runId !== detailRunId)).map((message) => {
                 if (message.role !== CREATIVE_MESSAGE_ROLE.ASSISTANT) return <ConversationUserTurn key={message.projectionKey} text={message.content} />
                 return <ConversationTurnHistory key={message.projectionKey} accessToken={accessToken} runId={message.runId}
                   answer={message.content} onOpenTask={showOperation} />
               })}
-              {linkedRunId && conversationId && <button className="workspace-secondary" type="button" onClick={() => setLinkedRunId(null)}>返回当前轮</button>}
               {detailRunId && <CreativeRunDetails key={detailRunId} accessToken={accessToken} runId={detailRunId}
                 assistantFallback={assistantFallback} originalInstruction={originalInstruction}
-                conversationView={inlineRun} stopInComposer={!taskProjectId} onChanged={(run) => {
+                conversationView={Boolean(conversationId) && showConversation} taskView={taskView} stopInComposer={showConversation} onChanged={(run) => {
                   if (linkedRunId) setLinkedSnapshot(run)
                   else if (selectedRef.current === conversationId && conversationId) {
                     if (CREATIVE_TERMINAL_STATUSES.has(run.status)) setLastRunId(run.runId)
@@ -313,7 +320,7 @@ export default function MangaAssistant({ accessToken, userId, projectId, project
                   }
                 }} onRunChanged={showOperation} onRegenerate={setInstruction} onOpenTask={showOperation} />}
             </ConversationViewport>
-            {!taskProjectId && <form className="task-composer" onSubmit={submit}>
+            {showConversation && <form className="task-composer" onSubmit={submit}>
               <div className="assistant-project-binding">
                 <WorkspaceSelect label="绑定项目" value={String(workspaceId ?? '')}
                   options={workspaceId ? workspaceOptions.map((item) => item.value ? item : { ...item, label: '解除项目绑定' }) : workspaceOptions}

@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { Clock3, Square } from 'lucide-react'
 import { cancelCreativeRun, createManualRun, createConversationRun } from '../api/creativeRunApi'
+import { getPromptDraft } from '../api/promptDraftApi'
 import { CHANGE_SET_KIND, CREATIVE_TERMINAL_STATUSES } from '../constants/changeSet'
 import { CREATIVE_OPERATION, CREATIVE_TRIGGER } from '../constants/creative'
 import { AGENT_PROFILE_LABEL, CREATIVE_STEP_STATUS_LABEL } from '../constants/collaboration'
 import { CHAPTER_EXTRACTION_STARTED, RUN_STATUS_LABEL, creativeTaskName } from './creativeTaskEvents'
 import CreativeChangeSetPanel from './CreativeChangeSetPanel'
 import GenerationJobsPanel from './GenerationJobsPanel'
-import CreativeExecutionTimeline from './CreativeExecutionTimeline'
-import ConversationTimeline from './ConversationTimeline'
+import CreativeExecutionTimeline, { CreativeTaskEventLog } from './CreativeExecutionTimeline'
+import ConversationTimeline, { ConversationLoading } from './ConversationTimeline'
+import ConversationMarkdown from './ConversationMarkdown'
 import { ConversationAssistantTurn } from './ConversationTurns'
 import CreativeRepairPanel from './CreativeRepairPanel'
 import useCreativeRunActivity from './useCreativeRunActivity'
@@ -51,9 +53,27 @@ function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask }) {
   </>
 }
 
-/** 对话内展示回复和业务操作，显式打开执行记录时展示运行详情。 */
+/** 提示词运行仅保存校验后的草稿，任务详情从同一个草稿接口恢复结果。 */
+function PromptDraftTaskResult({ accessToken, projectId, runId }) {
+  const [result, setResult] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    getPromptDraft(accessToken, projectId, runId, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setResult(value)
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setError(failure.message)
+    })
+    return () => controller.abort()
+  }, [accessToken, projectId, runId])
+  if (error) return <p className="conversation-failed" role="alert">{error}</p>
+  if (!result) return <ConversationLoading>正在读取草稿…</ConversationLoading>
+  return <ConversationMarkdown text={result.value || '此字段留空'} />
+}
+
+/** 对话与项目任务共用回复、工具结果和业务操作，任务详情同时展示任务状态。 */
 export default function CreativeRunDetails({ accessToken, runId, assistantFallback, originalInstruction, onRunChanged, onChanged, onRegenerate,
-  conversationView = false, stopInComposer = false, onOpenTask }) {
+  conversationView = false, taskView = false, stopInComposer = false, onOpenTask }) {
   const [busy, setBusy] = useState(false)
   const [clock, setClock] = useState(Date.now())
   const callbacks = useRef({ onRunChanged, onRegenerate })
@@ -69,6 +89,7 @@ export default function CreativeRunDetails({ accessToken, runId, assistantFallba
     .map((status) => graph?.nodes.find((node) => node.status === status)).find(Boolean)
   const stage = current ? `${current.displayName || AGENT_PROFILE_LABEL[current.profileId] || '创作步骤'} · ${CREATIVE_STEP_STATUS_LABEL[current.status]}`
     : RUN_STATUS_LABEL[run?.status]
+  const chatOutput = conversationView || taskView
 
   const stop = async () => {
     setBusy(true)
@@ -110,6 +131,8 @@ export default function CreativeRunDetails({ accessToken, runId, assistantFallba
   const elapsed = run?.startedAt ? Math.max(0, Math.floor(((run.finishedAt ? new Date(run.finishedAt).getTime() : clock) - new Date(run.startedAt).getTime()) / 1000)) : 0
   const last = events.at(-1)
   const { approval, media } = taskActionSequences(events)
+  const finalSummary = taskView && run?.status === 'COMPLETED'
+    ? graph?.nodes.find((node) => !node.parentStepId && node.resultSummary)?.resultSummary : undefined
   const canRetry = ['FAILED', 'CANCELLED'].includes(run?.status)
     && (run.triggerSource === CREATIVE_TRIGGER.CONVERSATION && originalInstruction?.trim() && callbacks.current.onRegenerate
       || run.triggerSource === CREATIVE_TRIGGER.MANUAL && ['PARSE_SCRIPT', 'GENERATE_SCRIPT_CHAPTER', 'GENERATE_CHAPTER_STORYBOARD', CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS].includes(run.operationType))
@@ -120,9 +143,12 @@ export default function CreativeRunDetails({ accessToken, runId, assistantFallba
       {canRetry && <button type="button" className="workspace-primary" disabled={busy} onClick={() => regenerate()}>重新生成</button>}
     </header>}
     {run?.errorMessage && <div className="workspace-alert" role="alert">{!conversationView && <strong>{run.errorCode}</strong>}<p>{run.errorMessage}</p></div>}
-    {conversationView
-      ? <ConversationTimeline events={events} graph={graph} run={run} persistedAnswer={assistantFallback} onOpenTask={onOpenTask} />
+    {chatOutput
+      ? <ConversationTimeline events={events} graph={graph} run={run} persistedAnswer={assistantFallback || finalSummary}
+          loadingText={taskView ? current?.waitingReason || (!run ? '正在恢复任务…' : undefined) : undefined} onOpenTask={onOpenTask} />
       : <CreativeExecutionTimeline runId={runId} graph={graph} events={events} run={run} assistantFallback={assistantFallback} />}
+    {taskView && run?.projectId && run.operationType === CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT && run.status === 'COMPLETED'
+      && <PromptDraftTaskResult accessToken={accessToken} projectId={run.projectId} runId={runId} />}
     {conversationView && canRetry && <button type="button" className="workspace-secondary" disabled={busy} onClick={() => regenerate()}>重试本轮</button>}
     <CreativeRepairPanel accessToken={accessToken} runId={runId} decisions={repairs} onChanged={() => refreshRef.current?.()} />
     <CreativeChangeSetPanel accessToken={accessToken} runId={runId} wakeSequence={approval} onDecided={() => refreshRef.current?.()} onOpenTask={onOpenTask}
@@ -130,7 +156,10 @@ export default function CreativeRunDetails({ accessToken, runId, assistantFallba
     {run?.projectId && <GenerationJobsPanel accessToken={accessToken} projectId={run.projectId} runId={runId}
       wakeSequence={media} waitingForJob={graph?.nodes.some((node) => node.status === 'WAITING_JOB')}
       canRegenerate={terminal} onImageRegenerate={regenerateImage} onAdopted={() => refreshRef.current?.()} />}
+    {taskView && events.length > 0 && <details className="project-task-events">
+      <summary>任务与调度记录</summary><CreativeTaskEventLog events={events} />
+    </details>}
     {error && <p role="alert" className="workspace-alert">{error}</p>}
   </section>
-  return conversationView ? <ConversationAssistantTurn>{detail}</ConversationAssistantTurn> : detail
+  return chatOutput ? <ConversationAssistantTurn>{detail}</ConversationAssistantTurn> : detail
 }

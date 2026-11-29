@@ -14,6 +14,7 @@ public enum GenerationError implements ResponseCode {
     /** 限流，不做隐式重新扣费提交。 */ RATE_LIMIT("GENERATION_RATE_LIMIT", "供应商限流，请稍后发起新的生成请求"),
     /** 网络结果未知。 */ SUBMISSION_UNKNOWN("GENERATION_SUBMISSION_UNKNOWN", "提交结果不明确，已停止自动重提，请核对供应商作业"),
     /** 读取失败允许退避。 */ TRANSIENT("GENERATION_TRANSIENT", "供应商暂时不可访问，正在退避重试"),
+    /** 平台数据库锁冲突时重试当前阶段。 */ DATABASE_BUSY("GENERATION_DATABASE_BUSY", "任务状态暂时无法写入，正在等待重试"),
     /** 供应商终态失败。 */ FAILED("GENERATION_FAILED", "供应商生成失败，未保存媒体产物"),
     /** 结果格式错误。 */ PROTOCOL("GENERATION_PROTOCOL", "供应商返回的任务或媒体结果不符合协议"),
     /** 保存失败允许仅重试转存。 */ STORAGE("GENERATION_STORAGE", "媒体转存未完成，将重试转存，不会重新提交生成"),

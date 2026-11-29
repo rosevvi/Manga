@@ -21,7 +21,9 @@ export default function PromptDraftControl({ accessToken, projectId, request, la
   latest.current = { value, requestSnapshot, unavailable, onApply }
   useLayoutEffect(() => () => activeRequest.current?.abort(), [])
 
-  const start = async () => {
+  const start = async (event) => {
+    // 提示词草稿只处理当前字段的点击。
+    event.stopPropagation()
     if (activeRequest.current || unavailable || !request) return
     const controller = new AbortController()
     activeRequest.current = controller

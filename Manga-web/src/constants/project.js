@@ -52,6 +52,7 @@ export const PROJECT_LIMITS = Object.freeze({
   artStyleDescription: 2000,
   artStyleImagePrompt: 2000,
   artStyleImageUrl: 1024,
+  chapterTitle: 120,
   shotTitle: 120,
   shotSceneName: 120,
   shotType: 32,

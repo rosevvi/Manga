@@ -66,6 +66,7 @@ public class GenerationJob {
     /** 已撤销结果采用权；已提交的供应商作业可能继续执行。 */
     private Boolean cancelRequested;
     /** 已生成 PNG 暂存数据；转存后清除。 */
+    @TableField(select = false)
     @ToString.Exclude
     private String resultBase64;
     /** 临时视频下载地址，完成后清除。 */

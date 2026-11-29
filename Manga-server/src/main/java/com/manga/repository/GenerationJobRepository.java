@@ -21,10 +21,14 @@ import java.util.Optional;
 public class GenerationJobRepository {
     private final GenerationJobMapper mapper;
     private final CreativeArtifactMapper artifacts;
-    /** 读取安全元数据，领取执行权时才读取完整待转存媒体。 */
+    /** 读取安全元数据。 */
     public Optional<GenerationJob> find(String id) { return Optional.ofNullable(mapper.find(id)); }
     /** 调用者先持有 Run 锁。 */
     public GenerationJob lock(String id) { return mapper.lock(id); }
+    /** 仅实际转存图片时读取大字段，调用方不持有 Run 或 Job 锁。 */
+    public String materializationBase64(GenerationJob job) {
+        return mapper.findMaterializationBase64(job.getJobId(), job.getOwnerInstanceId(), job.getOwnerEpoch(), LocalDateTime.now());
+    }
     /** 原子写入作业和唯一提交意图。 */
     public void create(GenerationJob job) {
         mapper.insert(job);
@@ -32,7 +36,16 @@ public class GenerationJobRepository {
     }
     /** 围栏拒绝旧 worker 覆盖新代次。 */
     public void save(GenerationJob job, long expectedEpoch) {
-        if (mapper.updateState(job, expectedEpoch) != 1) throw new IllegalStateException(GenerationError.STATE.message());
+        save(job, expectedEpoch, false);
+    }
+    /** 供应商返回结果时随状态原子保存转存数据。 */
+    public void saveResponse(GenerationJob job, long expectedEpoch) {
+        save(job, expectedEpoch, true);
+    }
+    private void save(GenerationJob job, long expectedEpoch, boolean replaceResult) {
+        if (mapper.updateState(job, expectedEpoch, replaceResult) != 1) {
+            throw new IllegalStateException(GenerationError.STATE.message());
+        }
     }
     /** 返回待处理 ID，不读取媒体。 */
     public List<String> due(LocalDateTime now, int limit) { return mapper.findDue(now, limit); }

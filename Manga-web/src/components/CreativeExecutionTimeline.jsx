@@ -13,6 +13,13 @@ const TECHNICAL_LABEL = { RUN_ACCEPTED: '任务已受理', RUN_STARTED: '任务�
   RUN_COMPLETED: '任务完成', RUN_FAILED: '任务失败', RUN_CANCELLED: '任务结束', RUN_CANCEL_REQUESTED: '请求停止',
   REPAIR_CONFIRMATION_REQUIRED: '等待确认修订', REPAIR_CONFIRMATION_DECIDED: '修订确认已处理' }
 
+/** 展示任务调度、审批和作业记录，沿用已读取的执行事件。 */
+export function CreativeTaskEventLog({ events }) {
+  return <ol className="process-technical">{events.filter(({ type }) => !isAgentActivity(type)).map((item) =>
+    <li key={item.id}><time>{item.occurredAt?.slice(11, 19)}</time> {TECHNICAL_LABEL[item.type] || item.actionName || item.type}
+      {item.failureReason && <p role="alert">{item.failureReason}</p>}</li>)}</ol>
+}
+
 /** 按计划、Agent 与工具组织服务端事实；手动折叠状态不会被增量更新覆盖。 */
 export default function CreativeExecutionTimeline({ runId, graph, events, run, assistantFallback }) {
   const storageKey = `manga.execution-folds.${runId}`
@@ -161,10 +168,7 @@ export default function CreativeExecutionTimeline({ runId, graph, events, run, a
     })}
     {assistantFallback && !hasAssistantText && <div>
       <AssistantMarkdown text={assistantFallback} /></div>}
-    {disclosure('technical', '任务与调度记录', <ol className="process-technical">{events.filter((item) =>
-      !['CONTENT_DELTA', 'REASONING_DELTA'].includes(item.type) && !item.type.startsWith('TOOL_')).map((item) =>
-      <li key={item.id}><time>{item.occurredAt?.slice(11, 19)}</time> {TECHNICAL_LABEL[item.type] || item.actionName || item.type}
-        {item.failureReason && <p role="alert">{item.failureReason}</p>}</li>)}</ol>)}
+    {disclosure('technical', '任务与调度记录', <CreativeTaskEventLog events={events} />)}
     {newContent && <button type="button" className="process-new-content" onClick={() => {
       follow.current = true; setNewContent(false)
       if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight

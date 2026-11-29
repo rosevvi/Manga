@@ -10,7 +10,7 @@ export function openCreativeTask(runId, projectId) {
 export const RUN_STATUS_LABEL = Object.freeze({
   QUEUED: '等待执行', ACTIVE: '运行中', WAITING: '等待中', COMPLETED: '已完成', FAILED: '失败',
   CANCELLED: '已停止', CANCEL_REQUESTED: '正在停止', RUNNING: '运行中', READY: '等待执行',
-  WAITING_APPROVAL: '等待审批', WAITING_JOB: '等待供应商', WAITING_CHILDREN: '等待协作',
+  WAITING_APPROVAL: '等待审批', WAITING_JOB: '等待媒体作业', WAITING_CHILDREN: '等待协作',
   SUCCESS: '成功', ERROR: '失败', INTERRUPTED: '已中断', DENIED: '已拒绝',
 })
 

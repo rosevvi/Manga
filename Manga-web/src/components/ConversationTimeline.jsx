@@ -177,6 +177,6 @@ export default function ConversationTimeline(props) {
   const { items, active } = buildConversationTimeline(props)
   return <div className="conversation-timeline">
     <ConversationRows items={items} onOpenTask={props.onOpenTask} />
-    {active && !items.length && <ConversationLoading />}
+    {active && !items.length && <ConversationLoading>{props.loadingText}</ConversationLoading>}
   </div>
 }

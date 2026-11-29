@@ -35,6 +35,17 @@ const assetProposal = { id: 23, changeSetId: 'asset-proposal', kind: 'PROJECT_TA
 const currentAssetProposal = () => ({ ...assetProposal, status: observed.assetApproved ? 'APPLIED' : 'PENDING',
   taskRunId: observed.assetApproved ? 'asset-child-run' : null })
 const promptDrafts = new Map()
+const assistantRequests = []
+const assistantConversation = { id: 1, conversationId: 'approval-mode-chat', projectId: 1, title: '项目创作' }
+const chapterFixture = { id: 5, title: '初入', chapterNumber: 1, revision: 2, sourceType: 'MANUAL',
+  rawContent: '庭院里的灯火亮了。\n有人推开了院门。', synopsis: '主角回到庭院。' }
+const nextChapterFixture = { id: 6, title: '夜色', chapterNumber: 2, synopsis: '夜幕降临。' }
+const chapterAssetsFixture = [
+  { id: 11, assetKind: 'CHARACTER', fields: { displayName: '清虚道长', roleLabel: '主角', overview: '守护庭院的修士。' },
+    visuals: [{ id: 21, visualKind: 'FRONT', displayName: '正面', prompt: '国风设定图' }] },
+  { id: 12, assetKind: 'SCENE', fields: { displayName: '庭院', locationDescription: '山脚的旧庭院' }, visuals: [] },
+  { id: 13, assetKind: 'PROP', fields: { displayName: '古剑', materialDescription: '青铜' }, visuals: [] },
+]
 const shotFixture = { id: 7, chapterId: 5, shotNumber: '1-1', title: '庭院开场', sceneName: '庭院',
   shotType: '中景', cameraMovement: '推进', durationSeconds: 5, content: '角色走入庭院。',
   dialogue: '', soundEffect: '', videoPrompt: '已有视频描述', status: 'DRAFT' }
@@ -67,7 +78,26 @@ const api = http.createServer(async (req, res) => {
       : { runId, status: 'COMPLETED', value: promptResults[field] }); return
   }
   if (url.pathname.endsWith('/projects/1/workspace')) {
-    response(res, { project: { id: 1, name: '庭院故事' }, script: { chapters: [{ id: 5, title: '初入' }] } }); return
+    response(res, { project: { id: 1, name: '庭院故事' }, script: { id: 3,
+      chapters: [observed.savedChapter || chapterFixture, nextChapterFixture] } }); return
+  }
+  if (url.pathname.endsWith('/projects/1/script/chapters/5')) {
+    if (req.method === 'PUT') {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      observed.chapterWrite = JSON.parse(body)
+      observed.savedChapter = { ...chapterFixture, ...observed.chapterWrite, revision: 3 }
+    }
+    response(res, observed.savedChapter || chapterFixture); return
+  }
+  if (url.pathname.endsWith('/projects/1/script/chapters/5/assets')) {
+    response(res, chapterAssetsFixture); return
+  }
+  if (url.pathname.endsWith('/projects/1/script/chapters/6/assets')) {
+    response(res, [{ id: 14, assetKind: 'CHARACTER', fields: { displayName: '守夜人' }, visuals: [] }]); return
+  }
+  if (url.pathname.endsWith('/projects/1/script/chapters/5/assets/extraction')) {
+    response(res, { runId: 'asset-extraction', status: 'FAILED' }); return
   }
   if (url.pathname.endsWith('/projects/1/storyboard-shots')) { response(res, [observed.savedShot || shotFixture]); return }
   if (url.pathname.endsWith('/projects/1/storyboard-shots/7') && req.method === 'PUT') {
@@ -82,8 +112,25 @@ const api = http.createServer(async (req, res) => {
   if (url.pathname.endsWith('/creative-runs') && req.method === 'POST') {
     let body = ''
     for await (const chunk of req) body += chunk
-    observed.videoRun = JSON.parse(body)
+    const request = JSON.parse(body)
+    if (request.operationType === 'ASSISTANT_CHAT') {
+      assistantRequests.push(request)
+      response(res, { runId: 'approval-mode-run', conversationId: assistantConversation.conversationId,
+        projectId: request.projectId, status: 'COMPLETED' }); return
+    }
+    observed.videoRun = request
     response(res, { runId: 'fixture-video-run' }); return
+  }
+  if (url.pathname.endsWith('/creative-runs') && url.searchParams.get('projectId') === '1') {
+    response(res, { items: [{ id: 1, runId: 'stream-run', operationType: 'PARSE_SCRIPT', status: 'ACTIVE', createdAt: at }] }); return
+  }
+  if (url.pathname.endsWith('/creative-runs/activity')) { response(res, false); return }
+  if (url.pathname.endsWith('/creative-conversations/approval-mode-chat/messages')) {
+    response(res, { conversation: assistantConversation, messages: [], activeRun: null }); return
+  }
+  if (url.pathname.endsWith('/creative-runs/approval-mode-run')) {
+    response(res, { runId: 'approval-mode-run', operationType: 'ASSISTANT_CHAT',
+      projectId: 1, status: 'COMPLETED' }); return
   }
   if (url.pathname.endsWith('/creative-change-sets/asset-proposal/decision')) {
     observed.assetApproved = true
@@ -254,12 +301,111 @@ try {
   await page.getByText('本章已识别 3 项资产', { exact: true }).waitFor()
   await page.getByRole('button', { name: '查看任务详情' }).waitFor()
 
+  observed.start = 0
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=project-task`)
+  await page.getByRole('button', { name: '打开项目管理助手' }).click()
+  const projectTaskList = page.getByRole('region', { name: '项目任务' })
+  const projectTaskRow = projectTaskList.getByRole('button', { name: /剧本解析/ })
+  await projectTaskRow.waitFor({ timeout: 5000 })
+  const title = await projectTaskRow.locator('strong').boundingBox()
+  const icon = await projectTaskRow.locator('.project-task-icon').boundingBox()
+  assert.ok(Math.abs(title.y + title.height / 2 - icon.y - icon.height / 2) < 1, 'task title and icon share a center line')
+  assert.equal(await projectTaskRow.locator('strong').evaluate((element) => getComputedStyle(element).fontSize), '12px')
+  await projectTaskRow.click()
+  const taskTurn = page.getByRole('article', { name: '项目管理助手' })
+  await taskTurn.getByRole('heading', { name: '剧本解析' }).waitFor({ timeout: 5000 })
+  await taskTurn.getByRole('button', { name: '停止', exact: true }).waitFor()
+  const taskThought = taskTurn.getByRole('button', { name: /思考/ })
+  await taskThought.waitFor()
+  assert.equal(await taskThought.getAttribute('aria-expanded'), 'true')
+  await taskTurn.getByRole('heading', { name: '读取章节「初入」' }).waitFor()
+  assert.equal(await taskThought.getAttribute('aria-expanded'), 'false')
+  await taskTurn.getByText('章节正文已读取', { exact: true }).waitFor()
+  await taskTurn.getByText('任务与调度记录', { exact: true }).click()
+  assert.equal(await taskTurn.locator('details.project-task-events').getAttribute('open'), '')
+  await page.getByRole('button', { name: '返回项目任务' }).click()
+  await projectTaskList.getByRole('button', { name: /剧本解析/ }).waitFor({ timeout: 5000 })
+
+  await page.getByRole('button', { name: '在庭院故事新建会话' }).click()
+  const approvalMode = page.getByRole('combobox', { name: '审批方式' })
+  await approvalMode.getByText('完全访问权限', { exact: true }).waitFor()
+  async function sendAssistantRequest(text) {
+    const accepted = page.waitForResponse((result) => result.url().endsWith('/creative-runs') && result.request().method() === 'POST')
+    await page.getByRole('textbox', { name: '创作需求' }).fill(text)
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await accepted
+  }
+  await sendAssistantRequest('生成一个镜头')
+  await approvalMode.getByText('完全访问权限', { exact: true }).waitFor()
+  assert.equal(assistantRequests[0].autoApplyChanges, true)
+  assert.equal(assistantRequests[0].autoApproveRiskyChanges, true)
+  await approvalMode.click()
+  await page.getByRole('option', { name: /请求批准/ }).click()
+  await sendAssistantRequest('再生成一个镜头，先确认')
+  assert.equal(assistantRequests[1].autoApplyChanges, false)
+  assert.equal(assistantRequests[1].autoApproveRiskyChanges, false)
+  await approvalMode.getByText('完全访问权限', { exact: true }).waitFor()
+
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=script-chapter`)
+  const chapterOverview = page.getByRole('region', { name: '章节概览' })
+  const restartExtraction = chapterOverview.getByRole('button', { name: '重新识别', exact: true })
+  await restartExtraction.waitFor()
+  assert.ok((await restartExtraction.boundingBox()).height <= 30, 'asset extraction fits the compact chapter controls')
+  const overviewBox = await chapterOverview.boundingBox()
+  await chapterOverview.getByRole('button', { name: '查看原文' }).click()
+  const chapterSource = page.getByRole('region', { name: '剧本原文' })
+  await chapterSource.getByText('庭院里的灯火亮了。', { exact: false }).waitFor()
+  const sourceBox = await chapterSource.boundingBox()
+  assert.ok(Math.abs(overviewBox.x - sourceBox.x) < 1 && Math.abs(overviewBox.width - sourceBox.width) < 1,
+    'source reading occupies the same center column as the overview')
+  assert.equal(await chapterSource.getByRole('textbox').count(), 0)
+  assert.equal(await page.getByRole('complementary', { name: '章节资产' }).isVisible(), true)
+  await chapterSource.getByRole('button', { name: '删除章节' }).click()
+  await page.getByRole('dialog', { name: /^(Delete chapter|删除章节)$/ })
+    .getByRole('button', { name: /^(Cancel|取消)$/ }).click()
+  await chapterSource.getByRole('button', { name: '编辑章节' }).click()
+  await chapterSource.getByRole('textbox', { name: '正文' }).fill('庭院的灯火已经熄灭。')
+  await chapterSource.getByRole('button', { name: '保存章节' }).click()
+  await chapterSource.getByRole('textbox', { name: '正文' }).waitFor({ state: 'hidden' })
+  await chapterSource.getByText('庭院的灯火已经熄灭。', { exact: true }).waitFor()
+  assert.equal(await chapterSource.getByRole('textbox').count(), 0)
+  assert.equal(observed.chapterWrite.expectedRevision, chapterFixture.revision)
+  await chapterSource.getByRole('button', { name: '查看概览' }).click()
+  await chapterOverview.waitFor()
+
   await page.goto(`${origin}/test/fixtures/creative-process.html?view=shot-prompt-draft`)
+  const rightTabs = page.getByRole('group', { name: '分镜右侧面板' })
+  const assetTab = rightTabs.getByRole('button', { name: '资产', exact: true })
+  const videoTab = rightTabs.getByRole('button', { name: '视频', exact: true })
+  await assetTab.click()
+  const shotAssets = page.getByRole('region', { name: '章节资产' })
+  await shotAssets.getByText('守护庭院的修士。', { exact: true }).waitFor()
+  assert.equal(await shotAssets.getByRole('button', { name: /添加|编辑|移出/ }).count(), 0)
+  await shotAssets.getByRole('button', { name: '查看图片 正面', exact: true }).click()
+  const assetDetail = page.getByRole('dialog', { name: '图片详情' })
+  await assetDetail.getByText('国风设定图', { exact: true }).waitFor()
+  assert.equal(await assetDetail.getByRole('textbox').count(), 0)
+  assert.equal(await assetDetail.getByRole('button', { name: /保存|生成|设为基准图/ }).count(), 0)
+  await page.keyboard.press('Escape')
+  await assetDetail.waitFor({ state: 'hidden' })
+  const assetCategories = shotAssets.getByRole('group', { name: '资产类别' })
+  await assetCategories.getByRole('button', { name: '场景', exact: true }).click()
+  await shotAssets.getByText('山脚的旧庭院', { exact: true }).waitFor()
+  await assetCategories.getByRole('button', { name: '道具', exact: true }).click()
+  await shotAssets.getByText('青铜', { exact: true }).waitFor()
+  const shotDirectory = page.getByRole('complementary', { name: '分镜目录' })
+  await shotDirectory.getByRole('button', { name: /夜色/ }).click()
+  await shotAssets.getByText('守夜人', { exact: true }).first().waitFor()
+  await shotDirectory.getByRole('button', { name: /初入/ }).click()
+  await videoTab.click()
   await page.locator('.storyboard-video-generation summary').click()
   await page.getByRole('combobox', { name: '画幅' }).click()
   await page.getByRole('option', { name: '9:16' }).click()
   const videoSeconds = page.locator('.image-generation-panel').getByRole('spinbutton', { name: '时长（秒）' })
   await videoSeconds.fill('8')
+  await assetTab.click()
+  await videoTab.click()
+  assert.equal(await videoSeconds.inputValue(), '8', 'switching the right panel preserves video settings')
   await page.getByRole('button', { name: '编辑镜头', exact: true }).click()
   const cancelledRequest = page.waitForResponse((result) => result.url().endsWith('/prompt-drafts') && result.request().method() === 'POST')
   await page.getByRole('button', { name: 'AI 生成对白', exact: true }).click()
@@ -279,6 +425,7 @@ try {
   await videoDraft.press('Enter')
   await videoPrompt.fill('人工调整的原文')
   await page.getByText(promptResults.VIDEO_PROMPT, { exact: true }).waitFor()
+  assert.equal(await page.locator('.manga-assistant .assistant-toggle').getAttribute('aria-expanded'), 'false')
   assert.equal(await videoPrompt.inputValue(), '人工调整的原文', 'in-flight drafts preserve manual input')
   const draftRequest = promptDrafts.get('prompt-2').request
   assert.equal(draftRequest.chapterId, 5)
@@ -310,10 +457,17 @@ try {
   })
 
   await page.setViewportSize({ width: 420, height: 880 })
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=shot-prompt-draft`)
+  await page.getByRole('group', { name: '分镜工作区' }).getByRole('button', { name: '视频 / 资产', exact: true }).click()
+  await assetTab.click()
+  await shotAssets.getByText('守护庭院的修士。', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+
   await page.goto(`${origin}/test/fixtures/creative-process.html?view=image-prompt-draft`)
   const imagePrompt = page.getByRole('textbox', { name: '提示词', exact: true })
   await page.getByRole('button', { name: 'AI 生成提示词', exact: true }).click()
   await page.getByText(promptResults.IMAGE_PROMPT, { exact: true }).waitFor()
+  assert.equal(await page.locator('.manga-assistant .assistant-toggle').getAttribute('aria-expanded'), 'false')
   assert.equal(await imagePrompt.inputValue(), '已有设定词')
   assert.deepEqual(promptDrafts.get('prompt-5').request.image, {
     visualKind: 'FRONT', prompt: '已有设定词', negativePrompt: '', referenceVisualIds: [22], width: 1536, height: 1024,

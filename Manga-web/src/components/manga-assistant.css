@@ -18,30 +18,37 @@
   .assistant-toggle[data-running]::after { animation: none; }
 }
 
-.project-task-history h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; font-size: 18px; }
+.project-task-history h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; }
 .project-task-history h2 svg { color: var(--creative-accent); }
 .project-task-history ul { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
 .project-task-entry {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 10px;
-  padding: 11px 12px;
+  gap: 2px 8px;
+  padding: 7px 10px;
   border: 1px solid var(--creative-line);
   border-radius: 9px;
   background: var(--creative-panel);
   color: var(--creative-text);
   font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
 }
 .project-task-entry:hover, .project-task-entry:focus-visible { border-color: var(--creative-accent); }
-.project-task-entry strong, .project-task-entry time { display: block; overflow-wrap: anywhere; }
-.project-task-entry time { margin-top: 4px; color: var(--creative-muted); font-size: 11px; }
-.project-task-entry .task-status { color: var(--creative-accent); font-size: 12px; }
+.project-task-entry .project-task-icon { width: 22px; height: 22px; border-radius: 7px; }
+.project-task-entry strong { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.project-task-entry time { grid-column: 2 / -1; color: var(--creative-muted); font-size: 10px; }
+.project-task-entry .task-status { color: var(--creative-accent); font-size: 11px; white-space: nowrap; }
+.project-task-chevron { color: var(--creative-muted); }
 .project-task-entry .task-status.failed { color: var(--creative-danger); }
 .project-task-entry .task-status.completed { color: var(--creative-success); }
-.project-task-back { margin-bottom: 14px; }
+.project-task-navigation { flex: 0 0 auto; padding: 12px clamp(12px, 2vw, 24px) 0; }
+.conversation-thread .task-detail-header { margin-bottom: 4px; }
+.project-task-events summary { color: var(--creative-muted); font-size: 12px; cursor: pointer; }
+.project-task-events[open] summary { margin-bottom: 9px; }
 .assistant-message strong { font-size: 11px; color: #a78bfa; }
 .assistant-message p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

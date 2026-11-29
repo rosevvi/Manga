@@ -11,8 +11,11 @@ import java.util.List;
 public interface GenerationJobMapper extends BaseMapper<GenerationJob> {
     /** 读取作业元数据，不加载媒体与配置快照。 */
     GenerationJob find(@Param("jobId") String jobId);
-    /** 必须先锁 Run，再锁 Job。 */
+    /** 必须先锁 Run，再锁 Job；不从锁定事务传出图片数据。 */
     GenerationJob lock(@Param("jobId") String jobId);
+    /** 在锁定事务之外按有效租约和代次读取待转存的图片。 */
+    String findMaterializationBase64(@Param("jobId") String jobId, @Param("owner") String owner,
+            @Param("epoch") long epoch, @Param("now") LocalDateTime now);
     /** 有界查找无有效 worker 的到期作业。 */
     List<String> findDue(@Param("now") LocalDateTime now, @Param("limit") int limit);
     /** 不读取大媒体和配置快照的列表。 */
@@ -30,8 +33,9 @@ public interface GenerationJobMapper extends BaseMapper<GenerationJob> {
     String lockCapacity(@Param("provider") GenerationProviderKey provider);
     /** 统计真实在途及未知作业，空用户表示供应商总量。 */
     int countInFlight(@Param("provider") GenerationProviderKey provider, @Param("userId") Long userId);
-    /** 带 epoch 的完整生命周期更新，明确清空可空字段。 */
-    int updateState(@Param("job") GenerationJob job, @Param("expectedEpoch") long expectedEpoch);
+    /** 带 epoch 更新状态；仅在接收供应商结果或进入终态时写入图片列。 */
+    int updateState(@Param("job") GenerationJob job, @Param("expectedEpoch") long expectedEpoch,
+            @Param("replaceResult") boolean replaceResult);
     /** 在审批事务内创建唯一提交意图。 */
     int createSubmission(@Param("jobId") String jobId, @Param("actor") String actor);
     /** 与 Job 同锁推进投递状态，不独立重投未知请求。 */

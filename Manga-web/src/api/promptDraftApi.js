@@ -31,6 +31,11 @@ function waitForDraft(signal) {
   })
 }
 
+/** 读取编辑器和任务详情共用的已持久化草稿状态。 */
+export function getPromptDraft(accessToken, projectId, runId, signal) {
+  return authorizedRequest(accessToken, `${projectEndpoint(projectId)}${DRAFT_ENDPOINT}/${encodeURIComponent(runId)}`, { signal })
+}
+
 /** Submit once, then read the result until it finishes or the editor leaves its scope. */
 export async function generatePromptDraft(accessToken, projectId, request, signal) {
   const path = `${projectEndpoint(projectId)}${DRAFT_ENDPOINT}`
@@ -40,12 +45,11 @@ export async function generatePromptDraft(accessToken, projectId, request, signa
   })
   if (!draft?.runId) throw new Error('未收到提示词生成任务，请重试。')
 
-  const statusPath = `${path}/${encodeURIComponent(draft.runId)}`
   let failures = 0
   while (!CREATIVE_TERMINAL_STATUSES.has(draft.status)) {
     await waitForDraft(signal)
     try {
-      draft = await authorizedRequest(accessToken, statusPath, { signal })
+      draft = await getPromptDraft(accessToken, projectId, draft.runId, signal)
       failures = 0
     } catch (failure) {
       const temporary = failure instanceof TypeError || failure.status === 429 || failure.status >= 500

@@ -15,9 +15,9 @@ const sizeLabel = (value) => {
   return `${width} × ${height}（${ratio}）`
 }
 
-/** 保存图片项设置，图片本身由生成任务成功后在原位置替换。 */
-export default function ScriptAssetDrawer({ asset, group, image, assets, modelOptions, modelError, accessToken, projectId, chapterId,
-  onSave, onGenerate, onBaseline, onClose }) {
+/** 统一查看图片资料，剧本编辑态可以保存设置并提交生成。 */
+export default function ScriptAssetDrawer({ asset, group, image, assets, modelOptions = [], modelError, accessToken, projectId, chapterId,
+  onSave, onGenerate, onBaseline, onClose, readOnly = false }) {
   const { locale } = useLanguage()
   const drawer = useRef(null)
   const titleId = useId()
@@ -113,7 +113,7 @@ export default function ScriptAssetDrawer({ asset, group, image, assets, modelOp
     <header className="script-asset-drawer-header">
       <h2 id={titleId}>{creating ? '添加生成' : '图片详情'}</h2>
       <div className="workbench-action-row">
-        {!creating && <button type="button" className="workspace-secondary" disabled={waiting} onClick={() => submit(false)}>保存设置</button>}
+        {!readOnly && !creating && <button type="button" className="workspace-secondary" disabled={waiting} onClick={() => submit(false)}>保存设置</button>}
         <button type="button" className="workbench-icon-button" aria-label="关闭图片详情" onClick={dismiss} autoFocus><X size={17} /></button>
       </div>
     </header>
@@ -125,45 +125,49 @@ export default function ScriptAssetDrawer({ asset, group, image, assets, modelOp
         </div>
       </figure>
       <div className="script-asset-settings">
-        <AssetField label="图片类型"><WorkspaceSelect label="图片类型" value={kind} options={types}
-          disabled={!creating || waiting} onChange={setKind} /></AssetField>
-        <AssetField label="所属对象"><WorkspaceSelect label="所属对象" value={owner.id}
+        <AssetField label="图片类型">{readOnly ? types.find((type) => type.value === kind)?.label
+          : <WorkspaceSelect label="图片类型" value={kind} options={types} disabled={!creating || waiting} onChange={setKind} />}</AssetField>
+        <AssetField label="所属对象">{readOnly ? owner.name : <WorkspaceSelect label="所属对象" value={owner.id}
           options={assets.map((item) => ({ value: item.id, label: item.name, icon: UserRound }))}
-          disabled={!creating || waiting} onChange={(id) => { setOwnerId(id); changeDraft({ referenceVisualIds: [] }) }} /></AssetField>
-        <AssetField label="图片名称"><input aria-label="图片名称" maxLength={120} disabled={waiting}
+          disabled={!creating || waiting} onChange={(id) => { setOwnerId(id); changeDraft({ referenceVisualIds: [] }) }} />}</AssetField>
+        <AssetField label="图片名称">{readOnly ? image.displayName : <input aria-label="图片名称" maxLength={120} disabled={waiting}
           value={draft.label} placeholder={types.find((type) => type.value === kind)?.label}
-          onChange={(event) => changeDraft({ label: event.target.value })} /></AssetField>
+          onChange={(event) => changeDraft({ label: event.target.value })} />}</AssetField>
       </div>
       <PromptField key={`${promptScope}:prompt`} label="提示词" required value={draft.prompt} limit={CHAPTER_IMAGE_LIMITS.prompt} rows={4}
         accessToken={accessToken} projectId={projectId} request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT }}
-        disabled={waiting} onChange={(prompt) => changeDraft({ prompt })} />
+        disabled={waiting} readOnly={readOnly} onChange={(prompt) => changeDraft({ prompt })} />
       <PromptField key={`${promptScope}:negative`} label="负面提示词" value={draft.negativePrompt} limit={CHAPTER_IMAGE_LIMITS.negativePrompt} rows={2}
         accessToken={accessToken} projectId={projectId} request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT }}
-        disabled={waiting} onChange={(negativePrompt) => changeDraft({ negativePrompt })} />
+        disabled={waiting} readOnly={readOnly} onChange={(negativePrompt) => changeDraft({ negativePrompt })} />
       <div className="script-asset-settings script-generation-settings">
-        <AssetField label="尺寸 / 比例"><WorkspaceSelect label="尺寸 / 比例" value={size}
+        <AssetField label="尺寸 / 比例">{readOnly ? (draft.size ? sizeLabel(draft.size) : '—') : <WorkspaceSelect label="尺寸 / 比例" value={size}
           options={sizes.map((value) => ({ value, label: sizeLabel(value) }))} disabled={!sizes.length || waiting}
-          onChange={(value) => changeDraft({ size: value })} /></AssetField>
-        <AssetField label="风格 / 模型"><WorkspaceSelect label="风格 / 模型" value={selected ? modelKey(selected) : ''}
+          onChange={(value) => changeDraft({ size: value })} />}</AssetField>
+        <AssetField label="风格 / 模型">{readOnly ? ([image.provider, image.modelName].filter(Boolean).join(' · ') || '—')
+          : <WorkspaceSelect label="风格 / 模型" value={selected ? modelKey(selected) : ''}
           options={matchingModels.map((option) => ({ value: modelKey(option), label: `${option.name} · ${option.model}` }))}
-          disabled={waiting || !matchingModels.length} onChange={(model) => changeDraft({ model })} /></AssetField>
+          disabled={waiting || !matchingModels.length} onChange={(model) => changeDraft({ model })} />}</AssetField>
         <AssetField label="生成时间">{generatedAt ? <time dateTime={generatedAt}>{timeLabel}</time> : '—'}</AssetField>
       </div>
       {modelError && <p className="workspace-alert" role="alert">{modelError}</p>}
-      {references.length > 0 && !selected && <p className="chapter-panel-note">请选择支持参考图的模型。</p>}
+      {!readOnly && references.length > 0 && !selected && <p className="chapter-panel-note">请选择支持参考图的模型。</p>}
       <section className="script-asset-drawer-section" aria-label="参考图">
         <h3>参考图 <small>{references.length}</small></h3>
         <div className="script-asset-reference-grid">
-          {references.map((item) => <button type="button" key={item.id} className="chapter-image-button"
-            aria-haspopup="dialog" aria-label={`更换参考图 ${item.label}`} disabled={waiting} onClick={() => setSelecting(true)}>
-            <span className="chapter-image-frame"><ChapterAssetImage preview={item.preview} /></span><span>{item.label}</span>
-          </button>)}
-          <button type="button" className="chapter-add-image script-add-reference" aria-haspopup="dialog" disabled={waiting}
-            onClick={() => setSelecting(true)}><Plus size={17} aria-hidden="true" />选择参考图</button>
+          {references.map((item) => {
+            const content = <><span className="chapter-image-frame"><ChapterAssetImage preview={item.preview} /></span><span>{item.label}</span></>
+            return readOnly ? <div key={item.id} className="chapter-image-button script-asset-static-preview">{content}</div>
+              : <button type="button" key={item.id} className="chapter-image-button" aria-haspopup="dialog"
+                aria-label={`更换参考图 ${item.label}`} disabled={waiting} onClick={() => setSelecting(true)}>{content}</button>
+          })}
+          {!readOnly && <button type="button" className="chapter-add-image script-add-reference" aria-haspopup="dialog" disabled={waiting}
+            onClick={() => setSelecting(true)}><Plus size={17} aria-hidden="true" />选择参考图</button>}
         </div>
+        {readOnly && !references.length && <p className="chapter-panel-note">暂无参考图</p>}
       </section>
     </div>
-    <footer className="script-asset-drawer-footer">
+    {!readOnly && <footer className="script-asset-drawer-footer">
       {status && <span role="status">{status}</span>}
       {error && <p className="workspace-alert" role="alert">{error}</p>}
       <div className="script-asset-actions">
@@ -174,7 +178,7 @@ export default function ScriptAssetDrawer({ asset, group, image, assets, modelOp
           : <button type="button" className="workspace-primary" disabled={waiting || !image?.preview || owner.primaryVisualId === savedId}
             onClick={setPrimary}><Star size={14} />{owner.primaryVisualId === savedId ? '当前基准图' : '设为基准图'}</button>}
       </div>
-    </footer>
+    </footer>}
     {selecting && <ScriptAssetReferencePicker assetName={owner.name} groups={referenceGroups}
       selectedIds={draft.referenceVisualIds} onClose={() => setSelecting(false)}
       onConfirm={(referenceVisualIds) => changeDraft({ referenceVisualIds })} />}
@@ -186,8 +190,11 @@ function AssetField({ label, children }) {
 }
 
 /** Positive and negative directions have independent suggestions and input histories. */
-function PromptField({ label, value, limit, rows, required, disabled, onChange, accessToken, projectId, request }) {
+function PromptField({ label, value, limit, rows, required, disabled, readOnly, onChange, accessToken, projectId, request }) {
   const inputId = useId()
+  if (readOnly) return <div className="script-asset-prompt-field">
+    <span>{label}</span><p className="script-asset-static-prompt">{value || '—'}</p>
+  </div>
   return <PromptDraftControl accessToken={accessToken} projectId={projectId} request={request} label={label}
     value={value} disabled={disabled} onApply={onChange}>
     {(trigger, feedback) => <div className="script-asset-prompt-field">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronRight, ListTodo } from 'lucide-react'
+import { Bot, ChevronRight, ListTodo } from 'lucide-react'
 import { listProjectCreativeRuns } from '../api/creativeRunApi'
 import { RUN_STATUS_LABEL, creativeTaskName } from './creativeTaskEvents'
 
@@ -50,16 +50,15 @@ export default function ProjectTaskConversation({ accessToken, projectId, onSele
   if (recent?.activeRun) tasks.set(recent.activeRun.runId, recent.activeRun)
   const items = [...tasks.values()].sort((left, right) => right.id - left.id)
   return <section className="project-task-history" aria-label="项目任务">
-    <h2><ListTodo size={20} aria-hidden="true" />项目任务</h2>
+    <h2><ListTodo size={16} aria-hidden="true" />项目任务</h2>
     {error && <p className="workspace-alert" role="alert">{error}</p>}
     {items.length ? <ul>{items.map((task) => <li key={task.runId}>
       <button type="button" className="project-task-entry" onClick={() => onSelect(task.runId)}>
-        <span>
-          <strong>{creativeTaskName(task)}</strong>
-          {task.createdAt && <time dateTime={task.createdAt}>{new Date(task.createdAt).toLocaleString()}</time>}
-        </span>
+        <span className="task-center-brand project-task-icon" aria-hidden="true"><Bot size={14} /></span>
+        <strong>{creativeTaskName(task)}</strong>
         <span className={`task-status ${task.status.toLowerCase()}`}>{RUN_STATUS_LABEL[task.status]}</span>
-        <ChevronRight size={15} aria-hidden="true" />
+        <ChevronRight className="project-task-chevron" size={13} aria-hidden="true" />
+        {task.createdAt && <time dateTime={task.createdAt}>{new Date(task.createdAt).toLocaleString()}</time>}
       </button>
     </li>)}</ul> : !error && <p className="workbench-muted">{recent ? '本项目暂无任务' : '正在读取任务…'}</p>}
     {cursor && <button type="button" className="task-load-more" disabled={loadingMore} onClick={loadMore}>加载更早任务</button>}

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BookOpen, FileText, Film, LayoutGrid, LoaderCircle, Plus, Save, Trash2, WandSparkles } from 'lucide-react'
+import { BookOpen, FileText, Film, LoaderCircle, Plus, Save, WandSparkles } from 'lucide-react'
 import { getProjectChapter, getProjectWorkspace, importProjectChapter, importProjectScript, saveProjectChapter, deleteProjectChapter } from '../api/projectApi'
 import { createManualRun } from '../api/creativeRunApi'
 import { useLanguage } from '../i18n/LanguageContext'
 import GenerationJobsPanel from './GenerationJobsPanel'
 import ProjectStudioHeader from './ProjectStudioHeader'
+import ScriptChapterSource from './ScriptChapterSource'
 import ScriptChapterWorkspace from './ScriptChapterWorkspace'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
 import { openCreativeTask } from './creativeTaskEvents'
@@ -12,6 +13,7 @@ import useUnsavedChanges, { useDiscardChangesConfirmation } from './useUnsavedCh
 import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import { REVISION_CONFLICT_CODE } from '../constants/changeSet'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '../constants/creative'
+import { PROJECT_LIMITS } from '../constants/project'
 import './project-workspace.css'
 import './creative-workbench.css'
 
@@ -35,6 +37,7 @@ export default function ProjectWorkspace({ accessToken, projectId, initialStage 
   const [showImport, setShowImport] = useState(false)
   const [mobileView, setMobileView] = useState('content')
   const [scriptView, setScriptView] = useState(SCRIPT_VIEW.OVERVIEW)
+  const [editingSource, setEditingSource] = useState(false)
   const scope = useRef(0)
   const current = useRef(null)
   current.current = { chapter, title, text }
@@ -42,8 +45,8 @@ export default function ProjectWorkspace({ accessToken, projectId, initialStage 
   const editorStage = stage === 'SCRIPT' || stage === 'SCRIPT_CHAPTER'
   const chapters = workspace?.script?.chapters || []
   const selectedChapterId = editorStage && !showImport ? initialChapterId ?? chapters[0]?.id : null
-  const selectedChapter = String(chapter?.id) === String(selectedChapterId) ? chapter
-    : chapters.find((item) => String(item.id) === String(selectedChapterId))
+  const loadedChapter = chapter && String(chapter.id) === String(selectedChapterId) ? chapter : null
+  const selectedChapter = loadedChapter || chapters.find((item) => String(item.id) === String(selectedChapterId))
   const showChapterOverview = Boolean(selectedChapter && scriptView === SCRIPT_VIEW.OVERVIEW)
   const dirty = chapter ? title !== (chapter.title || '') || text !== (chapter.rawContent || '') : Boolean(title || text)
   useUnsavedChanges(dirty)
@@ -62,7 +65,7 @@ export default function ProjectWorkspace({ accessToken, projectId, initialStage 
   /** URL 选章独立读取正文，旧章节请求不会覆盖新选章。 */
   useEffect(() => {
     let stopped = false
-    setChapter(null); setTitle(''); setText(''); setConflict(false)
+    setChapter(null); setTitle(''); setText(''); setConflict(false); setEditingSource(false)
     if (!selectedChapterId) return undefined
     setScriptView(SCRIPT_VIEW.OVERVIEW)
     setMobileView('content')
@@ -119,6 +122,7 @@ export default function ProjectWorkspace({ accessToken, projectId, initialStage 
         scenes: chapter.scenes || [], expectedRevision: chapter.revision,
       })
       setChapter(result); setTitle(result.title || ''); setText(result.rawContent || ''); setConflict(false)
+      setEditingSource(false)
     } else {
       const imported = await importProjectChapter(accessToken, projectId, { title, rawContent: text, sourceType: 'MANUAL' })
       setTitle(''); setText(''); setShowImport(false)
@@ -163,6 +167,35 @@ export default function ProjectWorkspace({ accessToken, projectId, initialStage 
   const project = workspace?.project
   const shotCount = workspace?.storyboardShotCount || 0
 
+  /** 退出原文编辑时丢弃本地草稿，返回上一次读取的章节。 */
+  const discardSource = async () => {
+    if (dirty && !(await confirmDiscard())) return false
+    setTitle(chapter?.title || '')
+    setText(chapter?.rawContent || '')
+    setConflict(false)
+    setEditingSource(false)
+    return true
+  }
+
+  const returnToOverview = async () => {
+    if (editingSource && !(await discardSource())) return
+    setScriptView(SCRIPT_VIEW.OVERVIEW)
+    setMobileView('content')
+  }
+
+  const removeChapter = async () => {
+    if (!(await confirm({
+      title: translate('confirm.deleteChapterTitle'), message: translate('confirm.deleteChapterMessage', { title: chapter.title }),
+      confirmLabel: translate('common.delete'), danger: true,
+    }))) return
+    void execute(async () => {
+      await deleteProjectChapter(accessToken, projectId, chapter.id)
+      setChapter(null); setTitle(''); setText('')
+      await loadWorkspace()
+      void onNavigateStage('SCRIPT')
+    })
+  }
+
   const openNewChapter = async () => {
     if (initialChapterId && !(await onNavigateStage('SCRIPT'))) return
     if (!initialChapterId && dirty && !(await confirmDiscard())) return
@@ -172,7 +205,8 @@ export default function ProjectWorkspace({ accessToken, projectId, initialStage 
   }
 
   const openChapterOverview = async (item) => {
-    if (String(item.id) !== String(selectedChapterId) && !(await onNavigateChapter(item.id))) return
+    if (String(item.id) === String(selectedChapterId)) { await returnToOverview(); return }
+    if (!(await onNavigateChapter(item.id))) return
     setShowImport(false)
     setScriptView(SCRIPT_VIEW.OVERVIEW)
     setMobileView('content')
@@ -201,12 +235,12 @@ export default function ProjectWorkspace({ accessToken, projectId, initialStage 
       {[
         ['directory', '章节目录'],
         ['content', showChapterOverview ? '章节概览' : editorStage ? '原文' : '项目详情'],
-        ...(showChapterOverview ? [['assets', '章节资产']] : []),
+        ...(selectedChapter ? [['assets', '章节资产']] : []),
       ].map(([value, label]) => <button type="button" key={value}
         className={mobileView === value ? 'active' : ''} aria-pressed={mobileView === value}
         onClick={() => setMobileView(value)}>{label}</button>)}
     </div>
-    <div className={`project-studio-layout project-content-layout${showChapterOverview ? ' script-chapter-layout' : ''}`} data-view={mobileView}>
+    <div className={`project-studio-layout project-content-layout${selectedChapter ? ' script-chapter-layout' : ''}`} data-view={mobileView}>
       <aside className="studio-directory" aria-label="章节目录">
         <header className="studio-directory-heading"><strong>章节目录</strong><span>{chapters.length} 章</span></header>
         <div className="studio-directory-scroll">
@@ -218,39 +252,34 @@ export default function ProjectWorkspace({ accessToken, projectId, initialStage 
         </div>
         {editorStage && <button type="button" className="workspace-secondary studio-directory-create" disabled={!project || busy} onClick={openNewChapter}><Plus size={15} />新增章节</button>}
       </aside>
-      {showChapterOverview ? <ScriptChapterWorkspace key={`${projectId}:${selectedChapterId}`} chapter={selectedChapter}
+      {selectedChapter ? <ScriptChapterWorkspace key={`${projectId}:${selectedChapterId}`} chapter={selectedChapter}
         project={project} projectId={projectId} accessToken={accessToken}
         onShowAssets={() => setMobileView('assets')}
-        onOpenSource={() => { setScriptView(SCRIPT_VIEW.SOURCE); setMobileView('content') }} />
-        : editorStage ? <section className="project-content-panel script-editor-main script-source" aria-label="剧本原文">
-        <header><div><h2>{chapter ? chapter.title : '剧本创作'}</h2>{chapter && <small>{`第 ${chapter.chapterNumber} 章 · ${dirty ? '有未保存修改' : '已保存'}`}</small>}</div>
-        <div className="workbench-action-row">
-            {selectedChapter && <button type="button" className="workspace-secondary" onClick={() => {
-              setScriptView(SCRIPT_VIEW.OVERVIEW); setMobileView('content')
-            }}><LayoutGrid size={14} />查看概览</button>}
+        onOpenSource={() => { setScriptView(SCRIPT_VIEW.SOURCE); setMobileView('content') }}
+        sourcePanel={scriptView === SCRIPT_VIEW.SOURCE && <ScriptChapterSource chapter={selectedChapter} ready={Boolean(loadedChapter)}
+          title={title} text={text} editing={editingSource} busy={busy} dirty={dirty}
+          onOverview={returnToOverview} onImport={importFull}
+          onToggleEditing={() => { if (editingSource) void discardSource(); else setEditingSource(true) }}
+          onDelete={removeChapter} onSave={save} onTitleChange={setTitle} onTextChange={setText}>
+          {conflict && <div className="workspace-alert" role="alert">章节已发生变化，当前编辑仍保留。<button type="button" className="workspace-secondary" onClick={async () => {
+            if (!(await confirmDiscard(translate('confirm.reloadChapter')))) return
+            void execute(async () => { const latest = await getProjectChapter(accessToken, projectId, chapter.id); setChapter(latest); setTitle(latest.title || ''); setText(latest.rawContent || ''); setConflict(false) })
+          }}>重新加载最新章节</button></div>}
+        </ScriptChapterSource>} />
+        : editorStage ? <section className="project-content-panel script-editor-main script-source" aria-label="剧本创作">
+        <header><div><h2>剧本创作</h2></div>
           <label className="workspace-secondary chapter-import-label"><FileText size={14} />导入剧本<input type="file" disabled={busy || !project} accept=".txt,.md,text/plain,text/markdown" onChange={importFull} /></label>
-          {chapter && <button type="button" className="workspace-primary" disabled={busy || !dirty} onClick={save}><Save size={14} />保存</button>}
-        </div></header>
-        {conflict && <div className="workspace-alert" role="alert">章节已发生变化，当前编辑仍保留。<button type="button" className="workspace-secondary" onClick={async () => {
-          if (!(await confirmDiscard(translate('confirm.reloadChapter')))) return
-          void execute(async () => { const latest = await getProjectChapter(accessToken, projectId, chapter.id); setChapter(latest); setTitle(latest.title || ''); setText(latest.rawContent || ''); setConflict(false) })
-        }}>重新加载最新章节</button></div>}
+        </header>
         {showGeneration && <section className="script-import-panel"><h3>AI 创作新章节</h3><textarea rows={4} className="script-raw-input" style={{ minHeight: 120 }} maxLength={12000}
           value={instruction} onChange={(event) => setInstruction(event.target.value)} placeholder="描述本章剧情目标、角色和风格，生成后可先预览再批准。" />
           <div className="workbench-action-row"><button type="button" className="workspace-primary" disabled={busy || !instruction.trim()} onClick={() => startTask(CREATIVE_OPERATION.GENERATE_SCRIPT_CHAPTER)}>生成章节提案</button>
             <button type="button" className="workspace-secondary" onClick={() => setShowGeneration(false)}>收起</button></div></section>}
-        {chapter || showImport ? <>
-          <label className="workspace-field"><span>章节标题</span><input className="script-inline-input" maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+        {showImport ? <>
+          <label className="workspace-field"><span>章节标题</span><input className="script-inline-input" maxLength={PROJECT_LIMITS.chapterTitle} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
           <label className="workspace-field"><span>正文</span><textarea className="script-raw-input" rows={12} value={text} onChange={(event) => setText(event.target.value)} placeholder="在这里写下故事…" /></label>
           <div className="workbench-action-row"><small className="workbench-muted">{text.length} 字</small>
-            <button type="button" className="workspace-primary" disabled={busy || !title.trim() || !text.trim()} onClick={save}><Save size={14} />{chapter ? '保存修改' : '保存新章节'}</button>
-            {chapter && <button type="button" className="workspace-secondary" disabled={busy} onClick={async () => {
-              if (!(await confirm({
-                title: translate('confirm.deleteChapterTitle'), message: translate('confirm.deleteChapterMessage', { title: chapter.title }),
-                confirmLabel: translate('common.delete'), danger: true,
-              }))) return
-              void execute(async () => { await deleteProjectChapter(accessToken, projectId, chapter.id); setChapter(null); setTitle(''); setText(''); await loadWorkspace(); onNavigateStage('SCRIPT') })
-            }}><Trash2 size={14} />删除章节</button>}</div>
+            <button type="button" className="workspace-primary" disabled={busy || !title.trim() || !text.trim()} onClick={save}><Save size={14} />保存新章节</button>
+          </div>
         </> : <div className="workbench-empty">
             {loading || selectedChapterId && !error ? <div className="workspace-state"><LoaderCircle size={18} className="spin" />正在加载剧本…</div> : project && <>
             <BookOpen size={35} /><h2>{chapters.length ? '选择一个章节，继续创作' : '你的故事，从这里开始'}</h2><p>导入 TXT / Markdown 剧本，或手动写下第一章。</p>

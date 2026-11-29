@@ -9,6 +9,7 @@ import com.manga.service.storage.GeneratedMediaReference;
 import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -25,6 +26,8 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
@@ -40,6 +43,8 @@ public class GenerationJobWorker {
     private final Executor executor;
     private final GenerationCallbackRepository inbox;
     private final GenerationCallbackService callbacks;
+    /** 同实例的扫描与事务唤醒共用一次排队，避免一个作业占满线程池等锁。 */
+    private final Set<String> dispatched = ConcurrentHashMap.newKeySet();
     /** 使用 Manga 自定义线程池，不使用 CompletableFuture 默认池。 */
     public GenerationJobWorker(GenerationJobService lifecycle, GenerationJobRepository jobs,
             GenerationProviderRegistry providers, GenerationProperties properties, MediaStorageService storage,
@@ -63,8 +68,19 @@ public class GenerationJobWorker {
     }
     /** 仅在实际开始执行时领取 lease，排队时间不会消耗作业执行权。 */
     private void dispatch(String id) {
-        try { executor.execute(() -> execute(id)); }
-        catch (RejectedExecutionException exception) { log.debug("Generation dispatch deferred jobId={}", id); }
+        if (!dispatched.add(id)) return;
+        try {
+            executor.execute(() -> {
+                try {
+                    execute(id);
+                } finally {
+                    dispatched.remove(id);
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            dispatched.remove(id);
+            log.debug("Generation dispatch deferred jobId={}", id);
+        }
     }
     /** 每轮只完成一个阶段；媒体结果先落库再转存，绝不因存储故障重提生成。 */
     private void execute(String id) {
@@ -81,7 +97,7 @@ public class GenerationJobWorker {
                     return;
                 }
                 byte[] data = Objects.nonNull(job.getResultUrl())
-                        ? provider.download(job) : decode(job.getResultBase64());
+                        ? provider.download(job) : decode(jobs.materializationBase64(job));
                 GeneratedMediaFormat format = provider.format();
                 GeneratedMediaReference reference;
                 try { reference = storage.prepareGenerated(job.getJobId(), job.getOwnerEpoch(), format); }
@@ -95,12 +111,32 @@ public class GenerationJobWorker {
                 lifecycle.accept(job, new GenerationSubmission(job.getProviderJobId(), provider.query(job)));
             }
         } catch (GenerationException exception) {
-            if (Objects.nonNull(job)) lifecycle.failed(job, exception.error());
+            recordFailure(job, exception.error());
+        } catch (PessimisticLockingFailureException exception) {
+            log.warn("Generation database lock contention jobId={} phase={}", id, job == null ? "CLAIM" : job.getStatus());
+            recordFailure(job, GenerationError.DATABASE_BUSY);
         } catch (RuntimeException exception) {
             // 不输出供应商异常正文，避免密钥或完整媒体响应进入日志。
             log.warn("Generation worker interrupted jobId={} exceptionType={}", id, exception.getClass().getSimpleName());
-            if (Objects.nonNull(job)) lifecycle.failed(job, job.getStatus() == GenerationJobStatus.SUBMITTING
-                    ? GenerationError.SUBMISSION_UNKNOWN : GenerationError.TRANSIENT);
+            if (Objects.nonNull(job)) {
+                GenerationError error = switch (job.getStatus()) {
+                    case SUBMITTING -> GenerationError.SUBMISSION_UNKNOWN;
+                    case MATERIALIZING -> GenerationError.STORAGE;
+                    default -> GenerationError.TRANSIENT;
+                };
+                recordFailure(job, error);
+            }
+        }
+    }
+
+    /** 如果故障状态也被行锁阻塞，保留租约，由扫描接回原阶段。 */
+    private void recordFailure(GenerationJob job, GenerationError error) {
+        if (job == null) return;
+        try {
+            lifecycle.failed(job, error);
+        } catch (PessimisticLockingFailureException exception) {
+            log.warn("Generation failure update deferred jobId={} phase={} error={}",
+                    job.getJobId(), job.getStatus(), error.code());
         }
     }
     /** 在解码和图片读取前校验长度、PNG 格式及像素上限，防止异常大对象。 */

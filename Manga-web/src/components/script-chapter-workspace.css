@@ -29,6 +29,15 @@
 .chapter-overview-title time { color: var(--creative-muted); font-size: 11px; }
 
 .chapter-extraction { margin-bottom: 12px; }
+.chapter-extraction .chapter-extraction-actions { gap: 6px; }
+.chapter-extraction-actions > button {
+  gap: 5px;
+  min-height: 27px;
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.chapter-extraction-actions > .workspace-primary { box-shadow: none; }
 .chapter-extraction .chapter-extraction-details {
   border-color: var(--creative-line-strong, #60458d);
   background: var(--creative-panel);
@@ -133,7 +142,7 @@
 .chapter-assets-tabs { flex: 1 1 auto; }
 .chapter-assets-tabs button { min-width: 0; padding-inline: 8px; }
 .chapter-assets-header > .workbench-select { flex: 0 1 132px; }
-.chapter-assets-panel > .chapter-card + .chapter-card { margin-top: 8px; }
+:is(.chapter-assets-panel, .storyboard-asset-catalog) > .chapter-card + .chapter-card { margin-top: 8px; }
 .chapter-asset-info-body { display: grid; grid-template-columns: clamp(76px, 12cqi, 112px) minmax(0, 1fr); align-items: start; gap: 10px; }
 .chapter-asset-info dl { gap: 4px; font-size: 11px; }
 .chapter-asset-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(80px, 100%), 1fr)); gap: 8px; }
@@ -181,6 +190,16 @@
 .chapter-asset-subgroup { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--creative-line); }
 .chapter-asset-subgroup h4 { margin: 0 0 8px; font-size: 11px; }
 .chapter-panel-note { margin: 0; padding-block: 6px; color: var(--creative-muted); font-size: 11px; }
+.script-asset-static-preview { cursor: default; }
+.script-asset-static-prompt {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--creative-line);
+  border-radius: 6px;
+  background: var(--workspace-inset);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .chapter-overview-add { margin-inline-start: auto; width: 26px; height: 26px; }
 .chapter-asset-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
 .chapter-asset-toolbar .workspace-secondary { min-height: 30px; padding-inline: 8px; }

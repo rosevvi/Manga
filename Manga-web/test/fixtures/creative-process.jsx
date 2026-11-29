@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import CreativeRunDetails, { ConversationTurnHistory } from '../../src/components/CreativeRunDetails'
 import { ConversationUserTurn } from '../../src/components/ConversationTurns'
 import ConversationViewport from '../../src/components/ConversationViewport'
+import MangaAssistant from '../../src/components/MangaAssistant'
+import ProjectWorkspace from '../../src/components/ProjectWorkspace'
 import ScriptAssetDrawer from '../../src/components/ScriptAssetDrawer'
 import StoryboardModule from '../../src/components/StoryboardModule'
 import { WorkspaceConfirmProvider } from '../../src/components/WorkspaceConfirmDialog'
@@ -24,6 +26,7 @@ function PromptDraftPreview({ image }) {
     {image ? <ScriptAssetDrawer asset={asset} group={asset.groups[0]} image={asset.groups[0].images[0]}
       assets={[asset]} modelOptions={[]} accessToken="fixture-token" projectId={1} chapterId={5} />
       : <StoryboardModule accessToken="fixture-token" projectId={1} stage="STORYBOARD" />}
+    <MangaAssistant accessToken="fixture-token" userId={1} projectId={1} projects={[{ id: 1, name: '庭院故事' }]} />
   </WorkspaceConfirmProvider></LanguageProvider>
 }
 
@@ -33,6 +36,11 @@ function Preview() {
   const runId = params.get('run') || 'stream-run'
   const view = params.get('view')
   if (view === 'image-prompt-draft' || view === 'shot-prompt-draft') return <PromptDraftPreview image={view === 'image-prompt-draft'} />
+  if (view === 'script-chapter') return <LanguageProvider><WorkspaceConfirmProvider>
+    <ProjectWorkspace accessToken="fixture-token" projectId={1} initialStage="SCRIPT" />
+  </WorkspaceConfirmProvider></LanguageProvider>
+  if (view === 'project-task') return <MangaAssistant accessToken="fixture-token" userId={1} projectId={1}
+    projects={[{ id: 1, name: '庭院故事' }]} />
   const conversation = view === 'conversation' || view === 'history'
   return <div className="task-center" style={{ position: 'relative', width: '100%', height: '100vh', inset: 'auto', borderRadius: 0 }}>
     <ConversationViewport enabled={conversation} conversationKey={runId}>

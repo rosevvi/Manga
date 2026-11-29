@@ -180,7 +180,7 @@ public class GenerationJobService {
         } else {
             transition(job, snapshot.status()); job.setResultBase64(snapshot.imageBase64()); job.setResultUrl(snapshot.resultUrl());
         }
-        release(job); jobs.save(job, claim.getOwnerEpoch());
+        release(job); jobs.saveResponse(job, claim.getOwnerEpoch());
         if (job.getStatus().isTerminal()) finish(job); else {
             emit(job, CreativeEventType.JOB_PROGRESS);
             if (job.getStatus() == GenerationJobStatus.MATERIALIZING) publisher.publishEvent(new GenerationJobSignal(job.getJobId()));

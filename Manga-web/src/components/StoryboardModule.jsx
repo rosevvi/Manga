@@ -17,6 +17,7 @@ import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import { pushWorkspaceHistory, replaceWorkspaceHistory } from './workspaceHistory'
 import StoryboardDirectory from './StoryboardDirectory'
 import StoryboardAssetImage from './StoryboardAssetImage'
+import StoryboardChapterAssets from './StoryboardChapterAssets'
 import StoryboardMediaPreview, { StoryboardVideoThumbnail } from './StoryboardMediaPreview'
 import ProjectStudioHeader from './ProjectStudioHeader'
 import PromptDraftControl from './PromptDraftControl'
@@ -46,6 +47,8 @@ const SHOT_METADATA_FIELDS = [
 const ALL = 'all'
 const UNASSIGNED = 'unassigned'
 const UNNAMED_SCENE = '未命名场景'
+const STORYBOARD_SIDE_PANEL = Object.freeze({ VIDEO: 'video', ASSETS: 'assets' })
+const STORYBOARD_SIDE_TABS = [[STORYBOARD_SIDE_PANEL.VIDEO, '视频'], [STORYBOARD_SIDE_PANEL.ASSETS, '资产']]
 const chapterOf = (shot) => shot.chapterId ? String(shot.chapterId) : UNASSIGNED
 const sceneOf = (shot) => shot.sceneName || UNNAMED_SCENE
 
@@ -78,6 +81,7 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [mobileView, setMobileView] = useState(() => stage === 'GENERATION' ? 'media' : 'content')
+  const [sidePanel, setSidePanel] = useState(STORYBOARD_SIDE_PANEL.VIDEO)
   const [railStatus, setRailStatus] = useState(ALL)
   const [videoSettings, setVideoSettings] = useState(DEFAULT_VIDEO_SETTINGS)
   const filmstrip = useRef(null)
@@ -105,6 +109,7 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
   const selectedShot = !creating ? visibleShots.find((shot) => String(shot.id) === selection.shot) || visibleShots[0] : null
   const editing = creating || (selectedShot != null && editingShotId === selectedShot.id)
   const chapterId = selection.chapter === ALL ? selectedShot?.chapterId : /^\d+$/.test(selection.chapter) ? Number(selection.chapter) : null
+  const assetChapterId = editing ? form.chapterId : chapterId
   const promptScope = `${projectId}:${selectedShot?.id ?? 'new'}:${form.chapterId ?? UNASSIGNED}`
   const promptTarget = editing ? {
     chapterId: form.chapterId, shotId: selectedShot?.id,
@@ -115,14 +120,19 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
     },
   } : null
 
-  useEffect(() => { setMobileView(stage === 'GENERATION' ? 'media' : 'content') }, [stage])
+  useEffect(() => {
+    setMobileView(stage === 'GENERATION' ? 'media' : 'content')
+    if (stage === 'GENERATION') setSidePanel(STORYBOARD_SIDE_PANEL.VIDEO)
+  }, [stage])
   useEffect(() => { setVideoSettings(DEFAULT_VIDEO_SETTINGS) }, [projectId, selectedShot?.id])
 
   /** 镜头变化时回到内容顶部，只横向滚动镜头条以露出选中项。 */
   useEffect(() => {
     if (shotDetails.current) shotDetails.current.scrollTop = 0
-    if (mediaPreview.current) mediaPreview.current.scrollTop = 0
   }, [selectedShot?.id])
+  useEffect(() => {
+    if (mediaPreview.current) mediaPreview.current.scrollTop = 0
+  }, [selectedShot?.id, assetChapterId, sidePanel])
   useEffect(() => {
     const rail = filmstrip.current
     const active = rail?.querySelector('[aria-current="true"]')
@@ -291,7 +301,10 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
       summary={[`${shots.length} 个镜头`, openedChapter?.title].filter(Boolean).join(' · ')} onBack={onBackToProjects}
       onNavigateStage={(value) => {
         if (value !== stage) onNavigateStage(value)
-        else if (value === 'GENERATION') setMobileView('media')
+        else if (value === 'GENERATION') {
+          setMobileView('media')
+          setSidePanel(STORYBOARD_SIDE_PANEL.VIDEO)
+        }
       }}>
       <button type="button" className="workspace-secondary" disabled={!chapterId || saving || dirty}
         title={openedChapter ? `为《${openedChapter.title}》生成分镜` : '请选择剧本章节'} onClick={generateChapter}>
@@ -302,7 +315,7 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
     {error && <div className="workspace-alert" role="alert">{error}</div>}
     <div className="workbench-tabs studio-mobile-tabs" role="group" aria-label="分镜工作区">
       {[
-        ['directory', '分镜目录'], ['content', '镜头内容'], ['media', '视频'],
+        ['directory', '分镜目录'], ['content', '镜头内容'], ['media', '视频 / 资产'],
       ].map(([value, label]) => <button type="button" className={mobileView === value ? 'active' : ''} aria-pressed={mobileView === value}
         key={value} onClick={() => setMobileView(value)}>{label}</button>)}
     </div>
@@ -344,11 +357,27 @@ export default function StoryboardModule({ accessToken, projectId, stage, onBack
         {!editing && selectedShot && <StoryboardAssetImage key={selectedShot.id} shot={selectedShot}
           accessToken={accessToken} projectId={projectId} onAdopted={load} />}
       </form> : <div className="shot-detail-editor workbench-empty"><Film size={34} /><h2>让文字变成镜头</h2><p>选择章节生成分镜提案，或手动添加第一个镜头。</p><button type="button" className="workspace-primary" disabled={!project || saving} onClick={create}><Plus size={14} />新增镜头</button></div>}
-      <aside className="shot-media-preview" ref={mediaPreview} aria-label="镜头视频" data-active={stage === 'GENERATION'}>
-        <StoryboardMediaPreview key={selectedShot?.id} accessToken={accessToken}
-          projectId={projectId} shot={selectedShot} loading={loading} prompt={shotVideoPrompt(selectedShot)}
-          unsavedShot={editing && dirty} videoSettings={videoSettings}
-          onVideoSettingsChange={(patch) => setVideoSettings((settings) => ({ ...settings, ...patch }))} />
+      <aside className="shot-media-preview" ref={mediaPreview} aria-label="分镜视频和资产"
+        data-active={stage === 'GENERATION'} data-panel={sidePanel}>
+        <div className="workbench-tabs storyboard-side-tabs" role="group" aria-label="分镜右侧面板">
+          {STORYBOARD_SIDE_TABS.map(([value, label]) => <button key={value} type="button"
+            className={sidePanel === value ? 'active' : ''} aria-pressed={sidePanel === value}
+            onClick={() => {
+              if (value === STORYBOARD_SIDE_PANEL.ASSETS) mediaPreview.current?.querySelector('video')?.pause()
+              setSidePanel(value)
+            }}>{label}</button>)}
+        </div>
+        <div hidden={sidePanel !== STORYBOARD_SIDE_PANEL.VIDEO}>
+          <StoryboardMediaPreview key={selectedShot?.id} accessToken={accessToken}
+            projectId={projectId} shot={selectedShot} loading={loading} prompt={shotVideoPrompt(selectedShot)}
+            unsavedShot={editing && dirty} videoSettings={videoSettings}
+            onVideoSettingsChange={(patch) => setVideoSettings((settings) => ({ ...settings, ...patch }))} />
+        </div>
+        {sidePanel === STORYBOARD_SIDE_PANEL.ASSETS && <section className="storyboard-asset-catalog" aria-label="章节资产">
+          {assetChapterId ? <StoryboardChapterAssets key={`${projectId}:${assetChapterId}`}
+            accessToken={accessToken} projectId={projectId} chapterId={assetChapterId} />
+            : <p className="chapter-panel-note">{loading ? '正在读取章节…' : '选择章节后可查看资产'}</p>}
+        </section>}
       </aside>
       <section className="shot-filmstrip" aria-label="镜头条">
         <header>

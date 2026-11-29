@@ -81,12 +81,12 @@ export default function ChapterAssetExtractionStatus({ accessToken, projectId, c
 
   const running = attempt && !CREATIVE_TERMINAL_STATUSES.has(attempt.status)
   return <div className="chapter-extraction">
-    <div className="workbench-action-row">
+    <div className="workbench-action-row chapter-extraction-actions">
       {attempt && <button type="button" className="workspace-secondary chapter-extraction-details"
         data-failed={attempt.status === 'FAILED' || undefined} onClick={() => openCreativeTask(attempt.runId, projectId)}>
-        <ScanText size={15} aria-hidden="true" />资产识别 · {RUN_STATUS_LABEL[attempt.status]}<ChevronRight size={14} aria-hidden="true" /></button>}
+        <ScanText size={13} aria-hidden="true" />资产识别 · {RUN_STATUS_LABEL[attempt.status]}<ChevronRight size={12} aria-hidden="true" /></button>}
       {!running && !loading && <button type="button" className="workspace-primary" disabled={starting} onClick={start}>
-        {attempt ? <RotateCcw size={15} aria-hidden="true" /> : <ScanText size={15} aria-hidden="true" />}
+        {attempt ? <RotateCcw size={13} aria-hidden="true" /> : <ScanText size={13} aria-hidden="true" />}
         {attempt ? '重新识别' : '识别章节资产'}</button>}
     </div>
     <div aria-live="polite">

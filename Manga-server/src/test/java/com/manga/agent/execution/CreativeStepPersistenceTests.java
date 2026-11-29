@@ -2,13 +2,20 @@ package com.manga.agent.execution;
 
 import com.manga.agent.application.CreativeEventService;
 import com.manga.agent.domain.CreativeEventType;
+import com.manga.agent.generation.GenerationError;
+import com.manga.agent.generation.GenerationJobStatus;
+import com.manga.agent.generation.GenerationProviderKey;
 import com.manga.entity.CreativeStep;
+import com.manga.entity.GenerationJob;
+import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
+import com.manga.repository.GenerationJobRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -38,6 +45,48 @@ class CreativeStepPersistenceTests {
 
     @Autowired
     private CreativeEventService eventService;
+
+    @Autowired
+    private CreativeRunRepository runRepository;
+
+    @Autowired
+    private GenerationJobRepository jobRepository;
+
+    /** 锁内只读取图片作业元数据，退避保留结果，终态释放暂存图片。 */
+    @Test
+    @Transactional
+    void shouldKeepImagePayloadOutsideJobLockAndClearItOnCompletion() {
+        LocalDateTime now = LocalDateTime.now();
+        var submitted = insertImageJob(now);
+        runRepository.lockByRunId(submitted.getRunId());
+        var response = jobRepository.lock(submitted.getJobId());
+        String image = "abcd".repeat(1024);
+        response.setStatus(GenerationJobStatus.MATERIALIZING);
+        response.setResultBase64(image);
+        jobRepository.saveResponse(response, 1L);
+
+        var materializing = jobRepository.lock(submitted.getJobId());
+        assertThat(materializing.getResultBase64()).isNull();
+        assertThat(jobRepository.materializationBase64(materializing)).isEqualTo(image);
+
+        materializing.setErrorCode(GenerationError.DATABASE_BUSY.code());
+        materializing.setOwnerEpoch(2L);
+        jobRepository.save(materializing, 1L);
+        assertThat(jobRepository.materializationBase64(submitted)).isNull();
+        assertThat(jobRepository.materializationBase64(materializing)).isEqualTo(image);
+        submitted.setOwnerEpoch(2L);
+        submitted.setOwnerInstanceId("test:other-worker");
+        assertThat(jobRepository.materializationBase64(submitted)).isNull();
+
+        materializing.setLeaseUntil(now.minusMinutes(1));
+        jobRepository.save(materializing, 2L);
+        assertThat(jobRepository.materializationBase64(materializing)).isNull();
+
+        materializing.setStatus(GenerationJobStatus.SUCCEEDED);
+        jobRepository.save(materializing, 2L);
+        assertThat(jdbcTemplate.queryForObject("SELECT result_base64 FROM manga_generation_job WHERE job_id = ?",
+                String.class, submitted.getJobId())).isNull();
+    }
 
     /** 多线程竞争同一 scheduleVersion 时只允许一个实例领取成功。 */
     @Test
@@ -157,5 +206,28 @@ class CreativeStepPersistenceTests {
                 ) VALUES (?, ?, 'ROOT_WORKFLOW', ?, ?, ?, ?, ?, ?, 3, '{}', 'test:fixture', 'test:fixture')
                 """, stepId, runId, status, scheduleVersion, owner, epoch, leaseUntil, attempts);
         return stepId;
+    }
+
+    private GenerationJob insertImageJob(LocalDateTime now) {
+        String runId = insertRun();
+        String stepId = insertStep(runId, "WAITING_JOB", null, 0L, 0, 1L);
+        String changeSetId = UUID.randomUUID().toString();
+        Long userId = runRepository.findByRunId(runId).orElseThrow().getUserId();
+        jdbcTemplate.update("INSERT INTO manga_project (owner_user_id, name, created_by, updated_by) VALUES (?, ?, 'test:fixture', 'test:fixture')",
+                userId, runId);
+        Long projectId = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name = ?", Long.class, runId);
+        jdbcTemplate.update("""
+                INSERT INTO manga_creative_change_set (change_set_id, run_id, step_id, user_id, project_id, kind,
+                    schema_version, instruction, status, base_project_revision, before_json, payload_json, created_by, updated_by)
+                VALUES (?, ?, ?, ?, ?, 'IMAGE_GENERATION', 1, 'test image', 'APPLIED', 1, '{}', '{}', 'test:fixture', 'test:fixture')
+                """, changeSetId, runId, stepId, userId, projectId);
+        var job = GenerationJob.builder().jobId(UUID.randomUUID().toString()).runId(runId).stepId(stepId)
+                .changeSetId(changeSetId).userId(userId).projectId(projectId).shotId(1L)
+                .provider(GenerationProviderKey.FAKE).requestJson("{}").status(GenerationJobStatus.SUBMITTING)
+                .cancelRequested(false).ownerInstanceId("test:original-worker").ownerEpoch(1L)
+                .leaseUntil(now.plusMinutes(5)).nextActionAt(now.plusMinutes(5)).attempts(1)
+                .createdBy("test:fixture").updatedBy("test:fixture").build();
+        jobRepository.create(job);
+        return job;
     }
 }
