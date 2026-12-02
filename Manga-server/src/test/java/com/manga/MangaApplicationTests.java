@@ -33,6 +33,7 @@ import com.manga.service.TokenService;
 import com.manga.common.enums.UserRole;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Base64;
 import java.util.Set;
 import org.springframework.http.MediaType;
 import com.manga.agent.harness.MangaAgentInvoker;
@@ -56,6 +57,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -72,9 +74,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -303,6 +307,25 @@ class MangaApplicationTests {
     void contextLoads() {
     }
 
+    /** 本地上传接口返回的公开路径可以通过静态媒体路由读取相同图片。 */
+    @Test
+    void servesUploadedImageFromLocalStorage() throws Exception {
+        long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
+        String token = tokenService.issue(userId, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=");
+        var uploaded = mockMvc.perform(multipart("/api/v1/uploads/images")
+                        .file(new MockMultipartFile("file", "sample.png", MediaType.IMAGE_PNG_VALUE, png))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn();
+        var data = objectMapper.readTree(uploaded.getResponse().getContentAsString()).path("data");
+        String path = data.path("path").asText();
+        assertThat(path).startsWith("/uploads/images/").endsWith(".png");
+        assertThat(data.path("previewUrl").asText()).isEqualTo(path);
+        mockMvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG)).andExpect(content().bytes(png));
+    }
+
     @Test
     void flywayCreatesCreativeRunTable() {
         Integer tableCount = jdbcTemplate.queryForObject(
@@ -472,6 +495,8 @@ class MangaApplicationTests {
         assertThat(videos).hasSize(1);
         assertThat(videos.getFirst().artifactId()).isNotNull();
         assertThat(videos.getFirst().artifactUrl()).endsWith(".mp4");
+        mockMvc.perform(get(videos.getFirst().artifactUrl())).andExpect(status().isOk())
+                .andExpect(content().contentType("video/mp4"));
         assertThat(generationQueries.list(userId, projectId, null, null, null, shotId, AiModelType.IMAGE)).isEmpty();
         assertThat(generationQueries.list(userId, projectId, null, null, null, shotId + 1000, AiModelType.VIDEO)).isEmpty();
         String token = tokenService.issue(userId, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();

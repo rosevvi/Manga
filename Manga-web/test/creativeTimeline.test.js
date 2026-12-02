@@ -1,8 +1,8 @@
-import test from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { timelineCards, loadTimelineSince, createSequenceBuffer, unprojectedRootText, taskActionSequences, orderedExecutionSections, groupConversationThoughts } from '../src/components/creativeTimeline.js'
-import { buildConversationTimeline } from '../src/components/conversationTimelineModel.js'
-import { imageRegenerationRequest } from '../src/components/changeSetPreview.js'
+import { timelineCards, loadTimelineSince, createSequenceBuffer, unprojectedRootText, taskActionSequences, orderedExecutionSections, groupConversationThoughts } from '../src/components/creativeTimeline'
+import { buildConversationTimeline } from '../src/components/conversationTimelineModel'
+import { imageRegenerationRequest } from '../src/components/changeSetPreview'
 
 const started = { id: 'r:1', sequence: 1, type: 'TOOL_STARTED', stepId: 's', ownerEpoch: 1, actionId: 'tool', status: 'RUNNING', startedAt: '2026-11-14T12:00:00' }
 

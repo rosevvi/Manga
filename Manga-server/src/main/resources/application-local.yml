@@ -18,3 +18,9 @@ spring:
       database: ${MANGA_REDIS_DATABASE:0}
       connect-timeout: 5s
       timeout: 3s
+
+manga:
+  storage:
+    aliyun-oss:
+      # 本地开发默认写入磁盘，可通过 MANGA_OSS_ENABLED 显式启用 OSS。
+      enabled: ${MANGA_OSS_ENABLED:false}

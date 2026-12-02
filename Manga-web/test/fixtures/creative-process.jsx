@@ -1,5 +1,8 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { I18nextProvider } from 'react-i18next'
+import i18n from '../../src/lib/i18n'
 import CreativeRunDetails, { ConversationTurnHistory } from '../../src/components/CreativeRunDetails'
 import { ConversationUserTurn } from '../../src/components/ConversationTurns'
 import ConversationViewport from '../../src/components/ConversationViewport'
@@ -11,9 +14,7 @@ import { WorkspaceConfirmProvider } from '../../src/components/WorkspaceConfirmD
 import { chapterAssetView } from '../../src/components/scriptChapterAssetImages'
 import { CHAPTER_ASSET_CATEGORY } from '../../src/constants/project'
 import { LanguageProvider } from '../../src/i18n/LanguageContext'
-import '../../src/styles.css'
-import '../../src/components/creative-workbench.css'
-import '../../src/components/script-chapter-workspace.css'
+import '../../src/styles/globals.css'
 
 /** Mount the production editors with a scoped project and a saved visual or shot. */
 function PromptDraftPreview({ image }) {
@@ -42,7 +43,7 @@ function Preview() {
   if (view === 'project-task') return <MangaAssistant accessToken="fixture-token" userId={1} projectId={1}
     projects={[{ id: 1, name: '庭院故事' }]} />
   const conversation = view === 'conversation' || view === 'history'
-  return <div className="task-center" style={{ position: 'relative', width: '100%', height: '100vh', inset: 'auto', borderRadius: 0 }}>
+  return <div className="task-center flex flex-col bg-[#09090b]" style={{ position: 'relative', width: '100%', height: '100vh', inset: 'auto', borderRadius: 0 }}>
     <ConversationViewport enabled={conversation} conversationKey={runId}>
       {view === 'history' ? <>
         <ConversationUserTurn text="请继续完善这段剧本。" />
@@ -54,4 +55,14 @@ function Preview() {
   </div>
 }
 
-createRoot(document.getElementById('root')).render(<Preview />)
+const fixtureQueryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+})
+
+createRoot(document.getElementById('root')).render(
+  <I18nextProvider i18n={i18n}>
+    <QueryClientProvider client={fixtureQueryClient}>
+      <Preview />
+    </QueryClientProvider>
+  </I18nextProvider>,
+)

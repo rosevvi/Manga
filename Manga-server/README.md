@@ -170,9 +170,11 @@ Manga 访问令牌继续使用无状态 JWT。当前没有退出登录、强制�
 
 协议来源为 [Agnes Video 2.5](https://wiki.agnes-ai.com/en/docs/agnes-video-25.md) 和 [Agnes Video 2.5 Flash](https://wiki.agnes-ai.com/en/docs/agnes-video-25-flash.md)。
 
-## 阿里云 OSS 存储
+## 媒体存储
 
-图片上传支持本地磁盘和阿里云 OSS 两种策略。存储策略只从 `.env` 或操作系统环境变量读取，不写入数据库；默认使用 OSS，填写以下配置即可：
+本地开发默认把上传图片和生成的图片、视频保存到启动目录下的 `uploads`，并通过 `/uploads` 路径访问。可在 `.env` 中用 `MANGA_UPLOAD_DIR` 指定完整路径，让不同启动方式使用同一个目录。
+
+使用 OSS 时，在 `.env` 或系统环境变量中配置：
 
 ```properties
 MANGA_OSS_ENABLED=true
@@ -190,7 +192,7 @@ MANGA_OSS_PUBLIC_DOMAIN=
 - 项目封面、参考图和生成物支持私有 Bucket。API 在校验业务访问权限后生成有效期一小时的预览链接，数据库保存稳定引用。
 - 旧版没有上传者路径的私有封面或参考图，需重新上传后保存，才能生成授权预览。
 
-新上传的默认对象键格式为 `mannga/users/<用户 ID>/images/<UUID>.<扩展名>`。切回本地存储只需将 `MANGA_OSS_ENABLED` 改为 `false`。
+启用 OSS 后，新上传的默认对象键格式为 `mannga/users/<用户 ID>/images/<UUID>.<扩展名>`。已有 OSS 对象继续使用原来的存储位置。
 
 ## AI 服务配置
 

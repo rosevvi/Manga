@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import { chromium } from 'playwright-core'
 
 /** 真浏览器使用生产组件和真实 SSE 分段，仅替换本机测试 API，不读取用户登录状态。 */
@@ -199,7 +200,8 @@ const api = http.createServer(async (req, res) => {
 })
 await new Promise((ready) => api.listen(0, '127.0.0.1', ready))
 const baseUrl = `http://127.0.0.1:${api.address().port}`
-const vite = await createServer({ configFile: false, plugins: [react()], mode: 'test',
+const vite = await createServer({ configFile: false, plugins: [react(), tailwindcss()], mode: 'test',
+  resolve: { alias: { '@': resolve('src') } },
   define: { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify(`${baseUrl}/api/v1`) },
   server: { host: '127.0.0.1', port: 0 } })
 await vite.listen()
