@@ -1,0 +1,53 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "shotId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "provider": {
+            "type": "string",
+            "enum": [
+                "FAKE",
+                "OPENAI",
+                "AGNES"
+            ]
+        },
+        "configId": {
+            "type": [
+                "integer",
+                "null"
+            ],
+            "minimum": 1
+        },
+        "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+        },
+        "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+        },
+        "width": {
+            "type": "integer",
+            "minimum": 512,
+            "maximum": 2048
+        },
+        "height": {
+            "type": "integer",
+            "minimum": 512,
+            "maximum": 2048
+        }
+    },
+    "required": [
+        "shotId",
+        "provider",
+        "model",
+        "prompt",
+        "width",
+        "height"
+    ]
+}

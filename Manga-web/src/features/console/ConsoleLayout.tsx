@@ -81,7 +81,6 @@ const CREATION_FILTERS = [
   { id: 'drafts', labelKey: 'dashboard.filter.drafts' },
 ] as const
 
-const DEFAULT_USER_NAME = 'Sakura'
 const ACTIVE_TASK_POLL_MS = 5000
 const IDLE_TASK_POLL_MS = 30000
 
@@ -114,6 +113,8 @@ function parseConsoleRoute(pathname: string) {
 
 interface ConsoleLayoutProps {
   authSession: AuthSession | null
+  /** 同次登录内保持稳定的令牌句柄，供子组件依赖数组使用；底层 httpClient/sseClient 会自动注入最新轮换令牌。 */
+  stableAccessToken?: string
   onExit: () => void
   onLogout: () => void
   onUserUpdated: (user: UserProfile) => void
@@ -122,6 +123,7 @@ interface ConsoleLayoutProps {
 /** 漫剧系统主控制台壳层（Obsidian 纯黑 Pro Studio 风格 + TanStack Query + Zustand + React Router）。 */
 export default function ConsoleLayout({
   authSession,
+  stableAccessToken,
   onExit,
   onLogout,
   onUserUpdated,
@@ -146,8 +148,8 @@ export default function ConsoleLayout({
   const taskPanelOpen = useWorkbenchStore((state) => state.taskPanelOpen)
   const setTaskPanelOpen = useWorkbenchStore((state) => state.setTaskPanelOpen)
 
-  const displayName = authSession?.user?.displayName || DEFAULT_USER_NAME
-  const accessToken = authSession?.accessToken ?? ''
+  const displayName = authSession?.user?.displayName || authSession?.user?.username || ''
+  const accessToken = stableAccessToken ?? authSession?.accessToken ?? ''
   const isGuest = Boolean(authSession?.user?.guest)
   const isAdmin = Boolean(authSession?.user?.roles?.includes(AGENT_ADMIN_ROLE))
   const needsProjectList = activeNav !== 'project' && activeNav !== 'ai-settings' && activeNav !== OPERATIONS_NAV

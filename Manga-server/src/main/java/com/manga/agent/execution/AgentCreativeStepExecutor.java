@@ -28,7 +28,9 @@ import com.manga.agent.domain.CreativeToolStatus;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.profile.AgentProfileKey;
+import com.manga.agent.prompt.PromptDraftOutput;
 import com.manga.agent.prompt.PromptDraftRuntime;
+import com.manga.agent.prompt.PromptTranslationPersistenceService;
 import com.manga.common.constant.AsyncConstants;
 import com.manga.agent.event.CreativeTextChannel;
 import com.manga.agent.event.CreativeProgressMetrics;
@@ -39,6 +41,7 @@ import io.agentscope.core.event.ExceedMaxItersEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultStartEvent;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
@@ -73,7 +76,31 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
     private final CreativeRunBudgetService budgets;
     private final CreativeReviewGate reviewGate;
     private final ChapterAssetBlueprintPreparation assetPreparation;
+    /** 提示词翻译完成后的业务表中文译文回填服务。 */
+    private final PromptTranslationPersistenceService translationPersistence;
 
+    /** 兼容既有单元测试的构造入口。 */
+    public AgentCreativeStepExecutor(
+            AgentBlueprintCodec blueprintCodec,
+            MangaAgentInvoker agentInvoker,
+            CreativeStepLifecycleService lifecycleService,
+            CreativeExecutionProperties executionProperties,
+            CreativeJournalProperties journalProperties,
+            CreativeProgressMetrics metrics,
+            TaskScheduler taskScheduler,
+            Scheduler journalScheduler,
+            Scheduler streamTimer,
+            ObjectMapper objectMapper,
+            ChangeSetCodec changeSetCodec,
+            ChangeSetApprovalService approvals,
+            CreativeDelegationService delegation, CreativeGraphService graph, CreativeStepResultService results,
+            CreativeRunBudgetService budgets, CreativeReviewGate reviewGate, ChapterAssetBlueprintPreparation assetPreparation) {
+        this(blueprintCodec, agentInvoker, lifecycleService, executionProperties, journalProperties, metrics,
+                taskScheduler, journalScheduler, streamTimer, objectMapper, changeSetCodec, approvals, delegation,
+                graph, results, budgets, reviewGate, assetPreparation, null);
+    }
+
+    @Autowired
     public AgentCreativeStepExecutor(
             AgentBlueprintCodec blueprintCodec,
             MangaAgentInvoker agentInvoker,
@@ -88,7 +115,8 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             ChangeSetCodec changeSetCodec,
             ChangeSetApprovalService approvals,
             CreativeDelegationService delegation, CreativeGraphService graph, CreativeStepResultService results,
-            CreativeRunBudgetService budgets, CreativeReviewGate reviewGate, ChapterAssetBlueprintPreparation assetPreparation) {
+            CreativeRunBudgetService budgets, CreativeReviewGate reviewGate, ChapterAssetBlueprintPreparation assetPreparation,
+            PromptTranslationPersistenceService translationPersistence) {
         this.blueprintCodec = blueprintCodec;
         this.journalScheduler = journalScheduler;
         this.streamTimer = streamTimer;
@@ -107,6 +135,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
         this.budgets = budgets;
         this.reviewGate = reviewGate;
         this.assetPreparation = assetPreparation;
+        this.translationPersistence = translationPersistence;
     }
 
     /** 返回持久化 Agent 调用步骤类型。 */
@@ -208,8 +237,11 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             lifecycleService.acknowledgeCancellation(step);
             return;
         }
-        String value = PromptDraftRuntime.value(snapshot, content.toString(), changeSetCodec);
-        lifecycleService.complete(step, write(new AgentStepResult(value)));
+        PromptDraftOutput output = PromptDraftRuntime.parseOutput(snapshot, content.toString(), changeSetCodec);
+        boolean completed = lifecycleService.complete(step, write(new AgentStepResult(output.value(), output.valueZh())));
+        if (completed && translationPersistence != null) {
+            translationPersistence.backfillIfApplicable(step.projectId(), snapshot, output.value());
+        }
     }
 
     /** 忽略供应商分析，流式正文缺失时从最终回复提取文本。 */

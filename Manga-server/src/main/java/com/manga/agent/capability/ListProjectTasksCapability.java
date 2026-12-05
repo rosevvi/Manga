@@ -10,9 +10,6 @@ import org.springframework.stereotype.Component;
 /** 允许助手从持久化项目任务历史找回运行与待审批作业。 */
 @Component
 public class ListProjectTasksCapability extends AbstractProjectReadCapability {
-    private static final String SCHEMA = """
-            {"type":"object","additionalProperties":false,"properties":{"beforeId":{"type":"integer","minimum":1}}}
-            """;
     private final CreativeManualRunQueryService tasks;
     private final ChangeSetCodec codec;
     private final CapabilityDescriptor descriptor;
@@ -23,8 +20,8 @@ public class ListProjectTasksCapability extends AbstractProjectReadCapability {
         super(projects, mapper);
         this.tasks = tasks;
         this.codec = codec;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(mapper, CapabilityName.LIST_PROJECT_TASKS,
-                "列出当前项目的专用创作任务、关联目标和状态。使用 nextBeforeId 查询更早任务，再用 get_project_task 读取实际结果。", SCHEMA, 1);
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(mapper, CapabilityName.LIST_PROJECT_TASKS,
+                "列出当前项目的专用创作任务、关联目标和状态。使用 nextBeforeId 查询更早任务，再用 get_project_task 读取实际结果。", 1);
     }
 
     @Override

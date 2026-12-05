@@ -47,8 +47,22 @@ public record StoryboardShotResponse(
         /** 当前用户为此镜头生成的最近可预览视频。 */
         VideoPreview videoPreview,
         /** 自定义视频提示词，缺省时沿用镜头画面内容或标题。 */
-        String videoPrompt
+        String videoPrompt,
+        /** 自定义视频提示词对应的中文译文，用于页面双语预览与编辑。 */
+        String videoPromptZh
 ) {
+    /** 兼容未携带中文视频提示词译文的旧构造调用。 */
+    public StoryboardShotResponse(
+            Long id, Long projectId, Long chapterId, int sortOrder, String shotNumber, String title,
+            String sceneName, String shotType, String cameraMovement, int durationSeconds,
+            String content, String dialogue, String soundEffect, String imageUrl, String notes,
+            StoryboardShotStatus status, LocalDateTime createdAt, LocalDateTime updatedAt,
+            String imagePreviewUrl, VideoPreview videoPreview, String videoPrompt) {
+        this(id, projectId, chapterId, sortOrder, shotNumber, title, sceneName, shotType, cameraMovement,
+                durationSeconds, content, dialogue, soundEffect, imageUrl, notes, status, createdAt,
+                updatedAt, imagePreviewUrl, videoPreview, videoPrompt, null);
+    }
+
     /** 分镜工作台播放及下载所需的最小信息。 */
     public record VideoPreview(
             /** 用于重新申请附件下载地址。 */ String jobId,

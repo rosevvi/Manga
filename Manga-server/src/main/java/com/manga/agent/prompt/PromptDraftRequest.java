@@ -1,6 +1,7 @@
 package com.manga.agent.prompt;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.manga.common.enums.AssetVisualKind;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
@@ -16,74 +17,149 @@ import lombok.RequiredArgsConstructor;
 
 import java.util.List;
 
-import static com.manga.common.constant.ValidationConstants.*;
+import static com.manga.agent.prompt.PromptDraftConstants.REQUEST_ID_MAX_LENGTH;
+import static com.manga.agent.prompt.PromptDraftConstants.TARGET_MISMATCH_MESSAGE;
+import static com.manga.agent.prompt.PromptDraftConstants.USER_INSTRUCTION_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_CAMERA_MOVEMENT_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_CONTENT_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_DIALOGUE_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_DURATION_MAX_SECONDS;
+import static com.manga.common.constant.ValidationConstants.SHOT_IMAGE_PROMPT_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_SCENE_NAME_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_SOUND_EFFECT_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_TITLE_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_TYPE_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_VIDEO_PROMPT_MAX_LENGTH;
 import static com.manga.dto.ProjectAssetContracts.IMAGE_NEGATIVE_PROMPT_MAX_LENGTH;
 import static com.manga.dto.ProjectAssetContracts.IMAGE_PROMPT_MAX_LENGTH;
 import static com.manga.dto.ProjectAssetContracts.MAX_REFERENCES;
 
-/** 用户当前表单中的单字段草稿，以及用于查找可信上下文的项目内标识。 */
+/**
+ * 用户当前表单或项目管理助手提交的单字段草稿请求，携带用于收集可信上下文的项目内资源标识与可选即时微调要求。
+ */
 public record PromptDraftRequest(
-        @NotBlank @Size(max = 64) String requestId,
+        /** 幂等请求标识。 */
+        @NotBlank @Size(max = REQUEST_ID_MAX_LENGTH) String requestId,
+        /** 待起草的目标业务字段。 */
         @NotNull Field field,
+        /** 可选章节主键，用于提取相关原文摘录与章节资产。 */
         @Positive Long chapterId,
+        /** 资产图片字段必填的所属项目资产主键。 */
         @Positive Long assetId,
+        /** 可选已保存资产图片项主键；新建图片项时可为空并通过 {@code image} 传入草稿参数。 */
         @Positive Long visualId,
+        /** 镜头字段可选的已保存镜头主键。 */
         @Positive Long shotId,
+        /** 当前图片表单未保存草稿（类型、尺寸、参考图与已有提示词）。 */
         @Valid ImageDraft image,
-        @Valid ShotDraft shot
+        /** 当前分镜表单未保存草稿。 */
+        @Valid ShotDraft shot,
+        /** 可选的用户或主助手补充微调指令（例如补充道具、动作、光线或姿态要求）。 */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @Size(max = USER_INSTRUCTION_MAX_LENGTH) String userInstruction
 ) {
-    static final int DEFAULT_VIDEO_SECONDS = 5;
-    static final String DEFAULT_VIDEO_ASPECT_RATIO = "16:9";
 
-    /** 只接受与字段匹配的表单或已保存的资源。 */
+    /** 兼容未传 {@code userInstruction} 的旧调用方构造。 */
+    public PromptDraftRequest(
+            String requestId,
+            Field field,
+            Long chapterId,
+            Long assetId,
+            Long visualId,
+            Long shotId,
+            ImageDraft image,
+            ShotDraft shot) {
+        this(requestId, field, chapterId, assetId, visualId, shotId, image, shot, null);
+    }
+
+    /** 只接受与字段类型匹配的表单草稿或已保存资源标识。 */
     @JsonIgnore
-    @AssertTrue(message = "提示词字段与图片或镜头上下文不匹配")
+    @AssertTrue(message = TARGET_MISMATCH_MESSAGE)
     public boolean isTargetValid() {
-        if (field == null) return true;
+        if (field == null) {
+            return true;
+        }
         if (field.isImage()) {
             return assetId != null && shotId == null && shot == null && (image != null || visualId != null);
         }
         return assetId == null && visualId == null && image == null && (shot != null || shotId != null);
     }
 
-    /** 最大字符数与对应的项目字段一致。 */
+    /**
+     * 平台支持 AI 起草的字段枚举，统一声明资源域、字符上限、空值策略与默认输出语言。
+     */
     @Getter
     @RequiredArgsConstructor
     public enum Field {
-        IMAGE_PROMPT(true, IMAGE_PROMPT_MAX_LENGTH, false),
-        IMAGE_NEGATIVE_PROMPT(true, IMAGE_NEGATIVE_PROMPT_MAX_LENGTH, false),
-        SHOT_CONTENT(false, SHOT_CONTENT_MAX_LENGTH, false),
-        SHOT_DIALOGUE(false, SHOT_DIALOGUE_MAX_LENGTH, true),
-        SHOT_SOUND_EFFECT(false, SHOT_SOUND_EFFECT_MAX_LENGTH, true),
-        VIDEO_PROMPT(false, SHOT_VIDEO_PROMPT_MAX_LENGTH, false);
+        /** 资产图片正向英文提示词。 */
+        IMAGE_PROMPT(true, IMAGE_PROMPT_MAX_LENGTH, false, PromptLanguage.EN),
+        /** 资产图片负向英文约束提示词。 */
+        IMAGE_NEGATIVE_PROMPT(true, IMAGE_NEGATIVE_PROMPT_MAX_LENGTH, false, PromptLanguage.EN),
+        /** 分镜静态生图英文提示词。 */
+        SHOT_IMAGE_PROMPT(false, SHOT_IMAGE_PROMPT_MAX_LENGTH, false, PromptLanguage.EN),
+        /** 分镜画面内容描述（中文剧本字段）。 */
+        SHOT_CONTENT(false, SHOT_CONTENT_MAX_LENGTH, false, PromptLanguage.ZH),
+        /** 分镜对白文本（中文剧本字段）。 */
+        SHOT_DIALOGUE(false, SHOT_DIALOGUE_MAX_LENGTH, true, PromptLanguage.ZH),
+        /** 分镜声音与音效描述（中文剧本字段）。 */
+        SHOT_SOUND_EFFECT(false, SHOT_SOUND_EFFECT_MAX_LENGTH, true, PromptLanguage.ZH),
+        /** 分镜视频英文提示词。 */
+        VIDEO_PROMPT(false, SHOT_VIDEO_PROMPT_MAX_LENGTH, false, PromptLanguage.EN);
 
+        /** 是否属于项目资产图片项字段；false 表示属于分镜镜头字段。 */
         private final boolean image;
+
+        /** 字段允许的最大字符数，与数据库及接口校验上限严格一致。 */
         private final int maxLength;
+
+        /** 是否允许返回空字符串（如无对白、无音效场景）。 */
         private final boolean allowsEmpty;
+
+        /** 默认生成语言（生图与生视频提示词默认纯英文，剧本内容默认中文）。 */
+        private final PromptLanguage defaultLanguage;
     }
 
-    /** 当前图片类型、尺寸和已选择的同资产参考图。 */
+    /** 当前图片类型、尺寸和已选择的同资产参考图草稿。 */
     public record ImageDraft(
+            /** 资产图片视觉类型。 */
             @NotNull AssetVisualKind visualKind,
+            /** 已有或编辑中的正向提示词。 */
             @Size(max = IMAGE_PROMPT_MAX_LENGTH) String prompt,
+            /** 已有或编辑中的负向约束提示词。 */
             @Size(max = IMAGE_NEGATIVE_PROMPT_MAX_LENGTH) String negativePrompt,
+            /** 已勾选的同资产参考图主键列表。 */
             @Size(max = MAX_REFERENCES) List<@NotNull @Positive Long> referenceVisualIds,
+            /** 目标输出宽度像素。 */
             @Positive Integer width,
+            /** 目标输出高度像素。 */
             @Positive Integer height
-    ) {}
+    ) {
+    }
 
-    /** 镜头表单与视频面板使用的两个时长分别传入。 */
+    /** 镜头表单与视频/图片面板共享的镜头上下文草稿。 */
     public record ShotDraft(
+            /** 镜头标题。 */
             @Size(max = SHOT_TITLE_MAX_LENGTH) String title,
+            /** 镜头场景名称。 */
             @Size(max = SHOT_SCENE_NAME_MAX_LENGTH) String sceneName,
+            /** 镜头景别。 */
             @Size(max = SHOT_TYPE_MAX_LENGTH) String shotType,
+            /** 镜头运镜方式。 */
             @Size(max = SHOT_CAMERA_MOVEMENT_MAX_LENGTH) String cameraMovement,
+            /** 分镜标注时长（秒）。 */
             @Min(0) @Max(SHOT_DURATION_MAX_SECONDS) Integer durationSeconds,
+            /** 分镜画面内容描述。 */
             @Size(max = SHOT_CONTENT_MAX_LENGTH) String content,
+            /** 分镜对白。 */
             @Size(max = SHOT_DIALOGUE_MAX_LENGTH) String dialogue,
+            /** 分镜声音与音效。 */
             @Size(max = SHOT_SOUND_EFFECT_MAX_LENGTH) String soundEffect,
+            /** 镜头视频提示词。 */
             @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH) String videoPrompt,
+            /** 视频生成目标秒数（4–12 秒）。 */
             @Min(4) @Max(12) Integer seconds,
+            /** 视频或镜头目标画幅比例。 */
             @Pattern(regexp = "16:9|9:16|1:1|4:3|3:4|21:9") String aspectRatio
-    ) {}
+    ) {
+    }
 }

@@ -18,11 +18,8 @@ public class ReadChapterAssetContextCapability implements MangaAgentCapability {
         this.extraction = extraction;
         this.mapper = mapper;
         this.codec = codec;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(mapper, CapabilityName.READ_CHAPTER_ASSET_CONTEXT,
-                "读取当前任务的章节正文、revision 和项目资产目录。首次从 0 开始，继续读取时传入 nextOffset。",
-                """
-                {"type":"object","properties":{"offset":{"type":"integer","minimum":0}},"additionalProperties":false}
-                """, 1);
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(mapper, CapabilityName.READ_CHAPTER_ASSET_CONTEXT,
+                "读取当前任务的章节正文、revision 和项目资产目录。首次从 0 开始，继续读取时传入 nextOffset。", 1);
     }
 
     @Override public CapabilityDescriptor descriptor() { return descriptor; }

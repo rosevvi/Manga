@@ -1,18 +1,56 @@
 package com.manga.agent.capability;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manga.agent.application.DirectorProjectTaskService;
+import com.manga.agent.blueprint.AgentBlueprint;
+import com.manga.agent.blueprint.AgentBlueprintCodec;
+import com.manga.agent.blueprint.AgentBlueprintFingerprintMaterial;
+import com.manga.agent.blueprint.AgentBlueprintPreflight;
+import com.manga.agent.blueprint.AgentKernelKey;
+import com.manga.agent.blueprint.CapabilityManifest;
+import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.changeset.ChangeSetProposalService;
 import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.event.ToolActivitySummaries;
+import com.manga.agent.harness.AgentRuntimeException;
+import com.manga.agent.harness.CapabilityToolkitFactory;
+import com.manga.agent.harness.ToolExecutionSupport;
+import com.manga.agent.harness.ToolInputValidationException;
+import com.manga.agent.profile.AgentProfileKey;
+import com.manga.common.exception.BusinessException;
+import com.manga.config.properties.MangaRedisProperties;
+import com.manga.repository.RedisKeyFactory;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.http.HttpStatus;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 
 /**
  * 验证 Capability Registry 的精确白名单和唯一注册约束。
  */
 class CapabilityRegistryTests {
+
+    /** 部署前持久化的首版工具 Schema 指纹。 */
+    private static final String LEGACY_ASSET_SCHEMA_SHA = "50f649631e383421535d2dfe6d481bf9eaaec698c967d4e8de50d08ee671ad62";
+    private static final String LEGACY_PROJECT_SCHEMA_SHA = "e661b52ac08df2e0c9928d731c2cc265cb5ac771cfaecd715f7653784979a788";
+    private static final String LEGACY_DRAFT_SCHEMA_SHA = "9757de2fbaa612a24341493e72142b7acd94824496ae62d57f878766252f60fc";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -23,7 +61,7 @@ class CapabilityRegistryTests {
                 capability(CapabilityName.GET_PROJECT_OVERVIEW),
                 capability(CapabilityName.GET_CHAPTER_CONTENT),
                 capability(CapabilityName.GET_SCRIPT_STRUCTURE)
-        ));
+        ), new InMemoryCapabilitySchemaStore(), objectMapper);
 
         assertThat(registry.descriptors(CapabilityName.phaseTwoReadOnlyCapabilities()))
                 .extracting(descriptor -> descriptor.name().code())
@@ -40,9 +78,211 @@ class CapabilityRegistryTests {
         MangaAgentCapability first = capability(CapabilityName.GET_PROJECT_OVERVIEW);
         MangaAgentCapability duplicate = capability(CapabilityName.GET_PROJECT_OVERVIEW);
 
-        assertThatThrownBy(() -> new CapabilityRegistry(List.of(first, duplicate)))
+        assertThatThrownBy(() -> new CapabilityRegistry(List.of(first, duplicate), new InMemoryCapabilitySchemaStore(), objectMapper))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(CapabilityName.GET_PROJECT_OVERVIEW.code());
+    }
+
+    @Test
+    void restoresTheFrozenSchemasAndUsesCurrentVersionsForNewRuns() {
+        var registry = upgradedRegistry();
+        var codec = new AgentBlueprintCodec(objectMapper);
+        var preflight = new AgentBlueprintPreflight(codec, registry);
+        List<CapabilityManifest> legacy = List.of(
+                legacyManifest(CapabilityName.PROPOSE_ASSET_EDIT, LEGACY_ASSET_SCHEMA_SHA),
+                legacyManifest(CapabilityName.PROPOSE_PROJECT_EDIT, LEGACY_PROJECT_SCHEMA_SHA),
+                legacyManifest(CapabilityName.START_PROMPT_DRAFT, LEGACY_DRAFT_SCHEMA_SHA));
+        AgentBlueprint restored = codec.deserialize(codec.serialize(blueprint(codec, legacy)));
+
+        preflight.validate(restored);
+        var toolkit = new CapabilityToolkitFactory(registry, objectMapper,
+                mock(ToolActivitySummaries.class), mock(ToolExecutionSupport.class)).create(restored);
+        assertThat(toolkit.getToolNames()).containsExactlyInAnyOrder(
+                CapabilityName.PROPOSE_ASSET_EDIT.code(), CapabilityName.PROPOSE_PROJECT_EDIT.code(),
+                CapabilityName.START_PROMPT_DRAFT.code());
+        for (CapabilityManifest manifest : legacy) {
+            assertThat(CapabilityManifest.fromDescriptor(registry.require(manifest).descriptor())).isEqualTo(manifest);
+            assertThat(registry.require(manifest.name()).descriptor().implementationVersion()).isEqualTo(2L);
+        }
+
+        var unknown = legacyManifest(CapabilityName.PROPOSE_ASSET_EDIT, "0".repeat(64));
+        assertThatThrownBy(() -> preflight.validate(blueprint(codec, List.of(unknown))))
+                .isInstanceOf(AgentRuntimeException.class);
+    }
+
+    @Test
+    void restoredProposalToolsRejectFieldsAndLengthsOnlyAllowedInNewVersions() throws Exception {
+        var registry = upgradedRegistry();
+        var asset = registry.require(legacyManifest(CapabilityName.PROPOSE_ASSET_EDIT, LEGACY_ASSET_SCHEMA_SHA));
+        var project = registry.require(legacyManifest(CapabilityName.PROPOSE_PROJECT_EDIT, LEGACY_PROJECT_SCHEMA_SHA));
+        var newAssetField = objectMapper.readTree("{\"visual\":{\"promptZh\":\"译文\"}}");
+        var overlongOldPrompt = objectMapper.createObjectNode();
+        overlongOldPrompt.putObject("visual").put("prompt", "x".repeat(501));
+        var newShotField = objectMapper.readTree("{\"shot\":{\"videoPromptZh\":\"译文\"}}");
+
+        assertThatThrownBy(() -> asset.execute(new CapabilityCommand(newAssetField, "asset"), null))
+                .isInstanceOf(ToolInputValidationException.class);
+        assertThatThrownBy(() -> asset.execute(new CapabilityCommand(overlongOldPrompt, "length"), null))
+                .isInstanceOf(ToolInputValidationException.class);
+        assertThatThrownBy(() -> project.execute(new CapabilityCommand(newShotField, "shot"), null))
+                .isInstanceOf(ToolInputValidationException.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void publishedSchemaSurvivesRestartAndBothBlueprintVersionsResolve() throws Exception {
+        Map<String, String> redisData = new HashMap<>();
+        var redis = mock(StringRedisTemplate.class);
+        HashOperations<String, String, String> hashes = mock(HashOperations.class);
+        when(redis.<String, String>opsForHash()).thenReturn(hashes);
+        when(hashes.putIfAbsent(anyString(), anyString(), anyString())).thenAnswer(invocation ->
+                redisData.putIfAbsent(invocation.getArgument(1), invocation.getArgument(2)) == null);
+        when(hashes.get(anyString(), anyString())).thenAnswer(invocation -> redisData.get(invocation.getArgument(1)));
+        when(redis.execute(any(RedisScript.class), anyList(), anyString(), anyString(), anyString(), anyString()))
+                .thenAnswer(invocation -> {
+                    String activeField = invocation.getArgument(2);
+                    if (!invocation.getArgument(3, String.class).equals(redisData.get(activeField))) {
+                        return 0L;
+                    }
+                    String newFingerprint = invocation.getArgument(4);
+                    redisData.put(newFingerprint, invocation.getArgument(5));
+                    redisData.put(activeField, newFingerprint);
+                    return 1L;
+                });
+
+        var keys = new RedisKeyFactory(new MangaRedisProperties("manga-test", null));
+        var store = new RedisCapabilitySchemaStore(redis, keys);
+        CapabilityName name = CapabilityName.GET_PROJECT_OVERVIEW;
+        var original = new CapabilityRegistry(List.of(capability(name)), store, objectMapper);
+        var before = original.publishedManifest(name);
+        var edited = objectMapper.readTree("""
+                {"type":"object","properties":{},"additionalProperties":false,"title":"项目概览"}
+                """);
+        var management = new CapabilitySchemaManagementService(original);
+        var updated = management.publish(name.code(), edited, etag(before));
+        assertThatThrownBy(() -> management.publish(name.code(), edited, etag(before)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.PRECONDITION_FAILED));
+
+        var restarted = new CapabilityRegistry(List.of(capability(name)), store, objectMapper);
+        var codec = new AgentBlueprintCodec(objectMapper);
+        var preflight = new AgentBlueprintPreflight(codec, restarted);
+        var oldBlueprint = blueprint(codec, List.of(before));
+        var newBlueprint = blueprint(codec, List.of(restarted.publishedManifest(name)));
+        assertThat(newBlueprint.capabilities()).containsExactly(updated.manifest());
+        assertThat(newBlueprint.kernelKey()).isNotEqualTo(oldBlueprint.kernelKey());
+        preflight.validate(oldBlueprint);
+        preflight.validate(newBlueprint);
+        assertThat(restarted.require(before).descriptor().inputSchema().has("title")).isFalse();
+        assertThat(restarted.require(updated.manifest()).descriptor().inputSchema()).isEqualTo(edited);
+
+        redisData.put(before.schemaSha256(), objectMapper.writeValueAsString(edited));
+        assertThatThrownBy(() -> preflight.validate(oldBlueprint)).isInstanceOf(AgentRuntimeException.class);
+    }
+
+    @Test
+    void invalidSchemaLeavesPublishedVersionUnchanged() throws Exception {
+        CapabilityName name = CapabilityName.GET_PROJECT_OVERVIEW;
+        var registry = new CapabilityRegistry(List.of(capability(name)), new InMemoryCapabilitySchemaStore(), objectMapper);
+        var original = registry.publishedManifest(name);
+        var invalid = objectMapper.readTree("""
+                {"type":"object","properties":{"projectId":{"type":"long"}}}
+                """);
+
+        assertThatThrownBy(() -> new CapabilitySchemaManagementService(registry).publish(name.code(), invalid, etag(original)))
+                .isInstanceOf(BusinessException.class);
+        assertThat(registry.publishedManifest(name)).isEqualTo(original);
+    }
+
+    @Test
+    void rejectsIncompatibleFieldsAndRequiresPublishedEtag() throws Exception {
+        CapabilityName name = CapabilityName.GET_PROJECT_OVERVIEW;
+        var registry = new CapabilityRegistry(List.of(capability(name)), new InMemoryCapabilitySchemaStore(), objectMapper);
+        var management = new CapabilitySchemaManagementService(registry);
+        var original = management.current(name.code());
+        var incompatible = objectMapper.readTree("""
+                {"type":"object","properties":{"unknownField":{"type":"string"}},"additionalProperties":false}
+                """);
+
+        assertThatThrownBy(() -> management.publish(name.code(), incompatible, etag(original.manifest())))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThatThrownBy(() -> management.publish(name.code(), original.inputSchema(), null))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.PRECONDITION_REQUIRED));
+        assertThat(registry.publishedManifest(name)).isEqualTo(original.manifest());
+    }
+
+    @Test
+    void initializesBundledVersionAfterRedisRecoversWithoutSubstitutingHotVersions() {
+        CapabilityName name = CapabilityName.GET_PROJECT_OVERVIEW;
+        var candidate = capability(name);
+        var manifest = CapabilityManifest.fromDescriptor(candidate.descriptor());
+        var store = spy(new InMemoryCapabilitySchemaStore());
+        doThrow(new RedisConnectionFailureException("Redis offline")).doCallRealMethod()
+                .when(store).initialize(any(), anyString(), anyBoolean());
+        var registry = new CapabilityRegistry(List.of(candidate), store, objectMapper);
+
+        assertThat(registry.publishedManifest(name)).isEqualTo(manifest);
+        assertThat(registry.require(manifest).descriptor().inputSchema()).isEqualTo(candidate.descriptor().inputSchema());
+        assertThatThrownBy(() -> registry.require(manifest.withSchemaSha256("0".repeat(64))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void tightenedConstraintsApplyOnlyToRunsWithPublishedSchema() {
+        CapabilityName name = CapabilityName.GET_CHAPTER_CONTENT;
+        var descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(objectMapper, name, "章节", 1);
+        var result = new CapabilityResult(objectMapper.createObjectNode().put("read", true));
+        var capability = new VersionedAgentCapability(descriptor, (command, context) -> result);
+        var registry = new CapabilityRegistry(List.of(capability), new InMemoryCapabilitySchemaStore(), objectMapper);
+        var management = new CapabilitySchemaManagementService(registry);
+        var baseline = registry.publishedManifest(name);
+        var chapterOne = new CapabilityCommand(objectMapper.createObjectNode().put("chapterId", 1), "read-chapter");
+
+        var loosened = descriptor.inputSchema().deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) loosened.path("properties").path("chapterId")).put("minimum", 0);
+        assertThatThrownBy(() -> management.publish(name.code(), loosened, etag(baseline)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        var tightened = descriptor.inputSchema().deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tightened.path("properties").path("chapterId")).put("minimum", 2);
+        var updated = management.publish(name.code(), tightened, etag(baseline));
+        assertThat(registry.require(baseline).execute(chapterOne, null)).isEqualTo(result);
+        assertThatThrownBy(() -> registry.require(updated.manifest()).execute(chapterOne, null))
+                .isInstanceOf(ToolInputValidationException.class);
+        var chapterTwo = new CapabilityCommand(objectMapper.createObjectNode().put("chapterId", 2), "read-chapter");
+        assertThat(registry.require(updated.manifest()).execute(chapterTwo, null)).isEqualTo(result);
+    }
+
+    private String etag(CapabilityManifest manifest) {
+        return "\"" + manifest.schemaSha256() + "\"";
+    }
+
+    /** 按运行时当前方式注册已升级的工具。 */
+    private CapabilityRegistry upgradedRegistry() {
+        var proposals = mock(ChangeSetProposalService.class);
+        return new CapabilityRegistry(List.of(
+                new ProposeAssetEditCapability(proposals, objectMapper),
+                new ProposeProjectEditCapability(proposals, objectMapper),
+                new StartPromptDraftCapability(mock(DirectorProjectTaskService.class), mock(ChangeSetCodec.class), objectMapper)
+        ), new InMemoryCapabilitySchemaStore(), objectMapper);
+    }
+
+    /** 构造携带历史工具契约的指纹材料。 */
+    private CapabilityManifest legacyManifest(CapabilityName name, String digest) {
+        return new CapabilityManifest(name, digest, false, false, AgentPermissionPolicy.PROPOSE_CHANGES, 1);
+    }
+
+    /** 生成可验证的冻结规格，模拟工作进程重启后的恢复。 */
+    private AgentBlueprint blueprint(AgentBlueprintCodec codec, List<CapabilityManifest> manifests) {
+        var material = new AgentBlueprintFingerprintMaterial(AgentProfileKey.MANGA_DIRECTOR, 1L, null,
+                "项目管理助手", Map.of(), manifests, AgentPermissionPolicy.PROPOSE_CHANGES, 10);
+        String fingerprint = codec.fingerprint(material);
+        return new AgentBlueprint(new AgentKernelKey(fingerprint), material.profileKey(), material.profileVersion(),
+                material.model(), material.systemPrompt(), material.stableVariables(), manifests, material.permissionPolicy(),
+                material.maxTurns(), fingerprint);
     }
 
     private MangaAgentCapability capability(CapabilityName name) {

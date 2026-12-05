@@ -1,4 +1,9 @@
 import { AUTH_CONFIG } from '@/constants/auth'
+import {
+  notifyHttpUnauthorized,
+  refreshHttpAccessToken,
+  resolveHttpAccessToken,
+} from '@/api/httpClient'
 import { ApiError } from '@/types/api'
 
 export interface SseJsonStreamOptions<TEvent> {
@@ -23,6 +28,39 @@ export interface SseNamedStreamOptions {
   onEvent?: (event: SseNamedEvent) => void
   signal?: AbortSignal
   errorMessage?: string
+}
+
+/** 携带最新访问令牌发起 SSE 连接，建连返回 401 时尝试单次无感续期并重连。 */
+async function openAuthorizedSse(
+  url: string,
+  requestedToken: string,
+  init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> },
+): Promise<{ response: Response; usedToken: string }> {
+  const initialToken = resolveHttpAccessToken(requestedToken) ?? requestedToken
+  const send = (token: string) =>
+    fetch(url, {
+      ...init,
+      headers: {
+        ...(init.headers ?? {}),
+        Authorization: `${AUTH_CONFIG.bearerType} ${token}`,
+      },
+    })
+
+  let usedToken = initialToken
+  let response = await send(usedToken)
+  if (response.status === 401 && usedToken) {
+    let refreshedToken: string | null = null
+    try {
+      refreshedToken = await refreshHttpAccessToken(usedToken)
+    } catch {
+      return { response, usedToken }
+    }
+    if (refreshedToken) {
+      usedToken = refreshedToken
+      response = await send(usedToken)
+    }
+  }
+  return { response, usedToken }
 }
 
 /** 解析单个 SSE 文本块中的 JSON data 帧，返回完整事件与未闭合余量。 */
@@ -65,14 +103,13 @@ export async function streamSseJson<TEvent>({
       ? new URLSearchParams(query).toString()
       : ''
   const url = `${AUTH_CONFIG.apiBaseUrl}${path}${search ? `?${search}` : ''}`
-  const response = await fetch(url, {
-    headers: {
-      Authorization: `${AUTH_CONFIG.bearerType} ${accessToken}`,
-    },
-    signal,
-  })
+  const { response, usedToken } = await openAuthorizedSse(url, accessToken, { signal })
   if (!response.ok || !response.body) {
-    throw new ApiError(errorMessage, { status: response.status })
+    const apiError = new ApiError(errorMessage, { status: response.status })
+    if (response.status === 401 && usedToken) {
+      notifyHttpUnauthorized(usedToken, apiError)
+    }
+    throw apiError
   }
 
   const reader = response.body.getReader()
@@ -109,22 +146,25 @@ export async function streamSseNamedEvents({
   signal,
   errorMessage = 'Event stream is unavailable',
 }: SseNamedStreamOptions): Promise<void> {
-  const response = await fetch(`${AUTH_CONFIG.apiBaseUrl}${path}`, {
+  const { response, usedToken } = await openAuthorizedSse(`${AUTH_CONFIG.apiBaseUrl}${path}`, accessToken, {
     method,
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-      Authorization: `${AUTH_CONFIG.bearerType} ${accessToken}`,
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal,
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { message?: string; code?: string } | null
-    throw new ApiError(payload?.message ?? errorMessage, {
+    const apiError = new ApiError(payload?.message ?? errorMessage, {
       status: response.status,
       code: payload?.code,
     })
+    if (response.status === 401 && usedToken) {
+      notifyHttpUnauthorized(usedToken, apiError)
+    }
+    throw apiError
   }
   if (!response.body) {
     throw new ApiError(errorMessage, { status: response.status })

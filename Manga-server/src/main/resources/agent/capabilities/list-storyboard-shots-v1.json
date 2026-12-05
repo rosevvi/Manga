@@ -1,0 +1,13 @@
+{
+    "type": "object",
+    "properties": {
+        "chapterId": {
+            "type": [
+                "integer",
+                "null"
+            ],
+            "minimum": 1
+        }
+    },
+    "additionalProperties": false
+}

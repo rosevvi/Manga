@@ -1,5 +1,7 @@
 package com.manga.agent.application;
 
+import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.capability.CapabilityName;
 import com.manga.agent.domain.CreativeRunStatus;
@@ -15,6 +17,7 @@ import com.manga.service.security.SecretCipher;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -34,6 +37,7 @@ import static org.mockito.Mockito.when;
 /** 用本机流式模型响应验证 AgentScope 真正执行两次工具调用，并将章节资产写入数据库。 */
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:asset_protocol;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE")
 @ActiveProfiles("test")
+@Import(InMemoryCapabilitySchemaStore.class)
 class ChapterAssetToolProtocolTests {
     @Autowired JdbcTemplate db;
     @Autowired ProjectScriptService scripts;

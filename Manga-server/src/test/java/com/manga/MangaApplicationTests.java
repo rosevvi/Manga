@@ -1,5 +1,7 @@
 package com.manga;
 
+import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
+
 import com.manga.agent.CreativeAgentTestSupport;
 import com.manga.agent.application.CancelCreativeRunCommand;
 import com.manga.agent.application.CreativeRunStartResult;
@@ -36,6 +38,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Base64;
 import java.util.Set;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.state.AgentStateSessionService;
 import com.manga.entity.CreativeRun;
@@ -89,6 +92,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:h2:mem:manga_application;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@Import(InMemoryCapabilitySchemaStore.class)
 class MangaApplicationTests {
     @MockitoBean
     private AgentBlueprintCompiler blueprintCompiler;

@@ -140,7 +140,8 @@ public class ProjectEditorApplication {
                 unchanged(patch.cameraMovement(), current.getCameraMovement()), unchanged(patch.durationSeconds(), current.getDurationSeconds()),
                 unchanged(patch.content(), current.getContent()), unchanged(patch.dialogue(), current.getDialogue()),
                 unchanged(patch.soundEffect(), current.getSoundEffect()), current.getImageUrl(),
-                unchanged(patch.notes(), current.getNotes()), unchanged(patch.status(), current.getStatus()), patch.videoPrompt());
+                unchanged(patch.notes(), current.getNotes()), unchanged(patch.status(), current.getStatus()),
+                patch.videoPrompt(), patch.videoPromptZh());
     }
 
     private ProjectEdit.Metadata metadata(MangaProject project) {
@@ -152,7 +153,7 @@ public class ProjectEditorApplication {
     private ProjectEdit.Shot shotPreview(StoryboardShot shot) {
         return new ProjectEdit.Shot(shot.getChapterId(), null, shot.getTitle(), shot.getSceneName(), shot.getShotType(),
                 shot.getCameraMovement(), shot.getDurationSeconds(), shot.getContent(), shot.getDialogue(), shot.getSoundEffect(),
-                shot.getNotes(), shot.getStatus(), shot.getVideoPrompt());
+                shot.getNotes(), shot.getStatus(), shot.getVideoPrompt(), shot.getVideoPromptZh());
     }
 
     private <T> T unchanged(T replacement, T current) {

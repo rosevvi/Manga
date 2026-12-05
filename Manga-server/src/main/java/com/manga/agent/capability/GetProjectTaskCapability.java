@@ -19,8 +19,8 @@ public class GetProjectTaskCapability implements MangaAgentCapability {
         this.tasks = tasks;
         this.codec = codec;
         this.mapper = mapper;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(mapper, CapabilityName.GET_PROJECT_TASK,
-                "查询当前项目内的专用任务。runId 使用任务受理结果中的标识。只有 COMPLETED 和结果回执可用于说明已经完成。", Reference.SCHEMA, 1);
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(mapper, CapabilityName.GET_PROJECT_TASK,
+                "查询当前项目内的专用任务。runId 使用任务受理结果中的标识。只有 COMPLETED 和结果回执可用于说明已经完成。", 1);
     }
 
     @Override

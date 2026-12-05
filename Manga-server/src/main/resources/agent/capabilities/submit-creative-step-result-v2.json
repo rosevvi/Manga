@@ -1,0 +1,59 @@
+{
+    "type": "object",
+    "properties": {
+        "kind": {
+            "type": "string",
+            "enum": [
+                "ANALYSIS",
+                "SCRIPT_DRAFT",
+                "STORYBOARD_DRAFT",
+                "REVIEW"
+            ]
+        },
+        "content": {
+            "type": "string",
+            "maxLength": 2000
+        },
+        "candidate": {
+            "type": [
+                "object",
+                "null"
+            ]
+        },
+        "verdict": {
+            "type": [
+                "string",
+                "null"
+            ],
+            "enum": [
+                "PASS",
+                "NEEDS_REPAIR",
+                null
+            ]
+        },
+        "issues": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+                "type": "string",
+                "maxLength": 500
+            }
+        },
+        "artifactIds": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+                "type": "integer"
+            }
+        }
+    },
+    "required": [
+        "kind",
+        "content",
+        "candidate",
+        "verdict",
+        "issues",
+        "artifactIds"
+    ],
+    "additionalProperties": false
+}

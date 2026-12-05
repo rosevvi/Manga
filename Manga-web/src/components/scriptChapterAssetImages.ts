@@ -1,6 +1,6 @@
 import { CHAPTER_ASSET_CATEGORY } from '@/constants/project'
 
-export const CHAPTER_IMAGE_LIMITS = Object.freeze({ prompt: 500, negativePrompt: 300, references: 16 })
+export const CHAPTER_IMAGE_LIMITS = Object.freeze({ prompt: 4000, negativePrompt: 1000, references: 16 })
 
 export interface ChapterImageTypeOption {
   value: string
@@ -13,7 +13,9 @@ export interface ChapterVisualItem {
   displayName?: string
   label: string
   prompt?: string
+  promptZh?: string | null
   negativePrompt?: string
+  negativePromptZh?: string | null
   provider?: string | null
   modelConfigId?: number | null
   modelName?: string | null

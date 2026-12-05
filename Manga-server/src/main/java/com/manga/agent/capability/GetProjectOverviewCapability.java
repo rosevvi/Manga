@@ -13,18 +13,14 @@ import org.springframework.stereotype.Component;
 @Component
 public class GetProjectOverviewCapability extends AbstractProjectReadCapability {
 
-    private static final String INPUT_SCHEMA = """
-            {"type":"object","properties":{},"additionalProperties":false}
-            """;
     private final CapabilityDescriptor descriptor;
 
     public GetProjectOverviewCapability(ProjectRepository projectRepository, ObjectMapper objectMapper) {
         super(projectRepository, objectMapper);
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(
                 objectMapper,
                 CapabilityName.GET_PROJECT_OVERVIEW,
                 "读取当前漫剧项目的名称、题材、画幅、画风、状态和创作阶段。",
-                INPUT_SCHEMA,
                 1
         );
     }

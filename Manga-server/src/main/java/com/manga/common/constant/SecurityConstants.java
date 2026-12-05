@@ -34,6 +34,14 @@ public final class SecurityConstants {
     public static final int GUEST_ID_LENGTH = 8;
     /** JWT 签名密钥最小字节数。 */
     public static final int JWT_MIN_SECRET_BYTES = 32;
+    /** 不透明刷新令牌的固定前缀，与 JWT 结构天然隔离。 */
+    public static final String REFRESH_TOKEN_PREFIX = "mrt_";
+    /** 刷新令牌随机熵字节数（256 位）。 */
+    public static final int REFRESH_TOKEN_BYTE_LENGTH = 32;
+    /** 刷新令牌接口入参允许的最大字符长度。 */
+    public static final int REFRESH_TOKEN_MAX_LENGTH = 128;
+    /** 刷新令牌持久化摘要使用的散列算法。 */
+    public static final String TOKEN_HASH_ALGORITHM = "SHA-256";
 
     /** 无需登录即可访问的 OpenAPI JSON 与 Swagger UI 路径。 */
     public static final String[] OPENAPI_PUBLIC_PATHS = {
@@ -57,6 +65,7 @@ public final class SecurityConstants {
     public static final List<String> CORS_ALLOWED_HEADERS = List.of(
             HttpHeaders.AUTHORIZATION,
             HttpHeaders.CONTENT_TYPE,
+            HttpHeaders.IF_MATCH,
             REQUESTED_WITH_HEADER,
             LoggingConstants.TRACE_ID_HEADER
     );
@@ -64,6 +73,7 @@ public final class SecurityConstants {
     /** 跨域允许前端读取的响应头集合。 */
     public static final List<String> CORS_EXPOSED_HEADERS = List.of(
             HttpHeaders.LOCATION,
+            HttpHeaders.ETAG,
             LoggingConstants.TRACE_ID_HEADER
     );
 

@@ -1,0 +1,4 @@
+{"type":"object","additionalProperties":false,"required":["field"],"properties":{
+  "field":{"type":"string","enum":["IMAGE_PROMPT","IMAGE_NEGATIVE_PROMPT","SHOT_CONTENT","SHOT_DIALOGUE","SHOT_SOUND_EFFECT","VIDEO_PROMPT"]},"chapterId":{"type":"integer","minimum":1},
+  "assetId":{"type":"integer","minimum":1},"visualId":{"type":"integer","minimum":1},
+  "shotId":{"type":"integer","minimum":1}}}

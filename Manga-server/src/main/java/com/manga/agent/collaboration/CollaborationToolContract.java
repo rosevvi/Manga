@@ -26,15 +26,6 @@ public final class CollaborationToolContract {
     public static final int SUMMARY_ARTIFACTS = 4;
     /** 单次恢复注入的协作 JSON 上限，原始用户输入仍由会话上下文策略控制。 */
     public static final int CONTEXT_CHARACTERS = 16000;
-    private static final String PLAN_SCHEMA = """
-        {"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","maxLength":120},"nodes":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string","pattern":"^[a-z][a-z0-9_]{0,47}$"},"profile":{"type":"string","pattern":"^[a-z][a-z0-9_]{2,63}$"},"dynamicAgent":{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","maxLength":120},"reason":{"type":"string","maxLength":1000},"role":{"type":"string","enum":["script_parser","script_writer","storyboard_director","continuity_reviewer"]},"systemPrompt":{"type":"string","maxLength":6000},"capabilities":{"type":"array","maxItems":4,"uniqueItems":true,"items":{"type":"string","enum":["get_project_overview","get_script_structure","get_chapter_content","list_storyboard_shots"]}},"maxTurns":{"type":"integer","minimum":1,"maximum":8}},"required":["name","reason","role","systemPrompt","capabilities","maxTurns"]},"instruction":{"type":"string","maxLength":12000},"dependsOn":{"type":"array","items":{"type":"string"}}},"required":["key","instruction","dependsOn"],"oneOf":[{"required":["profile"],"not":{"required":["dynamicAgent"]}},{"required":["dynamicAgent"],"not":{"required":["profile"]}}]}}},"required":["title","nodes"]}
-        """;
-    private static final String RESULT_SCHEMA = """
-        {"type":"object","properties":{"kind":{"type":"string","enum":["ANALYSIS","SCRIPT_DRAFT","STORYBOARD_DRAFT","REVIEW"]},"content":{"type":"string","maxLength":2000},"candidate":{"type":["object","null"]},"verdict":{"type":["string","null"],"enum":["PASS","NEEDS_REPAIR",null]},"issues":{"type":"array","maxItems":20,"items":{"type":"string","maxLength":500}},"artifactIds":{"type":"array","maxItems":16,"items":{"type":"integer"}}},"required":["kind","content","candidate","verdict","issues","artifactIds"],"additionalProperties":false}
-        """;
-    private static final String READ_SCHEMA = """
-        {"type":"object","properties":{"stepId":{"type":"string","maxLength":36}},"required":["stepId"],"additionalProperties":false}
-        """;
 
     /** 同一描述同时用于工具注册和 Worker 能力指纹。 */
     public static CapabilityDescriptor descriptor(ObjectMapper mapper, CapabilityName name) {
@@ -44,17 +35,10 @@ public final class CollaborationToolContract {
             case READ_DELEGATED_RESULT -> "按 stepId 读取本次 Run 内已完成的结果。Worker 只能读取自己的前置依赖；Director 可读取所有子步骤。";
             default -> throw new IllegalArgumentException(CollaborationMessages.INVALID_PLAN);
         };
-        String schema = switch (name) {
-            case DELEGATE_CREATIVE_PLAN -> PLAN_SCHEMA;
-            case SUBMIT_CREATIVE_STEP_RESULT -> RESULT_SCHEMA;
-            case READ_DELEGATED_RESULT -> READ_SCHEMA;
-            default -> throw new IllegalArgumentException(CollaborationMessages.INVALID_PLAN);
-        };
         int version = name == CapabilityName.DELEGATE_CREATIVE_PLAN ? DELEGATION_VERSION : RESULT_VERSION;
-        CapabilityDescriptor base = CapabilityContractSupport.readOnlyDescriptor(mapper, name, description, schema, version);
+        CapabilityDescriptor base = CapabilityContractSupport.readOnlyResourceDescriptor(mapper, name, description, version);
         boolean readOnly = name == CapabilityName.READ_DELEGATED_RESULT;
-        return new CapabilityDescriptor(name, description, base.inputSchema(), base.schemaSha256(),
-                readOnly, readOnly, AgentPermissionPolicy.READ_ONLY, version);
+        return base.withPolicy(readOnly, readOnly, AgentPermissionPolicy.READ_ONLY);
     }
 
     private CollaborationToolContract() { }

@@ -141,9 +141,13 @@ manga:
       # 平台签发并校验登录令牌时使用的 issuer 标识。
       issuer: manga-server
       # 正式用户访问令牌的有效期。
-      access-token-ttl: 2h
+      access-token-ttl: ${MANGA_JWT_ACCESS_TOKEN_TTL:2h}
       # 游客访问令牌的有效期。
-      guest-token-ttl: 30m
+      guest-token-ttl: ${MANGA_JWT_GUEST_TOKEN_TTL:30m}
+      # 正式用户刷新令牌的滑动有效期，支持无感续期。
+      refresh-token-ttl: ${MANGA_JWT_REFRESH_TOKEN_TTL:7d}
+      # 单次登录会话通过连续续期可维持的最长绝对有效期。
+      max-session-ttl: ${MANGA_JWT_MAX_SESSION_TTL:30d}
     initial-admin:
       # 初始化管理员账号的登录名。
       username: ${MANGA_INITIAL_ADMIN_USERNAME:admin}

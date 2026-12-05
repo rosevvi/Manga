@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  Globe,
   LoaderCircle,
   Network,
   PlugZap,
@@ -34,6 +35,7 @@ import type {
   AiProviderModelOption,
   AiProviderOption,
   AiProxyType,
+  AiWebSearchMode,
 } from '@/types/aiProvider'
 import {
   Dialog,
@@ -57,6 +59,7 @@ import {
   isProxyInvalid,
   MODEL_CALL_TIMEOUTS,
   MODEL_TYPE_LABEL,
+  MODEL_WEB_SEARCH_MODES,
   proxyDefaults,
   proxyPortValue,
   validateAiConfigForm,
@@ -732,43 +735,79 @@ export default function AiProviderEditorDialog({
                   )}
                 </div>
 
-                {form.modelType === 'TEXT' && (
-                  <div className="space-y-1">
-                    <Label className="text-xs">{t('aiConfig.callTimeout')}</Label>
+                {form.modelType === 'TEXT' ? (
+                  <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs">{t('aiConfig.callTimeout')}</Label>
+                      <WorkspaceSelect
+                        label={t('aiConfig.callTimeout')}
+                        value={form.callTimeout}
+                        options={MODEL_CALL_TIMEOUTS.map(([value, key]) => ({
+                          value,
+                          label: ['2h', 'unlimited'].includes(key)
+                            ? t(`aiConfig.callTimeout.${key}`)
+                            : t('aiConfig.callTimeout.minutes', { count: key }),
+                        }))}
+                        onChange={(value) => updateForm('callTimeout', value as AiCallTimeout)}
+                      />
+                      {form.callTimeout === 'UNLIMITED' && (
+                        <p className="text-[10px] leading-tight text-muted-foreground">{t('aiConfig.callTimeout.hint')}</p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="inline-flex items-center gap-1.5 text-xs">
+                        <Globe className="h-3 w-3 text-muted-foreground" />
+                        {t('aiConfig.webSearch')}
+                      </Label>
+                      <WorkspaceSelect
+                        label={t('aiConfig.webSearch')}
+                        value={form.webSearchMode}
+                        options={MODEL_WEB_SEARCH_MODES.map(([value, labelKey]) => ({
+                          value,
+                          label: t(labelKey),
+                        }))}
+                        onChange={(value) => updateForm('webSearchMode', value as AiWebSearchMode)}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="inline-flex items-center gap-1.5 text-xs">
+                        <Network className="h-3 w-3 text-muted-foreground" />
+                        {t('aiConfig.proxy.title')}
+                      </Label>
+                      <WorkspaceSelect
+                        label={t('aiConfig.proxy.title')}
+                        value={form.proxyType}
+                        options={AI_PROXY_OPTIONS.map((option) => ({
+                          value: option.value,
+                          label: t(option.labelKey),
+                        }))}
+                        onChange={(proxyType) =>
+                          setForm((current) => ({ ...current, ...proxyDefaults(proxyType as AiProxyType) }))
+                        }
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1 sm:col-span-2">
+                    <Label className="inline-flex items-center gap-1.5 text-xs">
+                      <Network className="h-3 w-3 text-muted-foreground" />
+                      {t('aiConfig.proxy.title')}
+                    </Label>
                     <WorkspaceSelect
-                      label={t('aiConfig.callTimeout')}
-                      value={form.callTimeout}
-                      options={MODEL_CALL_TIMEOUTS.map(([value, key]) => ({
-                        value,
-                        label: ['2h', 'unlimited'].includes(key)
-                          ? t(`aiConfig.callTimeout.${key}`)
-                          : t('aiConfig.callTimeout.minutes', { count: key }),
+                      label={t('aiConfig.proxy.title')}
+                      value={form.proxyType}
+                      options={AI_PROXY_OPTIONS.map((option) => ({
+                        value: option.value,
+                        label: t(option.labelKey),
                       }))}
-                      onChange={(value) => updateForm('callTimeout', value as AiCallTimeout)}
+                      onChange={(proxyType) =>
+                        setForm((current) => ({ ...current, ...proxyDefaults(proxyType as AiProxyType) }))
+                      }
                     />
-                    {form.callTimeout === 'UNLIMITED' && (
-                      <p className="text-[10px] leading-tight text-muted-foreground">{t('aiConfig.callTimeout.hint')}</p>
-                    )}
                   </div>
                 )}
-
-                <div className={cn('space-y-1', form.modelType !== 'TEXT' && 'sm:col-span-2')}>
-                  <Label className="inline-flex items-center gap-1.5 text-xs">
-                    <Network className="h-3 w-3 text-muted-foreground" />
-                    {t('aiConfig.proxy.title')}
-                  </Label>
-                  <WorkspaceSelect
-                    label={t('aiConfig.proxy.title')}
-                    value={form.proxyType}
-                    options={AI_PROXY_OPTIONS.map((option) => ({
-                      value: option.value,
-                      label: t(option.labelKey),
-                    }))}
-                    onChange={(proxyType) =>
-                      setForm((current) => ({ ...current, ...proxyDefaults(proxyType as AiProxyType) }))
-                    }
-                  />
-                </div>
 
                 {proxyEnabled && (
                   <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#151519] p-2.5 sm:col-span-2">

@@ -1,44 +1,21 @@
 package com.manga.agent.capability;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.agent.changeset.ChangeSetProposalService;
-import com.manga.agent.changeset.ProjectEdit;
-import com.manga.common.enums.ProjectStatus;
-import com.manga.common.enums.ProjectVisibilityScope;
-import com.manga.common.enums.ProjectWorkflowStage;
-import com.manga.common.enums.StoryboardShotStatus;
 import org.springframework.stereotype.Component;
 
-import java.util.Arrays;
-import java.util.stream.Collectors;
-
-import static com.manga.common.constant.ValidationConstants.SHOT_DURATION_MAX_SECONDS;
+import java.util.List;
 
 /** 让助手对项目资料、章节、镜头及生成图片采用提交可审批的编辑。 */
 @Component
 public class ProposeProjectEditCapability extends AbstractChangeSetCapability {
-    private static final String SCHEMA = """
-            {"type":"object","additionalProperties":false,"required":["action"],"properties":{
-              "action":{"type":"string","enum":%s},
-              "metadata":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
-                "name":{"type":"string"},"description":{"type":"string"},"genre":{"type":"string"},
-                "aspectRatio":{"type":"string"},"visibilityScope":{"type":"string","enum":%s},
-                "status":{"type":"string","enum":%s},"artStyle":{"type":"string"},
-                "artStyleDescription":{"type":"string"},"artStyleImagePrompt":{"type":"string"}}},
-              "workflowStage":{"type":"string","enum":%s},"chapterId":{"type":"integer","minimum":1},
-              "shotId":{"type":"integer","minimum":1},
-              "shot":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
-                "chapterId":{"type":"integer","minimum":1},"detachChapter":{"type":"boolean"},
-                "title":{"type":"string"},"sceneName":{"type":"string"},"shotType":{"type":"string"},
-                "cameraMovement":{"type":"string"},"durationSeconds":{"type":"integer","minimum":0,"maximum":%d},
-                "content":{"type":"string"},"dialogue":{"type":"string"},"soundEffect":{"type":"string"},
-                "notes":{"type":"string"},"status":{"type":"string","enum":%s},"videoPrompt":{"type":"string"}}},
-              "shotIds":{"type":"array","minItems":1,"maxItems":%d,"items":{"type":"integer","minimum":1}},
-              "jobId":{"type":"string","minLength":1,"maxLength":36}}}
-            """.formatted(enumValues(ProjectEdit.Action.class), enumValues(ProjectVisibilityScope.class),
-            enumValues(ProjectStatus.class), enumValues(ProjectWorkflowStage.class), SHOT_DURATION_MAX_SECONDS,
-            enumValues(StoryboardShotStatus.class), ProjectEdit.MAX_ORDER_SIZE);
+    private static final long BILINGUAL_VERSION = 2;
+    private static final String SHOT_FIELD = "shot";
+    private static final String VIDEO_PROMPT_ZH_FIELD = "videoPromptZh";
+    /** 可供旧 Blueprint 恢复的项目编辑工具版本。 */
+    private final List<MangaAgentCapability> legacyVersions;
 
     /** 绑定现有审批平面，模型不能直接写入业务表。 */
     public ProposeProjectEditCapability(ChangeSetProposalService service, ObjectMapper mapper) {
@@ -49,11 +26,21 @@ public class ProposeProjectEditCapability extends AbstractChangeSetCapability {
                 ADOPT_GENERATED_IMAGE 传已成功镜头图片作业的 jobId。
                 修改资料与镜头仅提供实际变化的字段。移动镜头用 shot.chapterId，解除章节归属用 shot.detachChapter=true。
                 所有目标使用从当前项目工具读取的标识。等待审批结果后才能报告写入。
-                """, SCHEMA);
+                """, BILINGUAL_VERSION);
+        legacyVersions = List.of(initialVersion(ProposeProjectEditCapability::validateInitialInput));
     }
 
-    private static <E extends Enum<E>> String enumValues(Class<E> type) {
-        return Arrays.stream(type.getEnumConstants()).map(value -> "\"" + value.name() + "\"")
-                .collect(Collectors.joining(",", "[", "]"));
+    /** 恢复历史项目提案时沿用原工具参数。 */
+    @Override
+    public List<MangaAgentCapability> legacyVersions() {
+        return legacyVersions;
     }
+
+    /** 首版工具调用无法修改后来加入的视频译文字段。 */
+    private static void validateInitialInput(JsonNode input) {
+        if (input != null && input.path(SHOT_FIELD).has(VIDEO_PROMPT_ZH_FIELD)) {
+            throw unsupportedLegacyField(SHOT_FIELD + "." + VIDEO_PROMPT_ZH_FIELD);
+        }
+    }
+
 }

@@ -4,6 +4,7 @@ import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProxyType;
 import com.manga.common.enums.ModelCallTimeout;
+import com.manga.common.enums.ModelWebSearchMode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Max;
@@ -34,6 +35,8 @@ public record AiProviderConfigCreateRequest(
         AiModelType modelType,
         /** 文本模型单次调用总时限。 */
         ModelCallTimeout callTimeout,
+        /** 文本模型联网搜索模式。 */
+        ModelWebSearchMode webSearchMode,
         /** AI 服务 API Key 明文，仅在请求处理中短暂使用。 */
         @Size(max = AI_API_KEY_MAX_LENGTH, message = AI_API_KEY_TOO_LONG)
         String apiKey,
@@ -60,6 +63,28 @@ public record AiProviderConfigCreateRequest(
         @Size(max = AI_REMARK_MAX_LENGTH, message = AI_REMARK_TOO_LONG)
         String remark
 ) {
+    /** 兼容未指定联网搜索模式的旧调用方构造。 */
+    public AiProviderConfigCreateRequest(
+            String name,
+            AiProviderType providerType,
+            String baseUrl,
+            String defaultModel,
+            AiModelType modelType,
+            ModelCallTimeout callTimeout,
+            String apiKey,
+            AiProxyType proxyType,
+            String proxyHost,
+            Integer proxyPort,
+            String proxyUsername,
+            String proxyPassword,
+            Boolean enabled,
+            Boolean defaultConfig,
+            String remark) {
+        this(name, providerType, baseUrl, defaultModel, modelType, callTimeout, null,
+                apiKey, proxyType, proxyHost, proxyPort, proxyUsername, proxyPassword,
+                enabled, defaultConfig, remark);
+    }
+
     /** 返回不包含密钥明文的日志字符串。 */
     @Override
     public String toString() {

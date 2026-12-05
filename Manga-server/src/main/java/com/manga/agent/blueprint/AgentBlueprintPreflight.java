@@ -1,6 +1,5 @@
 package com.manga.agent.blueprint;
 
-import com.manga.agent.capability.CapabilityDescriptor;
 import com.manga.agent.capability.CapabilityRegistry;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeRuntimeMessages;
@@ -14,10 +13,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Comparator;
 import java.util.Set;
 import java.util.EnumSet;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 /**
  * 创建 Kernel 前复核冻结规格及当前工具实现，不重新读取可变发布指针。
@@ -33,12 +32,9 @@ public class AgentBlueprintPreflight {
     public void validate(AgentBlueprint blueprint) {
         try {
             codec.verifyFingerprint(blueprint);
-            List<CapabilityManifest> currentCapabilities = capabilityRegistry
-                    .descriptors(blueprint.capabilities().stream().map(CapabilityManifest::name)
-                            .collect(Collectors.toUnmodifiableSet()))
-                    .stream()
-                    .map(this::manifest)
-                    .toList();
+            List<CapabilityName> frozenNames = blueprint.capabilities().stream().map(CapabilityManifest::name).toList();
+            List<CapabilityName> orderedNames = frozenNames.stream().distinct()
+                    .sorted(Comparator.comparing(CapabilityName::code)).toList();
             // 权限和精确白名单已经冻结；发布、禁用和回滚不能撤销已有规格。
             Set<CapabilityName> allowed = allowedCapabilities(blueprint);
             AgentPermissionPolicy ceiling = switch (blueprint.profileKey()) {
@@ -47,9 +43,9 @@ public class AgentBlueprintPreflight {
                 default -> AgentPermissionPolicy.READ_ONLY;
             };
             boolean matches = ceiling.allows(blueprint.permissionPolicy())
-                    && allowed.containsAll(blueprint.capabilities().stream().map(CapabilityManifest::name).toList())
+                    && allowed.containsAll(frozenNames)
                     && blueprint.capabilities().stream().allMatch(capability -> blueprint.permissionPolicy().allows(capability.requiredPermission()))
-                    && Objects.equals(currentCapabilities, blueprint.capabilities());
+                    && frozenNames.equals(orderedNames);
             if (Objects.nonNull(blueprint.executionPolicy())) {
                 AgentProfilePolicySupport.requireModel(blueprint.executionPolicy().model(), blueprint.model());
                 matches = matches && (!blueprint.executionPolicy().sandbox() || blueprint.permissionPolicy() == AgentPermissionPolicy.READ_ONLY);
@@ -60,6 +56,7 @@ public class AgentBlueprintPreflight {
             if (!matches) {
                 throw mismatch(null);
             }
+            blueprint.capabilities().forEach(capabilityRegistry::require);
         } catch (AgentRuntimeException exception) {
             throw exception;
         } catch (RuntimeException exception) {
@@ -79,17 +76,6 @@ public class AgentBlueprintPreflight {
         allowed.add(CapabilityName.READ_DELEGATED_RESULT);
         allowed.add(CapabilityName.SUBMIT_CREATIVE_STEP_RESULT);
         return allowed;
-    }
-
-    /** 将当前能力描述转换为可比较的快照清单项。 */
-    private CapabilityManifest manifest(CapabilityDescriptor descriptor) {
-        return new CapabilityManifest(
-                descriptor.name(),
-                descriptor.schemaSha256(),
-                descriptor.readOnly(),
-                descriptor.concurrencySafe(),
-                descriptor.requiredPermission(),
-                descriptor.implementationVersion());
     }
 
     /** 创建不暴露内部契约细节的预检失败。 */

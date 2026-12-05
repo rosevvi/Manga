@@ -1,0 +1,72 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "field"
+    ],
+    "properties": {
+        "field": {
+            "type": "string",
+            "enum": [
+                "IMAGE_PROMPT",
+                "IMAGE_NEGATIVE_PROMPT",
+                "SHOT_IMAGE_PROMPT",
+                "SHOT_CONTENT",
+                "SHOT_DIALOGUE",
+                "SHOT_SOUND_EFFECT",
+                "VIDEO_PROMPT"
+            ]
+        },
+        "chapterId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "assetId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "visualId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "visualKind": {
+            "type": "string",
+            "enum": [
+                "FRONT",
+                "SIDE",
+                "BACK",
+                "TURNAROUND",
+                "EXPRESSIONS",
+                "STATE",
+                "CONTEXT",
+                "SCENE_DESIGN",
+                "PROP_DESIGN"
+            ]
+        },
+        "referenceVisualIds": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+                "type": "integer",
+                "minimum": 1
+            }
+        },
+        "width": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "height": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "shotId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "userInstruction": {
+            "type": "string",
+            "maxLength": 1000
+        }
+    }
+}

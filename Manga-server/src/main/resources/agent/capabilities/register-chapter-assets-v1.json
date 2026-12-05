@@ -1,0 +1,100 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "revision",
+        "synopsis",
+        "assets"
+    ],
+    "properties": {
+        "revision": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "synopsis": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+        },
+        "assets": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "assetKind",
+                    "fields"
+                ],
+                "properties": {
+                    "assetKind": {
+                        "type": "string",
+                        "enum": [
+                            "CHARACTER",
+                            "SCENE",
+                            "PROP"
+                        ]
+                    },
+                    "existingAssetId": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "fields": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "displayName"
+                        ],
+                        "properties": {
+                            "displayName": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                            },
+                            "overview": {
+                                "type": "string",
+                                "maxLength": 2000
+                            },
+                            "roleLabel": {
+                                "type": "string",
+                                "maxLength": 40
+                            },
+                            "identityDescription": {
+                                "type": "string",
+                                "maxLength": 300
+                            },
+                            "ageGroup": {
+                                "type": "string",
+                                "maxLength": 40
+                            },
+                            "appearanceDescription": {
+                                "type": "string",
+                                "maxLength": 800
+                            },
+                            "costumeDescription": {
+                                "type": "string",
+                                "maxLength": 800
+                            },
+                            "locationDescription": {
+                                "type": "string",
+                                "maxLength": 300
+                            },
+                            "environmentDescription": {
+                                "type": "string",
+                                "maxLength": 800
+                            },
+                            "lightingDescription": {
+                                "type": "string",
+                                "maxLength": 300
+                            },
+                            "materialDescription": {
+                                "type": "string",
+                                "maxLength": 300
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

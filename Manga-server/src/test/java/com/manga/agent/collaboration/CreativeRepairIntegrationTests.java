@@ -1,5 +1,7 @@
 package com.manga.agent.collaboration;
 
+import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
+
 import com.manga.agent.harness.AgentRuntimeException;
 import java.io.IOException;
 
@@ -39,6 +41,7 @@ import com.manga.service.TokenService;
 import com.manga.common.enums.UserRole;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -68,6 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** 隔离数据库验证确认前不推理、来源读取、并发幂等、计时恢复、冲突和到期收敛。 */
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:manga_repair;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE")
 @ActiveProfiles("test")
+@Import(InMemoryCapabilitySchemaStore.class)
 @AutoConfigureMockMvc
 class CreativeRepairIntegrationTests {
     private static final long USER_ID = 1L;

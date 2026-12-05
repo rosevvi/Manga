@@ -5,7 +5,6 @@ import com.manga.agent.application.DirectorProjectTask.Reference;
 import com.manga.agent.application.DirectorProjectTaskService;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.domain.AgentPermissionPolicy;
-import com.manga.agent.domain.CreativeRunStatus;
 import org.springframework.stereotype.Component;
 
 /** 在用户要求停止任务时复用已有取消流程。 */
@@ -22,9 +21,8 @@ public class CancelProjectTaskCapability implements MangaAgentCapability {
         this.codec = codec;
         this.mapper = mapper;
         String description = "用户明确要求停止时，取消当前项目中指定的专用任务。先核对任务，再提供真实 runId；只返回平台执行状态。";
-        var schema = CapabilityContractSupport.readOnlyDescriptor(mapper, CapabilityName.CANCEL_PROJECT_TASK, description, Reference.SCHEMA, 1);
-        descriptor = new CapabilityDescriptor(schema.name(), description, schema.inputSchema(), schema.schemaSha256(),
-                false, false, AgentPermissionPolicy.PROPOSE_CHANGES, 1);
+        var schema = CapabilityContractSupport.readOnlyResourceDescriptor(mapper, CapabilityName.CANCEL_PROJECT_TASK, description, 1);
+        descriptor = schema.withPolicy(false, false, AgentPermissionPolicy.PROPOSE_CHANGES);
     }
 
     @Override

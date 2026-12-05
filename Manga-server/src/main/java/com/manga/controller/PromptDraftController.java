@@ -3,6 +3,7 @@ package com.manga.controller;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftService;
 import com.manga.agent.prompt.PromptDraftService.Result;
+import com.manga.agent.prompt.PromptTranslateRequest;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.constant.OpenApiConstants;
 import com.manga.common.security.SecurityUtils;
@@ -42,6 +43,20 @@ public class PromptDraftController {
         long userId = SecurityUtils.requireCurrentUserId();
         var result = drafts.start(projectId, userId, request);
         log.info("Prompt draft accepted projectId={} userId={} field={} runId={}", projectId, userId, request.field(), result.runId());
+        return ApiResponse.success(result);
+    }
+
+    /** 受理提示词中英互译任务，用于英文主提示词与中文阅读/编辑视图之间的保真切换。 */
+    @PostMapping("/translate")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @Operation(summary = "中英互译提示词")
+    public ApiResponse<Result> translate(
+            @PathVariable @Positive long projectId,
+            @Valid @RequestBody PromptTranslateRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        var result = drafts.startTranslation(projectId, userId, request);
+        log.info("Prompt translation accepted projectId={} userId={} field={} {}->{} runId={}",
+                projectId, userId, request.field(), request.sourceLanguage(), request.targetLanguage(), result.runId());
         return ApiResponse.success(result);
     }
 

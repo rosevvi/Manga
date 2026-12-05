@@ -82,6 +82,20 @@ public final class CreativeRuntimeMessages {
     public static final String CAPABILITY_INPUT_INVALID_TEMPLATE = "Agent Capability 输入字段不合法：%s";
     /** 工具结果无法序列化为模型可读载荷时的故障消息。 */
     public static final String CAPABILITY_RESULT_SERIALIZATION_FAILED = "Agent Capability 结果序列化失败";
+    /** 历史工具契约资源读取失败，包含部署时的资源名称。 */
+    public static final String CAPABILITY_SCHEMA_UNAVAILABLE_TEMPLATE = "无法读取工具 Schema：%s";
+    /** 管理员提交的模型入参契约格式不正确。 */
+    public static final String CAPABILITY_SCHEMA_INVALID = "工具 Schema 必须是有效的 JSON 对象契约";
+    /** 热更新无法变更 Java 工具既有的字段结构或放宽支持范围。 */
+    public static final String CAPABILITY_SCHEMA_INCOMPATIBLE = "工具 Schema 与当前实现不兼容";
+    /** 工具发布必须携带读取配置时的版本。 */
+    public static final String CAPABILITY_SCHEMA_VERSION_REQUIRED = "发布工具 Schema 前请先获取当前版本";
+    /** 读取后有其他发布操作更新了该工具。 */
+    public static final String CAPABILITY_SCHEMA_VERSION_CHANGED = "工具 Schema 已更新，请刷新后重试";
+    /** 无法连接保存发布配置的 Redis。 */
+    public static final String CAPABILITY_SCHEMA_STORE_UNAVAILABLE = "工具 Schema 存储暂不可用";
+    /** 模型提交的参数不符合该次运行已冻结的热发布约束。 */
+    public static final String CAPABILITY_SCHEMA_INPUT_MISMATCH = "请按已发布的工具参数约束修正字段";
     /** 工具调用缺少可信请求级上下文时的拒绝消息。 */
     public static final String CAPABILITY_RUNTIME_CONTEXT_REQUIRED = "Agent Capability 缺少请求级运行上下文";
     /** 当前运行权限不足以调用能力；参数为能力标识。 */

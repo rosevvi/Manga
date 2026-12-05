@@ -1,7 +1,6 @@
 package com.manga.config;
 
 import com.manga.agent.generation.GenerationConstants;
-
 import com.manga.common.constant.SecurityConstants;
 import com.manga.common.enums.CommonResponseCode;
 import com.manga.common.enums.UserRole;
@@ -60,6 +59,8 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/v1/public/**",
                                 "/api/v1/auth/login",
+                                "/api/v1/auth/refresh",
+                                "/api/v1/auth/logout",
                                 "/api/v1/auth/guest",
                                 "/api/v1/auth/wechat/**",
                                 "/uploads/**",

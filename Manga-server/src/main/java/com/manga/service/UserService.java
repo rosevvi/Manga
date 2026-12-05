@@ -35,6 +35,8 @@ public class UserService {
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
+    /** 修改密码后用于立即吊销旧会话的刷新令牌服务。 */
+    private final RefreshTokenService refreshTokenService;
 
     /**
      * 从当前安全上下文构造用户或游客身份信息。
@@ -75,7 +77,9 @@ public class UserService {
                 passwordEncoder.encode(request.newPassword()),
                 authenticatedUser.username()
         );
-        log.info("Password changed userId={} actor={}", user.getId(), authenticatedUser.username());
+        refreshTokenService.revokeAllForUser(user.getId(), authenticatedUser.username());
+        log.info("Password changed and active refresh tokens revoked userId={} actor={}",
+                user.getId(), authenticatedUser.username());
     }
 
     /** 构造游客用户资料响应。 */

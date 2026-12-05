@@ -1,12 +1,16 @@
 package com.manga.repository;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.manga.agent.domain.SystemActor;
 import com.manga.common.constant.ExceptionMessageConstants;
 import com.manga.entity.StoryboardShot;
 import com.manga.mapper.StoryboardShotMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /** 使用 MyBatis-Plus 持久化项目中的分镜镜头。 */
@@ -57,5 +61,19 @@ public class StoryboardShotRepository {
     /** 批量更新分镜镜头顺序。 */
     public void updateOrder(long projectId, List<Long> shotIds, String actor) {
         storyboardShotMapper.updateOrder(projectId, shotIds, actor);
+    }
+
+    /** 在调用方事务中锁定镜头，逐字符比对原稿并仅回填空译文。 */
+    public int backfillVideoPromptZh(long projectId, long shotId, String expectedVideoPrompt, String videoPromptZh) {
+        StoryboardShot shot = storyboardShotMapper.lockVideoPrompt(projectId, shotId);
+        if (shot == null || shot.getVideoPrompt() == null || StringUtils.hasText(shot.getVideoPromptZh())
+                || !Objects.equals(shot.getVideoPrompt().strip(), expectedVideoPrompt)) {
+            return 0;
+        }
+        return storyboardShotMapper.update(null, Wrappers.<StoryboardShot>lambdaUpdate()
+                .eq(StoryboardShot::getProjectId, projectId)
+                .eq(StoryboardShot::getId, shotId)
+                .set(StoryboardShot::getVideoPromptZh, videoPromptZh)
+                .set(StoryboardShot::getUpdatedBy, SystemActor.STEP_EXECUTION.code()));
     }
 }

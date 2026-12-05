@@ -1,5 +1,7 @@
 package com.manga.agent.application;
 
+import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
+
 import com.manga.repository.CreativeMessageProjectionRepository;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -51,6 +53,7 @@ import io.agentscope.core.state.AgentStateStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -89,6 +92,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "manga.creative.memory.maintenance-interval=1h"
 })
 @ActiveProfiles("test")
+@Import(InMemoryCapabilitySchemaStore.class)
 @AutoConfigureMockMvc
 class CreativeConversationMemoryIntegrationTests {
     /** 测试管理员用户，来自真实初始化器。 */

@@ -57,6 +57,7 @@ public class WechatAuthService {
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final TokenService tokenService;
+    private final RefreshTokenService refreshTokenService;
 
     /**
      * 创建微信公众号临时二维码和对应的一次性轮询会话。
@@ -122,13 +123,18 @@ public class WechatAuthService {
             log.debug("WeChat QR login session was already consumed");
             return statusResponse(ExternalLoginStatus.CONSUMED, expiresIn, null);
         }
+        IssuedRefreshToken refreshToken = refreshTokenService.issueForLogin(
+                user.getId(),
+                AuditConstants.WECHAT_OFFICIAL_ACCOUNT_ACTOR
+        );
         AuthResponse authentication = tokenService.issue(
                 user.getId(),
                 user.getUsername(),
                 user.getDisplayName(),
                 user.getRoles(),
                 user.getRegistrationSource(),
-                false
+                false,
+                refreshToken
         );
         log.info("WeChat QR login session consumed userId={}", user.getId());
         return statusResponse(ExternalLoginStatus.CONFIRMED, expiresIn, authentication);

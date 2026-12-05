@@ -10,6 +10,7 @@ import type {
   AiProviderConfigPayload,
   AiProviderOption,
   AiProxyType,
+  AiWebSearchMode,
 } from '@/types/aiProvider'
 
 export const DEFAULT_PROVIDER = AI_PROVIDER_OPTIONS[0] as unknown as AiProviderOption
@@ -31,6 +32,15 @@ export const MODEL_CALL_TIMEOUTS: Array<[AiCallTimeout, string]> = [
 
 export const DEFAULT_MODEL_CALL_TIMEOUT: AiCallTimeout = 'MINUTES_30'
 
+export const MODEL_WEB_SEARCH_MODES: Array<[AiWebSearchMode, string]> = [
+  ['DISABLED', 'aiConfig.webSearch.disabled'],
+  ['AUTO', 'aiConfig.webSearch.auto'],
+  ['OPENAI_WEB_SEARCH_OPTIONS', 'aiConfig.webSearch.openai'],
+  ['ENABLE_SEARCH_FLAG', 'aiConfig.webSearch.enableSearch'],
+]
+
+export const DEFAULT_MODEL_WEB_SEARCH_MODE: AiWebSearchMode = 'DISABLED'
+
 export interface AiProviderFormState {
   name: string
   providerType: string
@@ -38,6 +48,7 @@ export interface AiProviderFormState {
   defaultModel: string
   modelType: AiCapability
   callTimeout: AiCallTimeout
+  webSearchMode: AiWebSearchMode
   apiKey: string
   proxyType: AiProxyType
   proxyHost: string
@@ -57,6 +68,7 @@ export const EMPTY_AI_FORM: AiProviderFormState = {
   defaultModel: '',
   modelType: 'TEXT',
   callTimeout: DEFAULT_MODEL_CALL_TIMEOUT,
+  webSearchMode: DEFAULT_MODEL_WEB_SEARCH_MODE,
   apiKey: '',
   proxyType: 'NONE',
   proxyHost: '',
@@ -122,6 +134,7 @@ export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigP
     providerType: form.providerType,
     modelType: form.modelType,
     callTimeout: form.modelType === 'TEXT' ? form.callTimeout : null,
+    webSearchMode: form.modelType === 'TEXT' ? form.webSearchMode : DEFAULT_MODEL_WEB_SEARCH_MODE,
     baseUrl: form.baseUrl,
     defaultModel: form.defaultModel,
     apiKey: form.apiKey,
@@ -145,6 +158,7 @@ export function formFromConfig(config: AiProviderConfig): AiProviderFormState {
     defaultModel: config.defaultModel ?? '',
     modelType: config.modelType ?? 'TEXT',
     callTimeout: config.callTimeout ?? DEFAULT_MODEL_CALL_TIMEOUT,
+    webSearchMode: config.webSearchMode ?? DEFAULT_MODEL_WEB_SEARCH_MODE,
     apiKey: '',
     proxyType: config.proxyType ?? 'NONE',
     proxyHost: config.proxyHost ?? '',
@@ -161,6 +175,11 @@ export function formFromConfig(config: AiProviderConfig): AiProviderFormState {
 export function proxyLabel(proxyType: AiProxyType | undefined, t: (key: string) => string): string {
   const option = AI_PROXY_OPTIONS.find((item) => item.value === (proxyType ?? 'NONE'))
   return t(option?.labelKey ?? 'aiConfig.proxy.none')
+}
+
+export function webSearchLabel(mode: AiWebSearchMode | null | undefined, t: (key: string) => string): string {
+  const option = MODEL_WEB_SEARCH_MODES.find(([value]) => value === (mode ?? DEFAULT_MODEL_WEB_SEARCH_MODE))
+  return t(option?.[1] ?? 'aiConfig.webSearch.disabled')
 }
 
 export function capabilityLabel(capability: string): string {

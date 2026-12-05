@@ -47,6 +47,17 @@ public record StoryboardShotCreateRequest(
         StoryboardShotStatus status,
         /** 自定义视频提示词，可为空以沿用画面内容或标题。 */
         @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH, message = SHOT_VIDEO_PROMPT_TOO_LONG)
-        String videoPrompt
+        String videoPrompt,
+        /** 自定义视频提示词对应的中文译文，用于页面双语展示与编辑。 */
+        @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH, message = SHOT_VIDEO_PROMPT_TOO_LONG)
+        String videoPromptZh
 ) {
+    /** 兼容未携带中文视频提示词译文的旧构造调用。 */
+    public StoryboardShotCreateRequest(
+            Long chapterId, String title, String sceneName, String shotType, String cameraMovement,
+            Integer durationSeconds, String content, String dialogue, String soundEffect,
+            String imageUrl, String notes, StoryboardShotStatus status, String videoPrompt) {
+        this(chapterId, title, sceneName, shotType, cameraMovement, durationSeconds, content, dialogue,
+                soundEffect, imageUrl, notes, status, videoPrompt, null);
+    }
 }

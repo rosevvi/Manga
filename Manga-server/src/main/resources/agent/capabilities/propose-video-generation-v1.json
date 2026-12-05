@@ -1,0 +1,44 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "shotId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "configId": {
+            "type": [
+                "integer",
+                "null"
+            ],
+            "minimum": 1
+        },
+        "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+        },
+        "seconds": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 12
+        },
+        "aspectRatio": {
+            "type": "string",
+            "enum": [
+                "16:9",
+                "9:16",
+                "1:1",
+                "4:3",
+                "3:4",
+                "21:9"
+            ]
+        }
+    },
+    "required": [
+        "shotId",
+        "prompt",
+        "seconds",
+        "aspectRatio"
+    ]
+}

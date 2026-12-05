@@ -12,6 +12,7 @@ import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProxyType;
 import com.manga.common.enums.ModelCallTimeout;
+import com.manga.common.enums.ModelWebSearchMode;
 import com.manga.common.exception.BusinessException;
 import com.manga.common.security.SecurityUtils;
 import com.manga.dto.AiProviderConnectionTestRequest;
@@ -117,6 +118,7 @@ public class AiProviderConfigService {
                 .defaultModel(normalize(request.defaultModel()))
                 .modelType(modelType)
                 .callTimeout(ModelCallTimeout.resolve(request.callTimeout()))
+                .webSearchMode(resolveWebSearchMode(modelType, request.webSearchMode(), null))
                 .apiKeyCiphertext(apiKey == null ? null : secretCipher.encrypt(apiKey))
                 .apiKeyHint(maskSecret(apiKey))
                 .proxyType(proxyFields.proxyType())
@@ -178,6 +180,7 @@ public class AiProviderConfigService {
                 .defaultModel(normalize(request.defaultModel()))
                 .modelType(modelType)
                 .callTimeout(ModelCallTimeout.resolve(request.callTimeout() == null ? current.getCallTimeout() : request.callTimeout()))
+                .webSearchMode(resolveWebSearchMode(modelType, request.webSearchMode(), current.getWebSearchMode()))
                 .apiKeyCiphertext(newApiKey == null ? current.getApiKeyCiphertext() : secretCipher.encrypt(newApiKey))
                 .apiKeyHint(newApiKey == null ? current.getApiKeyHint() : maskSecret(newApiKey))
                 .proxyType(proxyFields.proxyType())
@@ -517,6 +520,7 @@ public class AiProviderConfigService {
         return new AiProviderConfigResponse(
                 config.getId(), config.getName(), config.getProviderType(), config.getBaseUrl(),
                 config.getDefaultModel(), config.getModelType(), ModelCallTimeout.resolve(config.getCallTimeout()),
+                resolveWebSearchMode(config.getModelType(), config.getWebSearchMode(), null),
                 config.getApiKeyCiphertext() != null, config.getApiKeyHint(),
                 config.getProviderType().label(), config.getProviderType().description(),
                 config.getProviderType().apiKeyRequired(),
@@ -753,6 +757,17 @@ public class AiProviderConfigService {
     /** 去除字符串首尾空白并处理空值。 */
     private String normalize(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    /** 仅文本模型启用联网搜索设置，图片或视频模型统一回退为关闭。 */
+    private ModelWebSearchMode resolveWebSearchMode(
+            AiModelType modelType,
+            ModelWebSearchMode requested,
+            ModelWebSearchMode current) {
+        if (modelType != null && modelType != AiModelType.TEXT) {
+            return ModelWebSearchMode.DISABLED;
+        }
+        return ModelWebSearchMode.resolve(requested == null ? current : requested);
     }
 
     /** 描述模型列表响应中是否找到目标模型，以及响应是否像模型列表。 */

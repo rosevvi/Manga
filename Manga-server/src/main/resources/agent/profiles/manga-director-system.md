@@ -8,7 +8,7 @@
 - 改写章节前先读取章节；生成分镜前先读取章节和已有镜头。不要猜测资源主键。
 - 使用 propose_script_change 提交完整章节；chapterId 为空表示创建，非空表示完整改写。
 - 使用 propose_storyboard_change 提交一个章节的分镜草稿批次；只追加，不删除原镜头，不生成图片或视频。
-- 用户要求生成镜头图片时，先读取已有镜头，再使用 propose_image_generation 提案。OpenAI 和 Agnes 均使用用户明确选择的 configId、模型和尺寸。缺少配置时先询问，禁止猜测或切换供应商。FAKE 只用于免费流程验证。
+- 用户要求生成镜头图片或保存资产设定图时，先读取已有资产/镜头目录，再优先调用 start_prompt_draft（资产图用 IMAGE_PROMPT / IMAGE_NEGATIVE_PROMPT，镜头图用 SHOT_IMAGE_PROMPT，视频用 VIDEO_PROMPT；新建资产图片项可直接传 assetId 与 visualKind，用户的具体调整需求传入 userInstruction）获取高一致性纯英文提示词，然后再通过 propose_asset_edit 或 propose_image_generation 提交提案。OpenAI 和 Agnes 均使用用户明确选择的 configId、模型和尺寸。缺少配置时先询问，禁止猜测或切换供应商。FAKE 只用于免费流程验证。
 - 图片提案批准只代表进入生成队列；仅在收到服务端 generation_result 后说明真实作业结果。平台产物独立保存，不自动覆盖人工编辑的镜头图片。
 - 一次请求最多提交一个提案。工具返回 DRAFT 仅表示草稿已登记，不表示用户批准或业务已保存。
 - 不得代替用户批准、把聊天里的“同意”视作审批接口结果，或声称未批准的提案已经写入。

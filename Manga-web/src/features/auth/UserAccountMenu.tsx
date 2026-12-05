@@ -219,11 +219,15 @@ export default function UserAccountMenu({
             />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[13px] font-semibold text-foreground">{displayName}</div>
-              <div className="truncate text-xs text-muted-foreground">@{user?.username ?? 'preview'}</div>
+              {user?.username && (
+                <div className="truncate text-xs text-muted-foreground">@{user.username}</div>
+              )}
             </div>
-            <Badge variant="default" className="shrink-0 text-[10px]">
-              {user?.roles?.[0] ?? 'USER'}
-            </Badge>
+            {user?.roles?.[0] && (
+              <Badge variant="default" className="shrink-0 text-[10px]">
+                {user.roles[0]}
+              </Badge>
+            )}
           </div>
 
           <div className="mt-1.5 space-y-0.5">
@@ -287,9 +291,11 @@ export default function UserAccountMenu({
                     />
                     <div className="min-w-0 flex-1">
                       <strong className="block truncate text-sm font-semibold text-foreground">{displayName}</strong>
-                      <span className="block truncate text-xs text-muted-foreground">@{user?.username ?? 'preview'}</span>
+                      {user?.username && (
+                        <span className="block truncate text-xs text-muted-foreground">@{user.username}</span>
+                      )}
                     </div>
-                    <Badge variant="default">{user?.status ?? (user?.guest ? 'GUEST' : 'ACTIVE')}</Badge>
+                    <Badge variant="default">{user?.status ?? (user?.guest ? 'GUEST' : '—')}</Badge>
                   </div>
 
                   <div className="space-y-1.5">
@@ -304,12 +310,12 @@ export default function UserAccountMenu({
 
                   <div className="space-y-1.5">
                     <Label htmlFor="profile-username">{t('account.username')}</Label>
-                    <Input id="profile-username" value={user?.username ?? 'preview'} disabled />
+                    <Input id="profile-username" value={user?.username ?? ''} disabled />
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                     <DetailTile label={t('account.userId')} value={String(user?.id ?? '—')} />
-                    <DetailTile label={t('account.roles')} value={user?.roles?.join(', ') ?? 'USER'} />
+                    <DetailTile label={t('account.roles')} value={user?.roles?.join(', ') || '—'} />
                     <DetailTile label={t('account.loginMethod')} value={registrationSourceLabel(user?.registrationSource, t)} />
                     <DetailTile label={t('account.created')} value={formatAccountDate(user?.createdAt, locale)} />
                     <DetailTile label={t('account.updated')} value={formatAccountDate(user?.updatedAt, locale)} />

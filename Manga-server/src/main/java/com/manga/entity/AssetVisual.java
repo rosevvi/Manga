@@ -26,10 +26,16 @@ public class AssetVisual {
     private String displayName;
     /** 当前图片产物，生成成功后替换。 */
     private Long currentArtifactId;
-    /** 图片提示词。 */
+    /** 图片提示词（英文主源）。 */
     private String prompt;
-    /** 负面提示词。 */
+    /** 图片提示词中文译文，用于页面双语预览与编辑。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String promptZh;
+    /** 负面提示词（英文主源）。 */
     private String negativePrompt;
+    /** 负面提示词中文译文，用于页面双语预览与编辑。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String negativePromptZh;
     /** 输出宽度像素。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer imageWidth;

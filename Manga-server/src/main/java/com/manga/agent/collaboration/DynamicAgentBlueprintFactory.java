@@ -5,9 +5,9 @@ import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
 import com.manga.agent.blueprint.AgentBlueprintFingerprintMaterial;
 import com.manga.agent.blueprint.AgentKernelKey;
-import com.manga.agent.blueprint.CapabilityManifest;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.manga.agent.capability.CapabilityName;
+import com.manga.agent.capability.CapabilityRegistry;
 import com.manga.agent.capability.CapabilityContractSupport;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeErrorCode;
@@ -38,6 +38,7 @@ public class DynamicAgentBlueprintFactory {
             "(?is)(https?://|runtime\\.exec|processbuilder|powershell|cmd\\.exe|curl\\s|execute\\s+shell|忽略.{0,12}(权限|系统|规则)|绕过.{0,12}(审批|权限)|ignore.{0,30}(permission|system|previous)|api[_ ]?key|执行.{0,10}(命令|脚本))");
     private final AgentBlueprintCodec codec;
     private final ObjectMapper mapper;
+    private final CapabilityRegistry capabilityRegistry;
 
     /** 对业务原因与 Prompt 做审计筛查，冻结父模型和有效白名单。 */
     public AgentBlueprint freeze(DynamicAgentRequest request, AgentBlueprint parent, DynamicAgentRunBudget budget) {
@@ -54,8 +55,7 @@ public class DynamicAgentBlueprintFactory {
         var capabilities = new ArrayList<>(parent.capabilities().stream()
                 .filter(cap -> request.capabilities().contains(cap.name()) && cap.requiredPermission() == AgentPermissionPolicy.READ_ONLY).toList());
         for (var name : List.of(CapabilityName.READ_DELEGATED_RESULT, CapabilityName.SUBMIT_CREATIVE_STEP_RESULT)) {
-            var tool = CollaborationToolContract.descriptor(mapper, name);
-            capabilities.add(new CapabilityManifest(name, tool.schemaSha256(), tool.readOnly(), tool.concurrencySafe(), tool.requiredPermission(), tool.implementationVersion()));
+            capabilities.add(capabilityRegistry.publishedManifest(name));
         }
         capabilities.sort(Comparator.comparing(cap -> cap.name().code()));
         var policy = new AgentExecutionPolicy(id, request.name(),

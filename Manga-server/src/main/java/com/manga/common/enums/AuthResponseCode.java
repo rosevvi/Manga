@@ -8,6 +8,8 @@ import com.manga.common.api.ResponseCode;
 public enum AuthResponseCode implements ResponseCode {
     /** 用户名或密码错误。 */
     INVALID_CREDENTIALS("INVALID_CREDENTIALS", "用户名或密码错误"),
+    /** 刷新令牌无效、已过期或已失效。 */
+    INVALID_REFRESH_TOKEN("INVALID_REFRESH_TOKEN", "登录状态已过期，请重新登录"),
     /** 账号当前不可用。 */
     ACCOUNT_UNAVAILABLE("ACCOUNT_UNAVAILABLE", "账号当前不可用"),
     /** 用户不存在。 */

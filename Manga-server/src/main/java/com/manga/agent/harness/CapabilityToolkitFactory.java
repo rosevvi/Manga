@@ -37,7 +37,7 @@ public class CapabilityToolkitFactory {
         Toolkit toolkit = new Toolkit();
         for (CapabilityManifest manifest : blueprint.capabilities()) {
             toolkit.registerAgentTool(new MangaCapabilityTool(
-                    capabilityRegistry.require(manifest.name()), objectMapper, summaries, support, activity));
+                    capabilityRegistry.require(manifest), objectMapper, summaries, support, activity));
         }
         Set<String> expected = blueprint.capabilities().stream()
                 .map(CapabilityManifest::name)

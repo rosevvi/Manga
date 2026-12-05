@@ -16,9 +16,6 @@ import java.util.Objects;
 /** Director 在委派前发现管理员已发布的专业 Worker，不猜测配置标识。 */
 @Component
 public class ListAgentProfilesCapability implements MangaAgentCapability {
-    private static final String SCHEMA = """
-            {"type":"object","properties":{"role":{"type":"string","enum":["script_parser","script_writer","storyboard_director","continuity_reviewer"]},"afterProfileId":{"type":"string","maxLength":64}},"additionalProperties":false}
-            """;
     private final AgentProfileCatalogService catalog;
     private final ObjectMapper mapper;
     private final CapabilityDescriptor descriptor;
@@ -26,8 +23,8 @@ public class ListAgentProfilesCapability implements MangaAgentCapability {
     /** 注册有界、只读的专业 Agent 目录工具。 */
     public ListAgentProfilesCapability(AgentProfileCatalogService catalog, ObjectMapper mapper) {
         this.catalog = catalog; this.mapper = mapper;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(mapper, CapabilityName.LIST_AGENT_PROFILES,
-                "分页列出当前启用且已发布的专业 Worker，包含 profileId、角色、版本和职责摘要。可按 role 筛选；nextAfterProfileId 非空时继续读取。委派使用返回的 profileId。", SCHEMA, 1);
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(mapper, CapabilityName.LIST_AGENT_PROFILES,
+                "分页列出当前启用且已发布的专业 Worker，包含 profileId、角色、版本和职责摘要。可按 role 筛选；nextAfterProfileId 非空时继续读取。委派使用返回的 profileId。", 1);
     }
 
     /** 返回稳定目录协议。 */

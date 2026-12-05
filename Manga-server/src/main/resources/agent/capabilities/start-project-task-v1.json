@@ -1,0 +1,56 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "operationType",
+        "resourceId"
+    ],
+    "properties": {
+        "operationType": {
+            "type": "string",
+            "enum": [
+                "PARSE_SCRIPT",
+                "EXTRACT_CHAPTER_ASSETS",
+                "GENERATE_CHAPTER_STORYBOARD",
+                "GENERATE_SCRIPT_CHAPTER",
+                "GENERATE_SHOT_IMAGE",
+                "GENERATE_SHOT_VIDEO",
+                "GENERATE_ASSET_IMAGE"
+            ]
+        },
+        "resourceId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "instruction": {
+            "type": "string",
+            "maxLength": 12000
+        },
+        "video": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "prompt",
+                "seconds",
+                "aspectRatio"
+            ],
+            "properties": {
+                "configId": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "prompt": {
+                    "type": "string"
+                },
+                "seconds": {
+                    "type": "integer",
+                    "minimum": 4,
+                    "maximum": 12
+                },
+                "aspectRatio": {
+                    "type": "string"
+                }
+            }
+        }
+    }
+}

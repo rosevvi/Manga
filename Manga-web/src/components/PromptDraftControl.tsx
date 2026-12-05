@@ -1,9 +1,24 @@
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { LoaderCircle, Sparkles } from 'lucide-react'
-import { generatePromptDraft } from '@/api/promptDraftApi'
+import { Languages, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react'
+import {
+  generatePromptDraft,
+  PROMPT_LANGUAGE,
+  type PromptDraftField,
+  type PromptLanguage,
+} from '@/api/promptDraftApi'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { useBilingualPrompt } from './useBilingualPrompt'
 
 const DRAFT_FAILED_MESSAGE = '生成失败，请重试。'
+
+export interface BilingualRenderBinding {
+  value: string
+  onChange: (nextValue: string) => void
+  displayLang: PromptLanguage
+  translating: boolean
+  chineseDirty: boolean
+}
 
 interface PromptDraftControlProps {
   accessToken: string
@@ -11,42 +26,101 @@ interface PromptDraftControlProps {
   request: any
   label: string
   value: string
+  /** 表内或表单已保存的配套中文译文，传入后切中文零请求秒开。 */
+  zhValue?: string | null
   disabled?: boolean
+  readOnly?: boolean
   unavailableReason?: string
+  /** 开启方案 A 双语提示词切换：默认展示纯英文原稿，可一键切中文查阅/编辑并同步回英文。 */
+  bilingual?: boolean
+  /** 显式提示词字段名（用于翻译接口；未传时尝试从 request.field 自动读取）。 */
+  field?: PromptDraftField
+  /** 资产图片视觉类型（用于翻译时保留白底/正交/空镜等专业锚点）。 */
+  visualKind?: string | null
+  /** 已保存资产图片项主键（用于首次翻译后后端自动回填表字段）。 */
+  visualId?: number | null
+  /** 已保存分镜镜头主键（用于首次翻译后后端自动回填表字段）。 */
+  shotId?: number | null
   onApply: (candidate: string) => void
-  children: (trigger: ReactNode, feedback: ReactNode) => ReactNode
+  onApplyChinese?: (chineseValue: string) => void
+  onApplyBilingual?: (englishValue: string, chineseValue: string) => void
+  children: (trigger: ReactNode, feedback: ReactNode, binding: BilingualRenderBinding) => ReactNode
 }
 
-/** 独立字段 AI 提示词草稿生成控件，保留生成期间用户的手动输入。 */
+/** 独立字段 AI 提示词草稿与双语持久化（方案 A）切换控件，保留生成期间用户的手动输入。 */
 export default function PromptDraftControl({
   accessToken,
   projectId,
   request,
   label,
   value,
+  zhValue,
   disabled = false,
+  readOnly = false,
   unavailableReason,
+  bilingual = false,
+  field,
+  visualKind,
+  visualId,
+  shotId,
   onApply,
+  onApplyChinese,
+  onApplyBilingual,
   children,
 }: PromptDraftControlProps) {
   const activeRequest = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
-  const [candidate, setCandidate] = useState<string | null>(null)
+  const [candidate, setCandidate] = useState<{ value: string; valueZh: string | null } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const resultId = useId()
 
+  const resolvedField: PromptDraftField | undefined = field ?? request?.field
+  const resolvedVisualKind: string | null | undefined = visualKind ?? request?.image?.visualKind
+  const resolvedVisualId: number | null | undefined = visualId ?? request?.visualId
+  const resolvedShotId: number | null | undefined = shotId ?? request?.shotId
+  const bilingualEnabled = Boolean(bilingual && resolvedField)
+
+  const bilingualState = useBilingualPrompt({
+    enabled: bilingualEnabled,
+    accessToken,
+    projectId,
+    field: resolvedField,
+    value,
+    zhValue,
+    visualKind: resolvedVisualKind,
+    visualId: resolvedVisualId,
+    shotId: resolvedShotId,
+    disabled,
+    readOnly,
+    onApplyEnglish: onApply,
+    onApplyChinese,
+    onApplyBilingual,
+  })
+
+  const applyDraftPair = (englishValue: string, chineseValue: string | null) => {
+    const normalizedZh = (chineseValue ?? '').trim()
+    bilingualState.seedTranslationPair(englishValue, normalizedZh)
+    bilingualState.resetToEnglish()
+    if (onApplyBilingual) {
+      onApplyBilingual(englishValue, normalizedZh)
+    } else {
+      onApply(englishValue)
+      if (bilingualEnabled) onApplyChinese?.(normalizedZh)
+    }
+  }
+
   const actionLabel = `AI 生成${label}`
   const unavailable = disabled || Boolean(unavailableReason)
   const requestSnapshot = request ? JSON.stringify(request) : ''
-  const latest = useRef({ value, requestSnapshot, unavailable, onApply })
-  latest.current = { value, requestSnapshot, unavailable, onApply }
+  const latest = useRef({ value, requestSnapshot, unavailable, applyDraftPair })
+  latest.current = { value, requestSnapshot, unavailable, applyDraftPair }
 
   useLayoutEffect(() => () => { activeRequest.current?.abort() }, [])
 
   const start = async (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
-    if (activeRequest.current || unavailable || !request) return
+    if (activeRequest.current || unavailable || !request || bilingualState.translating) return
     const controller = new AbortController()
     activeRequest.current = controller
     setBusy(true); setError(''); setCandidate(null); setNotice('')
@@ -57,12 +131,13 @@ export default function PromptDraftControl({
         setError(draft.errorMessage || (draft.status === 'CANCELLED' ? '生成已取消。' : DRAFT_FAILED_MESSAGE))
         return
       }
+      const nextZh = typeof draft.valueZh === 'string' && draft.valueZh.trim() ? draft.valueZh.trim() : null
       const current = latest.current
       if (!value.trim() && current.value === value && current.requestSnapshot === requestSnapshot && !current.unavailable) {
-        current.onApply(draft.value)
-        setNotice(`已填入${label}`)
+        current.applyDraftPair(draft.value, nextZh)
+        setNotice(nextZh ? `已填入${label}（含中文译文）` : `已填入${label}`)
       } else {
-        setCandidate(draft.value)
+        setCandidate({ value: draft.value, valueZh: nextZh })
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
@@ -76,14 +151,14 @@ export default function PromptDraftControl({
     }
   }
 
-  const trigger = request ? (
+  const aiButton = !readOnly && request ? (
     <button
       type="button"
       aria-label={actionLabel}
       title={busy ? '生成中…' : unavailableReason || actionLabel}
       aria-busy={busy}
       aria-describedby={resultId}
-      disabled={unavailable || busy || !accessToken || !projectId}
+      disabled={unavailable || busy || bilingualState.translating || !accessToken || !projectId}
       onClick={(event) => { void start(event) }}
       className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-white/[0.1] bg-white/[0.05] text-zinc-200 transition-colors hover:border-white/[0.24] hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
     >
@@ -91,22 +166,149 @@ export default function PromptDraftControl({
     </button>
   ) : null
 
-  const feedback = request ? (
+  const canSwitchLang = Boolean(
+    bilingualEnabled
+      && !busy
+      && !bilingualState.translating
+      && accessToken
+      && projectId
+      && (readOnly ? Boolean(value.trim()) : !disabled),
+  )
+
+  const languageSwitch = bilingualEnabled ? (
+    <div
+      role="group"
+      aria-label={`${label}语言切换`}
+      className="inline-flex h-6 items-center rounded-md border border-white/[0.1] bg-[#141418] p-0.5 text-[10px] font-medium"
+    >
+      <button
+        type="button"
+        disabled={!canSwitchLang}
+        aria-pressed={bilingualState.displayLang === PROMPT_LANGUAGE.EN}
+        title={bilingualState.chineseDirty ? '将中文修改同步回英文并切换至英文原稿' : '查看/编辑英文原稿（生图使用）'}
+        onClick={(event) => {
+          event.stopPropagation()
+          void bilingualState.switchLanguage(PROMPT_LANGUAGE.EN)
+        }}
+        className={cn(
+          'inline-flex h-full cursor-pointer items-center rounded px-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+          bilingualState.displayLang === PROMPT_LANGUAGE.EN
+            ? 'bg-white/[0.14] text-white'
+            : 'text-zinc-400 hover:text-zinc-200',
+        )}
+      >
+        EN
+      </button>
+      <button
+        type="button"
+        disabled={!canSwitchLang}
+        aria-pressed={bilingualState.displayLang === PROMPT_LANGUAGE.ZH}
+        title="切换中文查看或编辑（生图仍保持英文原稿，译文随记录持久化）"
+        onClick={(event) => {
+          event.stopPropagation()
+          void bilingualState.switchLanguage(PROMPT_LANGUAGE.ZH)
+        }}
+        className={cn(
+          'inline-flex h-full cursor-pointer items-center gap-1 rounded px-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+          bilingualState.displayLang === PROMPT_LANGUAGE.ZH
+            ? 'bg-white/[0.14] text-white'
+            : 'text-zinc-400 hover:text-zinc-200',
+        )}
+      >
+        {bilingualState.translating && (
+          <LoaderCircle className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+        )}
+        <span>中文</span>
+      </button>
+    </div>
+  ) : null
+
+  const trigger = aiButton || languageSwitch ? (
+    <span className="inline-flex items-center gap-1.5">
+      {aiButton}
+      {languageSwitch}
+    </span>
+  ) : null
+
+  const hasFeedbackContent = Boolean(
+    error
+      || bilingualState.translationError
+      || busy
+      || bilingualState.translating
+      || candidate !== null
+      || unavailableReason
+      || notice
+      || (bilingualEnabled && bilingualState.displayLang === PROMPT_LANGUAGE.ZH),
+  )
+
+  const feedback = hasFeedbackContent ? (
     <div id={resultId} className="space-y-1.5">
-      {error && (
+      {bilingualEnabled && bilingualState.displayLang === PROMPT_LANGUAGE.ZH && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-zinc-300">
+          <span className="inline-flex items-center gap-1.5">
+            <Languages className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+            <span>
+              {bilingualState.chineseDirty
+                ? '中文已修改，尚未同步到英文原稿'
+                : '中文视图 · 实际生图保持英文原稿'}
+            </span>
+          </span>
+          {!readOnly && bilingualState.chineseDirty && (
+            <span className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={disabled || bilingualState.translating}
+                onClick={() => bilingualState.discardChineseEdits()}
+                className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-40"
+              >
+                放弃修改
+              </button>
+              <button
+                type="button"
+                disabled={disabled || bilingualState.translating}
+                onClick={() => { void bilingualState.syncChineseToEnglish() }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-white/[0.16] bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-white/[0.14] disabled:opacity-40"
+              >
+                {bilingualState.translating
+                  ? <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  : <RefreshCw className="h-3 w-3" aria-hidden="true" />}
+                <span>同步回英文</span>
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+
+      {(error || bilingualState.translationError) && (
         <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-300">
-          {error}
+          {error || bilingualState.translationError}
         </p>
       )}
-      {(busy || candidate !== null || unavailableReason || notice) && (
+
+      {(busy || bilingualState.translating || candidate !== null || unavailableReason || notice) && (
         <span role="status" className="block text-[11px] text-zinc-400">
-          {busy ? `正在生成${label}` : candidate !== null ? `${label}建议已生成` : unavailableReason || notice}
+          {busy
+            ? (bilingualEnabled ? `正在生成${label}（英文 + 中文译文）…` : `正在生成${label}…`)
+            : bilingualState.translating
+              ? '正在保真互译提示词…'
+              : candidate !== null
+                ? `${label}建议已生成`
+                : unavailableReason || notice}
         </span>
       )}
+
       {candidate !== null && (
         <div className="space-y-2 rounded-xl border border-white/[0.14] bg-[#16161a] p-3 text-xs animate-studio-fade">
-          <strong className="block text-[11px] font-semibold text-zinc-200">AI 建议</strong>
-          <p className="whitespace-pre-wrap leading-relaxed text-zinc-200">{candidate || '留空'}</p>
+          <strong className="block text-[11px] font-semibold text-zinc-200">
+            {bilingualEnabled ? 'AI 建议（纯英文）' : 'AI 建议'}
+          </strong>
+          <p className="whitespace-pre-wrap leading-relaxed text-zinc-200">{candidate.value || '留空'}</p>
+          {candidate.valueZh && (
+            <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11px] leading-relaxed text-zinc-400">
+              <span className="mb-0.5 block text-[10px] font-medium text-zinc-500">中文对照</span>
+              <p className="whitespace-pre-wrap">{candidate.valueZh}</p>
+            </div>
+          )}
           <div className="flex items-center justify-end gap-2">
             <Button variant="secondary" size="sm" disabled={disabled} onClick={() => setCandidate(null)}>
               忽略
@@ -115,9 +317,9 @@ export default function PromptDraftControl({
               size="sm"
               disabled={disabled}
               onClick={() => {
-                onApply(candidate)
+                applyDraftPair(candidate.value, candidate.valueZh)
                 setCandidate(null)
-                setNotice(`已填入${label}`)
+                setNotice(candidate.valueZh ? `已填入${label}（含中文译文）` : `已填入${label}`)
               }}
             >
               应用
@@ -128,5 +330,13 @@ export default function PromptDraftControl({
     </div>
   ) : null
 
-  return <>{children(trigger, feedback)}</>
+  const binding: BilingualRenderBinding = {
+    value: bilingualState.displayValue,
+    onChange: bilingualState.handleChange,
+    displayLang: bilingualState.displayLang,
+    translating: bilingualState.translating,
+    chineseDirty: bilingualState.chineseDirty,
+  }
+
+  return <>{children(trigger, feedback, binding)}</>
 }

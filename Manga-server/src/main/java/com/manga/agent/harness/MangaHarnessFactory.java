@@ -13,7 +13,6 @@ import io.agentscope.harness.agent.HarnessAgent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-import java.util.Objects;
 
 /**
  * 按已预检 Blueprint 创建只含读取及提案白名单能力的受控 Kernel。
@@ -38,10 +37,7 @@ public class MangaHarnessFactory {
     public AgentKernel createKernel(AgentBlueprint blueprint) {
         blueprintPreflight.validate(blueprint);
         OwnedChatModel model = modelFactory.create(blueprint.model());
-        Toolkit toolkit = null;
         try {
-            toolkit = toolkitFactory.create(blueprint);
-            Toolkit stableToolkit = toolkit;
             HarnessProvider provider = context -> {
                 InvocationActivity activity = new InvocationActivity(activityProperties.maxNoProgressTurns());
                 Toolkit invocationToolkit = toolkitFactory.create(blueprint, activity);
@@ -52,11 +48,8 @@ public class MangaHarnessFactory {
                     throw failure;
                 }
             };
-            return new AgentKernel(blueprint, model, stableToolkit, provider);
+            return new AgentKernel(blueprint, model, provider);
         } catch (RuntimeException | Error exception) {
-            if (Objects.nonNull(toolkit)) {
-                toolkit.closeMcpClients();
-            }
             model.close();
             throw exception;
         }

@@ -15,6 +15,9 @@ public interface StoryboardShotMapper extends BaseMapper<StoryboardShot> {
     /** 查询项目内指定分镜镜头。 */
     StoryboardShot findByProjectAndId(@Param("projectId") long projectId, @Param("shotId") long shotId);
 
+    /** 锁定镜头并读取视频提示词的中英字段供回填校验。 */
+    StoryboardShot lockVideoPrompt(@Param("projectId") long projectId, @Param("shotId") long shotId);
+
     /** 查询项目下一个分镜顺序值。 */
     int findNextSortOrder(@Param("projectId") long projectId);
 

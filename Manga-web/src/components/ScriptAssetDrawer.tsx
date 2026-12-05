@@ -80,7 +80,9 @@ export default function ScriptAssetDrawer({
   const [draft, setDraft] = useState(() => ({
     label: image?.displayName || '',
     prompt: image?.prompt || '',
+    promptZh: image?.promptZh || '',
     negativePrompt: image?.negativePrompt || '',
+    negativePromptZh: image?.negativePromptZh || '',
     model: image?.provider
       ? modelKey({ provider: image.provider, configId: image.modelConfigId, model: image.modelName })
       : '',
@@ -149,7 +151,9 @@ export default function ScriptAssetDrawer({
         visualKind: kind,
         displayName: draft.label,
         prompt: draft.prompt,
+        promptZh: draft.promptZh,
         negativePrompt: draft.negativePrompt,
+        negativePromptZh: draft.negativePromptZh,
         provider: model?.provider ?? image?.provider ?? null,
         modelConfigId: model ? model.configId : image?.modelConfigId ?? null,
         modelName: model?.model ?? image?.modelName ?? null,
@@ -292,28 +296,42 @@ export default function ScriptAssetDrawer({
               label="提示词"
               required
               value={draft.prompt}
+              zhValue={draft.promptZh}
               limit={CHAPTER_IMAGE_LIMITS.prompt}
-              rows={4}
+              rows={5}
               accessToken={accessToken}
               projectId={projectId}
               request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT }}
+              field={PROMPT_DRAFT_FIELD.IMAGE_PROMPT}
+              visualKind={kind}
+              visualId={savedId}
+              bilingual
               disabled={waiting}
               readOnly={readOnly}
               onChange={(prompt) => changeDraft({ prompt })}
+              onChangeChinese={(promptZh) => changeDraft({ promptZh })}
+              onChangeBilingual={(prompt, promptZh) => changeDraft({ prompt, promptZh })}
             />
 
             <PromptField
               key={`${promptScope}:negative`}
               label="负面提示词"
               value={draft.negativePrompt}
+              zhValue={draft.negativePromptZh}
               limit={CHAPTER_IMAGE_LIMITS.negativePrompt}
-              rows={2}
+              rows={3}
               accessToken={accessToken}
               projectId={projectId}
               request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT }}
+              field={PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT}
+              visualKind={kind}
+              visualId={savedId}
+              bilingual
               disabled={waiting}
               readOnly={readOnly}
               onChange={(negativePrompt) => changeDraft({ negativePrompt })}
+              onChangeChinese={(negativePromptZh) => changeDraft({ negativePromptZh })}
+              onChangeBilingual={(negativePrompt, negativePromptZh) => changeDraft({ negativePrompt, negativePromptZh })}
             />
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -481,39 +499,43 @@ function AssetField({ label, children }: { label: string; children: ReactNode })
 function PromptField({
   label,
   value,
+  zhValue,
   limit,
   rows,
   required,
   disabled,
   readOnly,
+  bilingual = false,
+  field,
+  visualKind,
+  visualId,
   onChange,
+  onChangeChinese,
+  onChangeBilingual,
   accessToken,
   projectId,
   request,
 }: {
   label: string
   value: string
+  zhValue?: string | null
   limit: number
   rows: number
   required?: boolean
   disabled?: boolean
   readOnly?: boolean
+  bilingual?: boolean
+  field?: typeof PROMPT_DRAFT_FIELD[keyof typeof PROMPT_DRAFT_FIELD]
+  visualKind?: string
+  visualId?: number | null
   onChange: (value: string) => void
+  onChangeChinese?: (value: string) => void
+  onChangeBilingual?: (englishValue: string, chineseValue: string) => void
   accessToken: string
   projectId: number | string
   request: any
 }) {
   const inputId = useId()
-  if (readOnly) {
-    return (
-      <div className="space-y-1.5">
-        <span className="block text-[11px] font-medium text-zinc-400">{label}</span>
-        <p className="rounded-xl border border-white/[0.07] bg-[#16161a] px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap text-zinc-200">
-          {value || '—'}
-        </p>
-      </div>
-    )
-  }
 
   return (
     <PromptDraftControl
@@ -522,31 +544,51 @@ function PromptField({
       request={request}
       label={label}
       value={value}
+      zhValue={zhValue}
       disabled={disabled}
+      readOnly={readOnly}
+      bilingual={bilingual}
+      field={field}
+      visualKind={visualKind}
+      visualId={visualId}
       onApply={onChange}
+      onApplyChinese={onChangeChinese}
+      onApplyBilingual={onChangeBilingual}
     >
-      {(trigger: ReactNode, feedback: ReactNode) => (
+      {(trigger: ReactNode, feedback: ReactNode, binding) => (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor={inputId} className="text-xs font-medium text-zinc-300">
-              {label}
-              {required && <span aria-hidden="true" className="text-red-400"> *</span>}
-            </label>
+            {readOnly ? (
+              <span className="text-[11px] font-medium text-zinc-400">{label}</span>
+            ) : (
+              <label htmlFor={inputId} className="text-xs font-medium text-zinc-300">
+                {label}
+                {required && <span aria-hidden="true" className="text-red-400"> *</span>}
+              </label>
+            )}
             {trigger}
-            <small className="ml-auto text-[11px] tabular-nums text-zinc-500">
-              {value.length} / {limit}
-            </small>
+            {!readOnly && (
+              <small className="ml-auto text-[11px] tabular-nums text-zinc-500">
+                {binding.value.length} / {limit}
+              </small>
+            )}
           </div>
-          <Textarea
-            id={inputId}
-            value={value}
-            rows={rows}
-            maxLength={limit}
-            required={required}
-            disabled={disabled}
-            onChange={(event) => onChange(event.target.value)}
-            className={cn('text-xs leading-relaxed')}
-          />
+          {readOnly ? (
+            <p className="rounded-xl border border-white/[0.07] bg-[#16161a] px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap text-zinc-200">
+              {binding.value || '—'}
+            </p>
+          ) : (
+            <Textarea
+              id={inputId}
+              value={binding.value}
+              rows={rows}
+              maxLength={limit}
+              required={required}
+              disabled={disabled || binding.translating}
+              onChange={(event) => binding.onChange(event.target.value)}
+              className={cn('text-xs leading-relaxed')}
+            />
+          )}
           {feedback}
         </div>
       )}

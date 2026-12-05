@@ -25,12 +25,6 @@ import java.util.Objects;
 @Component
 public class ListGenerationJobsCapability extends AbstractProjectReadCapability {
     private static final int JOB_ID_MAX_LENGTH = 36;
-    private static final String SCHEMA = """
-            {"type":"object","additionalProperties":false,"properties":{
-              "jobId":{"type":"string","minLength":1,"maxLength":%d},
-              "beforeId":{"type":"integer","minimum":1},"shotId":{"type":"integer","minimum":1},
-              "mediaType":{"type":"string","enum":["IMAGE","VIDEO"]}}}
-            """.formatted(JOB_ID_MAX_LENGTH);
 
     private final GenerationJobQueryService jobs;
     private final ChangeSetCodec codec;
@@ -42,9 +36,8 @@ public class ListGenerationJobsCapability extends AbstractProjectReadCapability 
         super(projects, mapper);
         this.jobs = jobs;
         this.codec = codec;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(mapper, CapabilityName.LIST_GENERATION_JOBS,
-                "读取当前项目的图片或视频生成作业状态、进度和平台产物 ID。提供 jobId 时只查询指定作业。列表可按 shotId 或 mediaType 筛选，nextBeforeId 非空时继续分页。",
-                SCHEMA, 1);
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(mapper, CapabilityName.LIST_GENERATION_JOBS,
+                "读取当前项目的图片或视频生成作业状态、进度和平台产物 ID。提供 jobId 时只查询指定作业。列表可按 shotId 或 mediaType 筛选，nextBeforeId 非空时继续分页。", 1);
     }
 
     @Override

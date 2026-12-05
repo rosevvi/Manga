@@ -1,20 +1,47 @@
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
-import { AUTH_CONFIG } from '@/constants/auth'
+import { AUTH_CONFIG, AUTH_REQUEST_ERROR } from '@/constants/auth'
 import { ApiError, type ApiEnvelope } from '@/types/api'
 
 type TokenProvider = () => string | null | undefined
+type TokenResolver = (requestedToken?: string | null) => string | null | undefined
+type TokenRefresher = (failedToken: string) => Promise<string | null>
 type UnauthorizedHandler = (token: string | null | undefined, error: ApiError) => void
 
 let getToken: TokenProvider = () => null
+let resolveToken: TokenResolver | null = null
+let refreshToken: TokenRefresher | null = null
 let onUnauthorized: UnauthorizedHandler | null = null
 
-/** 由 authStore 在应用初始化时注入令牌读取与失效清理逻辑。 */
+/** 由 authStore 在应用初始化时注入令牌读取、自动续期与失效清理逻辑。 */
 export function configureHttpAuth(handlers: {
   getAccessToken: TokenProvider
+  resolveAccessToken?: TokenResolver
+  refreshAccessToken?: TokenRefresher
   onUnauthorized?: UnauthorizedHandler
 }) {
   getToken = handlers.getAccessToken
+  resolveToken = handlers.resolveAccessToken ?? null
+  refreshToken = handlers.refreshAccessToken ?? null
   onUnauthorized = handlers.onUnauthorized ?? null
+}
+
+/** 解析最终用于鉴权的最新有效访问令牌（兼容静默轮换后的旧会话令牌引用）。 */
+export function resolveHttpAccessToken(requestedToken?: string | null): string | null | undefined {
+  if (resolveToken) {
+    return resolveToken(requestedToken)
+  }
+  return requestedToken !== undefined ? requestedToken : getToken()
+}
+
+/** 供 SSE 客户端复用的单飞访问令牌续期钩子。 */
+export async function refreshHttpAccessToken(failedToken: string): Promise<string | null> {
+  if (!refreshToken) return null
+  return refreshToken(failedToken)
+}
+
+/** 供 SSE 客户端复用的未认证失效通知钩子。 */
+export function notifyHttpUnauthorized(token: string | null | undefined, error: ApiError): void {
+  onUnauthorized?.(token, error)
 }
 
 /** 共享 Axios 实例：统一 REST 基准地址与响应信封解包（不写死全局 Content-Type，避免覆盖 FormData 的 multipart 边界）。 */
@@ -42,11 +69,21 @@ export interface ApiRequestOptions extends AxiosRequestConfig {
 
 /**
  * 发起 REST 请求并自动校验 `{ success, data, message, code }` 响应信封。
+ * 遇到 401 且配置了令牌续期器时，透明执行单次无感续期并自动重放原请求。
  * SSE 流式接口不走本函数，请使用 `@/api/sseClient`。
  */
 export async function apiRequest<T>(options: ApiRequestOptions): Promise<T> {
+  const initialToken = options.skipAuth ? null : resolveHttpAccessToken(options.accessToken)
+  return executeApiRequest<T>(options, initialToken, false)
+}
+
+async function executeApiRequest<T>(
+  options: ApiRequestOptions,
+  resolvedToken: string | null | undefined,
+  retriedAfterRefresh: boolean,
+): Promise<T> {
   const {
-    accessToken,
+    accessToken: _ignoredAccessToken,
     skipAuth = false,
     fallbackError = 'Unable to connect to Manga server',
     timeoutError,
@@ -54,7 +91,6 @@ export async function apiRequest<T>(options: ApiRequestOptions): Promise<T> {
     ...axiosConfig
   } = options
 
-  const resolvedToken = skipAuth ? null : (accessToken !== undefined ? accessToken : getToken())
   const requestHeaders: Record<string, string | false> = {}
 
   if (headers && typeof headers === 'object') {
@@ -83,6 +119,27 @@ export async function apiRequest<T>(options: ApiRequestOptions): Promise<T> {
     }
   }
 
+  const handleAuthError = async (apiError: ApiError): Promise<T> => {
+    if (!skipAuth && resolvedToken) {
+      if (apiError.status === 401 && !retriedAfterRefresh && refreshToken) {
+        let nextToken: string | null = null
+        try {
+          nextToken = await refreshToken(resolvedToken)
+        } catch {
+          // 续期链路遭遇临时网络或 5xx 异常时不清空会话，直接把本次错误抛回调用方。
+          throw apiError
+        }
+        if (nextToken) {
+          return executeApiRequest<T>(options, nextToken, true)
+        }
+      }
+      if (apiError.status === 401 || apiError.code === AUTH_REQUEST_ERROR.USER_NOT_FOUND) {
+        onUnauthorized?.(resolvedToken, apiError)
+      }
+    }
+    throw apiError
+  }
+
   try {
     const response = await httpClient.request<ApiEnvelope<T>>({
       ...axiosConfig,
@@ -94,10 +151,7 @@ export async function apiRequest<T>(options: ApiRequestOptions): Promise<T> {
         status: response.status,
         code: payload?.code ?? undefined,
       })
-      if (resolvedToken && (response.status === 401 || apiError.code === 'USER_NOT_FOUND')) {
-        onUnauthorized?.(resolvedToken, apiError)
-      }
-      throw apiError
+      return await handleAuthError(apiError)
     }
     return payload.data
   } catch (error) {
@@ -122,10 +176,7 @@ export async function apiRequest<T>(options: ApiRequestOptions): Promise<T> {
         code: payload?.code ?? undefined,
         cause: error,
       })
-      if (resolvedToken && (status === 401 || apiError.code === 'USER_NOT_FOUND')) {
-        onUnauthorized?.(resolvedToken, apiError)
-      }
-      throw apiError
+      return await handleAuthError(apiError)
     }
 
     throw new ApiError(error instanceof Error ? error.message : fallbackError, { cause: error })

@@ -113,6 +113,7 @@ public class StoryboardShotService {
                 .imageUrl(normalize(request.imageUrl()))
                 .notes(normalize(request.notes()))
                 .videoPrompt(stripVideoPrompt(request.videoPrompt()))
+                .videoPromptZh(stripVideoPrompt(request.videoPromptZh()))
                 .status(request.status() == null ? StoryboardShotStatus.DRAFT : request.status())
                 .createdBy(actor)
                 .updatedBy(actor)
@@ -145,6 +146,8 @@ public class StoryboardShotService {
         if (!Objects.equals(current.getChapterId(), request.chapterId())) {
             advanceChapterRevision(projectId, request.chapterId(), userId, actor);
         }
+        String nextVideoPrompt = stripVideoPrompt(request.videoPrompt());
+        String nextVideoPromptZh = resolveVideoPromptZh(request.videoPromptZh(), current.getVideoPrompt(), nextVideoPrompt);
         StoryboardShot shot = StoryboardShot.builder()
                 .id(shotId)
                 .chapterId(request.chapterId())
@@ -158,7 +161,8 @@ public class StoryboardShotService {
                 .soundEffect(normalize(request.soundEffect()))
                 .imageUrl(normalize(request.imageUrl()))
                 .notes(normalize(request.notes()))
-                .videoPrompt(stripVideoPrompt(request.videoPrompt()))
+                .videoPrompt(nextVideoPrompt)
+                .videoPromptZh(nextVideoPromptZh)
                 .status(request.status() == null ? current.getStatus() : request.status())
                 .updatedBy(actor)
                 .build();
@@ -292,12 +296,24 @@ public class StoryboardShotService {
                 shot.getId(), shot.getProjectId(), shot.getChapterId(), shot.getSortOrder(), shot.getShotNumber(), shot.getTitle(),
                 shot.getSceneName(), shot.getShotType(), shot.getCameraMovement(), shot.getDurationSeconds(),
                 shot.getContent(), shot.getDialogue(), shot.getSoundEffect(), shot.getImageUrl(), shot.getNotes(),
-                shot.getStatus(), shot.getCreatedAt(), shot.getUpdatedAt(), imagePreviewUrl, videoPreview, shot.getVideoPrompt());
+                shot.getStatus(), shot.getCreatedAt(), shot.getUpdatedAt(), imagePreviewUrl, videoPreview,
+                shot.getVideoPrompt(), shot.getVideoPromptZh());
     }
 
     /** 保留空字符串，区分显式清空和未提供自定义提示词。 */
     private String stripVideoPrompt(String value) {
         return Objects.isNull(value) ? null : value.strip();
+    }
+
+    /** 解析更新时的中文视频提示词：显式提交优先，英文变更且未提交新译文时清空旧译文防止错配。 */
+    private String resolveVideoPromptZh(String requestedZh, String existingVideoPrompt, String nextVideoPrompt) {
+        if (requestedZh != null) {
+            return requestedZh.strip();
+        }
+        if (nextVideoPrompt != null && !Objects.equals(stripVideoPrompt(existingVideoPrompt), nextVideoPrompt)) {
+            return "";
+        }
+        return null;
     }
 
     /** 去除字符串首尾空白并处理空值。 */

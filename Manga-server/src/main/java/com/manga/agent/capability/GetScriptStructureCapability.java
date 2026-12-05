@@ -3,7 +3,6 @@ package com.manga.agent.capability;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.common.enums.ScriptChapterParseStatus;
 import com.manga.entity.ProjectScript;
-import com.manga.entity.ProjectScriptChapter;
 import com.manga.repository.ProjectRepository;
 import com.manga.repository.ProjectScriptChapterRepository;
 import com.manga.repository.ProjectScriptRepository;
@@ -18,9 +17,6 @@ import java.util.Objects;
 @Component
 public class GetScriptStructureCapability extends AbstractProjectReadCapability {
 
-    private static final String INPUT_SCHEMA = """
-            {"type":"object","properties":{},"additionalProperties":false}
-            """;
     private final ProjectScriptRepository scriptRepository;
     private final ProjectScriptChapterRepository chapterRepository;
     private final CapabilityDescriptor descriptor;
@@ -33,11 +29,10 @@ public class GetScriptStructureCapability extends AbstractProjectReadCapability 
         super(projectRepository, objectMapper);
         this.scriptRepository = scriptRepository;
         this.chapterRepository = chapterRepository;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(
                 objectMapper,
                 CapabilityName.GET_SCRIPT_STRUCTURE,
                 "读取当前项目的剧本标题、简介、解析状态和章节目录，不返回完整章节正文。",
-                INPUT_SCHEMA,
                 1
         );
     }

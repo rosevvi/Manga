@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createManualRun } from '@/api/creativeRunApi'
 import { listImageGenerationOptions, listVideoGenerationOptions } from '@/api/generationApi'
+import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { DEFAULT_VIDEO_SETTINGS, IMAGE_PROMPT_MAX_LENGTH, IMAGE_SIZES, VIDEO_SECONDS_RANGE } from '@/constants/generation'
+import PromptDraftControl from './PromptDraftControl'
 import WorkspaceSelect from './WorkspaceSelect'
 import { openCreativeTask } from './creativeTaskEvents'
 import { imageProposalInstruction } from './changeSetPreview'
@@ -193,16 +195,43 @@ export default function ImageGenerationPanel({
         )}
 
         {promptOverride === undefined && (
-          <div className="space-y-1.5">
-            <Label>提示词</Label>
-            <Textarea
-              required
-              rows={3}
-              maxLength={IMAGE_PROMPT_MAX_LENGTH}
-              value={localPrompt}
-              onChange={(event) => setLocalPrompt(event.target.value)}
-            />
-          </div>
+          <PromptDraftControl
+            key={`shot-image-prompt:${shotId}:${video}`}
+            accessToken={accessToken}
+            projectId={projectId}
+            request={
+              !video && shotId
+                ? { field: PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT, shotId: Number(shotId) }
+                : null
+            }
+            label="提示词"
+            value={localPrompt}
+            disabled={busy}
+            bilingual={!video}
+            field={video ? PROMPT_DRAFT_FIELD.VIDEO_PROMPT : PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT}
+            onApply={(candidate) => setLocalPrompt(candidate)}
+          >
+            {(trigger, feedback, binding) => (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <Label>提示词</Label>
+                  {trigger}
+                  <small className="ml-auto text-[11px] tabular-nums text-zinc-500">
+                    {binding.value.length} / {IMAGE_PROMPT_MAX_LENGTH}
+                  </small>
+                </div>
+                <Textarea
+                  required
+                  rows={4}
+                  maxLength={IMAGE_PROMPT_MAX_LENGTH}
+                  disabled={busy || binding.translating}
+                  value={binding.value}
+                  onChange={(event) => binding.onChange(event.target.value)}
+                />
+                {feedback}
+              </div>
+            )}
+          </PromptDraftControl>
         )}
 
         <div className="space-y-1 text-[11px] text-zinc-500">

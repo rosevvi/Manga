@@ -20,11 +20,6 @@ import java.util.List;
 public class ListProjectAssetsCapability extends AbstractProjectReadCapability {
     private static final int DEFAULT_PAGE_SIZE = 12;
     private static final int MAX_PAGE_SIZE = 30;
-    private static final String SCHEMA = """
-            {"type":"object","additionalProperties":false,"properties":{
-              "chapterId":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},
-              "limit":{"type":"integer","minimum":1,"maximum":%d}}}
-            """.formatted(MAX_PAGE_SIZE);
 
     private final ProjectAssetService assets;
     private final ChangeSetCodec codec;
@@ -36,9 +31,8 @@ public class ListProjectAssetsCapability extends AbstractProjectReadCapability {
         super(projects, mapper);
         this.assets = assets;
         this.codec = codec;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(mapper, CapabilityName.LIST_PROJECT_ASSETS,
-                "读取当前项目角色、场景和道具的 ID、类别和名称。提供 chapterId 时返回本章关联的资产资料、图片项和产物 ID。nextOffset 非空时继续分页。",
-                SCHEMA, 1);
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(mapper, CapabilityName.LIST_PROJECT_ASSETS,
+                "读取当前项目角色、场景和道具的 ID、类别和名称。提供 chapterId 时返回本章关联的资产资料、图片项和产物 ID。nextOffset 非空时继续分页。", 1);
     }
 
     @Override

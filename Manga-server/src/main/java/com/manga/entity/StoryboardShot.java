@@ -54,6 +54,8 @@ public class StoryboardShot {
     private String notes;
     /** 自定义视频提示词，null 表示沿用镜头画面内容或标题。 */
     private String videoPrompt;
+    /** 自定义视频提示词对应的中文译文，用于页面双语预览与编辑。 */
+    private String videoPromptZh;
     /** 分镜镜头状态。 */
     private StoryboardShotStatus status;
     /** 创建时间。 */

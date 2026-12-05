@@ -1,7 +1,7 @@
 package com.manga.common.constant;
 
 /**
- * 统一维护应用异步执行器的 Bean 名称。
+ * 统一维护应用异步执行器的 Bean 名称与线程前缀。
  */
 public final class AsyncConstants {
 
@@ -11,6 +11,10 @@ public final class AsyncConstants {
     public static final String MANGA_CREATIVE_TASK_EXECUTOR = "mangaCreativeTaskExecutor";
     /** 创作执行线程的可检索名称前缀。 */
     public static final String CREATIVE_THREAD_PREFIX = "manga-creative-";
+    /** 提示词草稿与互译任务使用的隔离有界线程池，防止主助手同步等待草稿时引发同池饥饿。 */
+    public static final String MANGA_PROMPT_DRAFT_TASK_EXECUTOR = "mangaPromptDraftTaskExecutor";
+    /** 提示词草稿执行线程的可检索名称前缀。 */
+    public static final String PROMPT_DRAFT_THREAD_PREFIX = "manga-prompt-draft-";
     /** 外部媒体长请求使用的隔离线程池。 */
     public static final String MANGA_GENERATION_TASK_EXECUTOR = "mangaGenerationTaskExecutor";
     /** 媒体 worker 的可检索线程名称前缀。 */

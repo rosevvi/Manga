@@ -1,0 +1,17 @@
+{"type":"object","additionalProperties":false,"required":["action"],"properties":{
+  "action":{"type":"string","enum":["UPDATE_PROJECT_METADATA","SET_WORKFLOW_STAGE","UPDATE_STORYBOARD_SHOT","DELETE_STORYBOARD_SHOT","REORDER_STORYBOARD_SHOTS","DELETE_SCRIPT_CHAPTER","ADOPT_GENERATED_IMAGE"]},
+  "metadata":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+    "name":{"type":"string"},"description":{"type":"string"},"genre":{"type":"string"},
+    "aspectRatio":{"type":"string"},"visibilityScope":{"type":"string","enum":["PUBLIC","PRIVATE","TEAM"]},
+    "status":{"type":"string","enum":["DRAFT","IN_PROGRESS","COMPLETED","ARCHIVED"]},"artStyle":{"type":"string"},
+    "artStyleDescription":{"type":"string"},"artStyleImagePrompt":{"type":"string"}}},
+  "workflowStage":{"type":"string","enum":["SCRIPT","STORYBOARD","ASSETS","GENERATION","EXPORT"]},"chapterId":{"type":"integer","minimum":1},
+  "shotId":{"type":"integer","minimum":1},
+  "shot":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
+    "chapterId":{"type":"integer","minimum":1},"detachChapter":{"type":"boolean"},
+    "title":{"type":"string"},"sceneName":{"type":"string"},"shotType":{"type":"string"},
+    "cameraMovement":{"type":"string"},"durationSeconds":{"type":"integer","minimum":0,"maximum":3600},
+    "content":{"type":"string"},"dialogue":{"type":"string"},"soundEffect":{"type":"string"},
+    "notes":{"type":"string"},"status":{"type":"string","enum":["DRAFT","READY","COMPLETED"]},"videoPrompt":{"type":"string"}}},
+  "shotIds":{"type":"array","minItems":1,"maxItems":2000,"items":{"type":"integer","minimum":1}},
+  "jobId":{"type":"string","minLength":1,"maxLength":36}}}

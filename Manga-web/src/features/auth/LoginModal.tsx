@@ -37,6 +37,7 @@ interface Credentials {
 }
 
 interface LoginModalProps {
+  notice?: string
   onClose: () => void
   onAuthenticated: (authResponse: AuthResponse) => void
 }
@@ -44,7 +45,7 @@ interface LoginModalProps {
 const EMPTY_CREDENTIALS: Credentials = { username: '', password: '' }
 
 /** 提供账号密码、微信公众号和游客登录方式的弹窗（TS + Tailwind + shadcn/ui + TanStack Query）。 */
-export default function LoginModal({ onClose, onAuthenticated }: LoginModalProps) {
+export default function LoginModal({ notice, onClose, onAuthenticated }: LoginModalProps) {
   const { t } = useTranslation()
   const [view, setView] = useState<LoginView>('password')
   const [credentials, setCredentials] = useState<Credentials>(EMPTY_CREDENTIALS)
@@ -176,6 +177,15 @@ export default function LoginModal({ onClose, onAuthenticated }: LoginModalProps
             {t(view === 'wechat' ? 'login.wechatIntro' : 'login.intro')}
           </DialogDescription>
         </div>
+
+        {notice && (
+          <p
+            role="status"
+            className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-center text-xs text-amber-200"
+          >
+            {notice}
+          </p>
+        )}
 
         {view === 'password' ? (
           <div className="mt-1 space-y-4">

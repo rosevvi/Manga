@@ -21,6 +21,8 @@ public class RedisKeyFactory {
     private static final String CREATIVE_RUN_EVENT_CHANNEL = "%s:creative:run:%s:events";
     /** Agent 状态会话串行闸门键模板。 */
     private static final String CREATIVE_AGENT_SESSION_GATE_KEY = "%s:creative:agent-session:%s:gate";
+    /** 按 Java 实现版本存放已发布工具 Schema 的 Hash 键模板。 */
+    private static final String CREATIVE_CAPABILITY_SCHEMA_KEY = "%s:creative:capability-schema:%s:v%d";
 
     private final MangaRedisProperties properties;
 
@@ -47,5 +49,10 @@ public class RedisKeyFactory {
     /** 生成指定 Agent 状态会话的串行闸门键。 */
     public String creativeAgentSessionGate(String stateSessionId) {
         return CREATIVE_AGENT_SESSION_GATE_KEY.formatted(properties.keyPrefix(), stateSessionId);
+    }
+
+    /** 生成工具 Schema 的发布与历史快照键。 */
+    public String creativeCapabilitySchema(String capabilityCode, long implementationVersion) {
+        return CREATIVE_CAPABILITY_SCHEMA_KEY.formatted(properties.keyPrefix(), capabilityCode, implementationVersion);
     }
 }

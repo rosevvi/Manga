@@ -1,0 +1,26 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "jobId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36
+        },
+        "beforeId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "shotId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "mediaType": {
+            "type": "string",
+            "enum": [
+                "IMAGE",
+                "VIDEO"
+            ]
+        }
+    }
+}

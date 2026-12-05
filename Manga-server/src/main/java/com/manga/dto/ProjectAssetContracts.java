@@ -16,9 +16,14 @@ import java.util.List;
 public final class ProjectAssetContracts {
     private ProjectAssetContracts() {}
 
+    /** 单张资产图片项最多引用的同资产参考图数量。 */
     public static final int MAX_REFERENCES = 16;
-    public static final int IMAGE_PROMPT_MAX_LENGTH = 500;
-    public static final int IMAGE_NEGATIVE_PROMPT_MAX_LENGTH = 300;
+    /** 资产图片正向提示词最大字符数。 */
+    public static final int IMAGE_PROMPT_MAX_LENGTH = 4000;
+    /** 资产图片负向约束提示词最大字符数。 */
+    public static final int IMAGE_NEGATIVE_PROMPT_MAX_LENGTH = 1000;
+    /** 生图合并正向与负向提示词时使用的英文分隔前缀。 */
+    public static final String NEGATIVE_PROMPT_JOIN_PREFIX = "\n\nStrictly avoid: ";
 
     public record Fields(
             @NotBlank @Size(max = 120) String displayName,
@@ -39,12 +44,50 @@ public final class ProjectAssetContracts {
 
     public record CreateAsset(@NotNull ProjectAssetKind assetKind, @Positive Long chapterId, @Valid @NotNull Fields fields) {}
 
+    /** 保存或更新资产图片项及其双语提示词、模型配置与参考图关系的请求契约。 */
     public record SaveVisual(
-            @NotNull AssetVisualKind visualKind, @Size(max = 120) String displayName,
-            @Size(max = IMAGE_PROMPT_MAX_LENGTH) String prompt, @Size(max = IMAGE_NEGATIVE_PROMPT_MAX_LENGTH) String negativePrompt,
-            @Positive Integer imageWidth, @Positive Integer imageHeight,
-            GenerationProviderKey provider, @Positive Long modelConfigId, @Size(max = 100) String modelName,
-            @Size(max = MAX_REFERENCES) List<@NotNull @Positive Long> referenceVisualIds) {}
+            /** 资产图片视觉类型（如 FRONT / SIDE / TURNAROUND / SCENE_DESIGN / PROP_DESIGN）。 */
+            @NotNull AssetVisualKind visualKind,
+            /** 图片展示名称；留空时服务端默认回填视觉类型的中文名称。 */
+            @Size(max = 120) String displayName,
+            /** 资产图片正向生成提示词（纯英文主源，实际提交给生图模型）。 */
+            @Size(max = IMAGE_PROMPT_MAX_LENGTH) String prompt,
+            /** 资产图片负向约束提示词（纯英文主源，与正向提示词拼接后提交给生图模型）。 */
+            @Size(max = IMAGE_NEGATIVE_PROMPT_MAX_LENGTH) String negativePrompt,
+            /** 目标输出宽度（像素）。 */
+            @Positive Integer imageWidth,
+            /** 目标输出高度（像素）。 */
+            @Positive Integer imageHeight,
+            /** 生图供应商标识。 */
+            GenerationProviderKey provider,
+            /** 关联的用户 AI 模型配置主键。 */
+            @Positive Long modelConfigId,
+            /** 目标生图模型编码。 */
+            @Size(max = 100) String modelName,
+            /** 有序的同资产参考图主键列表。 */
+            @Size(max = MAX_REFERENCES) List<@NotNull @Positive Long> referenceVisualIds,
+            /**
+             * 与 {@link #prompt()} 配对的简体中文译文，仅用于前端双语查看与编辑，不直接发给生图模型。
+             * 更新语义：省略（{@code null}）时，若英文 {@link #prompt()} 未变则保留库中既有中文译文，若英文已变更则自动清空旧译文防止错配；
+             * 显式传入空字符串（{@code ""} 或纯空白）表示主动清空已保存的中文译文；传入非空文本则覆写保存。
+             */
+            @Size(max = IMAGE_PROMPT_MAX_LENGTH) String promptZh,
+            /**
+             * 与 {@link #negativePrompt()} 配对的简体中文译文，仅用于前端双语查看与编辑，不直接发给生图模型。
+             * 更新语义：省略（{@code null}）时，若英文 {@link #negativePrompt()} 未变则保留库中既有中文译文，若英文已变更则自动清空旧译文防止错配；
+             * 显式传入空字符串（{@code ""} 或纯空白）表示主动清空已保存的中文译文；传入非空文本则覆写保存。
+             */
+            @Size(max = IMAGE_NEGATIVE_PROMPT_MAX_LENGTH) String negativePromptZh) {
+
+        /** 兼容未携带中文译文字段的旧构造调用。 */
+        public SaveVisual(
+                AssetVisualKind visualKind, String displayName, String prompt, String negativePrompt,
+                Integer imageWidth, Integer imageHeight, GenerationProviderKey provider, Long modelConfigId,
+                String modelName, List<Long> referenceVisualIds) {
+            this(visualKind, displayName, prompt, negativePrompt, imageWidth, imageHeight,
+                    provider, modelConfigId, modelName, referenceVisualIds, null, null);
+        }
+    }
 
     public record AssetSummary(long id, ProjectAssetKind assetKind, String displayName) {}
 
@@ -53,8 +96,51 @@ public final class ProjectAssetContracts {
 
     public record Asset(long id, ProjectAssetKind assetKind, Fields fields, Long primaryVisualId, List<Visual> visuals) {}
 
-    public record Visual(long id, AssetVisualKind visualKind, String displayName, String prompt, String negativePrompt,
-                         Integer imageWidth, Integer imageHeight, GenerationProviderKey provider, Long modelConfigId,
-                         String modelName, List<Long> referenceVisualIds, Long currentArtifactId,
-                         String previewUrl, LocalDateTime generatedAt, boolean busy) {}
+    /** 对外返回的资产图片项完整视图，包含英文主提示词及其持久化中文译文。 */
+    public record Visual(
+            /** 资产图片项主键。 */
+            long id,
+            /** 资产图片视觉类型。 */
+            AssetVisualKind visualKind,
+            /** 图片展示名称。 */
+            String displayName,
+            /** 资产图片正向生成提示词（英文主源，实际生图使用）。 */
+            String prompt,
+            /** 资产图片负向约束提示词（英文主源，实际生图使用）。 */
+            String negativePrompt,
+            /** 目标输出宽度（像素）。 */
+            Integer imageWidth,
+            /** 目标输出高度（像素）。 */
+            Integer imageHeight,
+            /** 生图供应商标识。 */
+            GenerationProviderKey provider,
+            /** 关联的用户 AI 模型配置主键。 */
+            Long modelConfigId,
+            /** 目标生图模型编码。 */
+            String modelName,
+            /** 有序的同资产参考图主键列表。 */
+            List<Long> referenceVisualIds,
+            /** 当前已发布图片产物主键。 */
+            Long currentArtifactId,
+            /** 当前产物的短期签名预览地址。 */
+            String previewUrl,
+            /** 当前产物的生成时间。 */
+            LocalDateTime generatedAt,
+            /** 当前图片项是否存在进行中的生成任务。 */
+            boolean busy,
+            /** 与 {@link #prompt()} 配对持久化的简体中文译文，为 {@code null} 表示尚未生成或已随英文修改清空。 */
+            String promptZh,
+            /** 与 {@link #negativePrompt()} 配对持久化的简体中文译文，为 {@code null} 表示尚未生成或已随英文修改清空。 */
+            String negativePromptZh) {
+
+        /** 兼容未携带中文译文字段的旧构造调用。 */
+        public Visual(long id, AssetVisualKind visualKind, String displayName, String prompt, String negativePrompt,
+                      Integer imageWidth, Integer imageHeight, GenerationProviderKey provider, Long modelConfigId,
+                      String modelName, List<Long> referenceVisualIds, Long currentArtifactId,
+                      String previewUrl, LocalDateTime generatedAt, boolean busy) {
+            this(id, visualKind, displayName, prompt, negativePrompt, imageWidth, imageHeight, provider,
+                    modelConfigId, modelName, referenceVisualIds, currentArtifactId, previewUrl, generatedAt, busy,
+                    null, null);
+        }
+    }
 }

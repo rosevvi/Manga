@@ -7,6 +7,7 @@ import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProxyType;
 import com.manga.common.enums.ModelCallTimeout;
+import com.manga.common.enums.ModelWebSearchMode;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -40,6 +41,8 @@ public class AiProviderConfig {
     private AiModelType modelType;
     /** 文本模型单次调用总时限。 */
     private ModelCallTimeout callTimeout;
+    /** 文本模型联网搜索模式。 */
+    private ModelWebSearchMode webSearchMode;
     /** AES-GCM 加密后的 API Key 密文。 */
     @ToString.Exclude
     private String apiKeyCiphertext;

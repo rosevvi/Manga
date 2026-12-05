@@ -7,6 +7,11 @@ export type AiCallTimeout =
   | 'MINUTES_60'
   | 'HOURS_2'
   | 'UNLIMITED'
+export type AiWebSearchMode =
+  | 'DISABLED'
+  | 'AUTO'
+  | 'OPENAI_WEB_SEARCH_OPTIONS'
+  | 'ENABLE_SEARCH_FLAG'
 
 export interface AiProviderOption {
   value: string
@@ -34,6 +39,7 @@ export interface AiProviderConfig {
   defaultModel?: string | null
   modelType?: AiCapability
   callTimeout?: AiCallTimeout | null
+  webSearchMode?: AiWebSearchMode | null
   hasApiKey?: boolean
   apiKeyHint?: string | null
   apiKeyRequired?: boolean
@@ -53,6 +59,7 @@ export interface AiProviderConfigPayload {
   providerType: string
   modelType: AiCapability
   callTimeout?: AiCallTimeout | null
+  webSearchMode?: AiWebSearchMode | null
   baseUrl: string
   defaultModel: string
   apiKey: string

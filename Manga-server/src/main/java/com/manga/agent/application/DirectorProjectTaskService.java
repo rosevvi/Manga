@@ -11,7 +11,9 @@ import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.execution.AgentStepResult;
 import com.manga.agent.generation.VideoGenerationChange;
+import com.manga.agent.prompt.PromptDraftConstants;
 import com.manga.agent.prompt.PromptDraftRequest;
+import com.manga.agent.prompt.PromptDraftRequest.ImageDraft;
 import com.manga.agent.prompt.PromptDraftService;
 import com.manga.common.exception.BusinessException;
 import com.manga.entity.CreativeRun;
@@ -27,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -34,8 +38,12 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class DirectorProjectTaskService {
+    /** 助手任务幂等请求前缀。 */
     private static final String REQUEST_PREFIX = "assistant-task-";
+    /** 任务结果摘要允许返回的最大字符数。 */
     private static final int MAX_REPORT_CHARS = 4_000;
+    /** 同步等待提示词草稿完成时为外层主助手保留的截止安全缓冲时长。 */
+    private static final Duration DEADLINE_SAFETY_MARGIN = Duration.ofSeconds(2);
     private final CreativeRunRepository runs;
     private final CreativeStepRepository steps;
     private final ChangeSetCodec codec;
@@ -54,7 +62,7 @@ public class DirectorProjectTaskService {
         return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task);
     }
 
-    /** 在根助手当前项目中为已保存素材创建只读草稿。 */
+    /** 恢复首版工具调用时保留已受理子任务的原幂等标识。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public PromptDraftService.Result startPromptDraft(PromptDraftRequest.Field field, Long chapterId, Long assetId,
             Long visualId, Long shotId, AgentRuntimeContext context) {
@@ -63,6 +71,87 @@ public class DirectorProjectTaskService {
         String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes(source.getBytes(StandardCharsets.UTF_8));
         return promptDrafts.start(run.getProjectId(), run.getUserId(),
                 new PromptDraftRequest(requestId, field, chapterId, assetId, visualId, shotId, null, null));
+    }
+
+    /**
+     * 在根助手当前项目中为已有或新建的资产图片项/镜头受理单字段提示词草稿。
+     *
+     * @param command 主助手传入的结构化起草指令（支持新建设定图直接传 {@code visualKind} 及即时微调说明）
+     * @param context 当前主助手运行上下文
+     * @return 已受理或幂等重放的任务快照
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PromptDraftService.Result startPromptDraft(DirectorPromptDraftCommand command, AgentRuntimeContext context) {
+        var run = requireDirector(context);
+        ImageDraft imageDraft = buildImageDraft(command);
+        String source = "%s:prompt:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s".formatted(
+                run.getRunId(),
+                command.field(),
+                command.chapterId(),
+                command.assetId(),
+                command.visualId(),
+                command.visualKind(),
+                command.referenceVisualIds(),
+                command.width(),
+                command.height(),
+                command.shotId(),
+                command.userInstruction());
+        String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes(source.getBytes(StandardCharsets.UTF_8));
+        return promptDrafts.start(run.getProjectId(), run.getUserId(), new PromptDraftRequest(
+                requestId,
+                command.field(),
+                command.chapterId(),
+                command.assetId(),
+                command.visualId(),
+                command.shotId(),
+                imageDraft,
+                null,
+                command.userInstruction()));
+    }
+
+    /**
+     * 在外层事务提交后有界同步等待提示词草稿完成，使主助手在同一轮工具调用中直接获得英文提示词。
+     *
+     * @param accepted 已受理的提示词草稿结果
+     * @param context 主助手当前运行上下文
+     * @return 终态结果或超时前的最新任务快照
+     */
+    public PromptDraftService.Result awaitPromptDraft(PromptDraftService.Result accepted, AgentRuntimeContext context) {
+        if (accepted == null || accepted.status().isTerminal() || context.projectId() == null) {
+            return accepted;
+        }
+        Duration maxWait = computeSyncWaitBudget(context.deadline());
+        if (maxWait.isZero() || maxWait.isNegative()) {
+            return accepted;
+        }
+        return promptDrafts.awaitResult(context.projectId(), context.userId(), accepted.runId(), maxWait);
+    }
+
+    /** 根据主助手步骤截止时间与工具等待上限计算安全的同步等待预算。 */
+    private static Duration computeSyncWaitBudget(Instant stepDeadline) {
+        Duration configured = PromptDraftConstants.DIRECTOR_SYNC_WAIT_TIMEOUT;
+        if (stepDeadline == null) {
+            return configured;
+        }
+        Duration remaining = Duration.between(Instant.now(), stepDeadline).minus(DEADLINE_SAFETY_MARGIN);
+        if (remaining.isZero() || remaining.isNegative()) {
+            return Duration.ZERO;
+        }
+        return remaining.compareTo(configured) < 0 ? remaining : configured;
+    }
+
+    /** 当主助手为未保存的新图片项指定 {@code visualKind} 时构造图片草稿参数。 */
+    private static ImageDraft buildImageDraft(DirectorPromptDraftCommand command) {
+        if (!command.field().isImage() || command.visualKind() == null) {
+            return null;
+        }
+        return new ImageDraft(
+                command.visualKind(),
+                null,
+                null,
+                command.referenceVisualIds(),
+                command.width(),
+                command.height());
     }
 
     /** 审批成功后受理资产任务，同章已有在途任务时返回原任务。 */

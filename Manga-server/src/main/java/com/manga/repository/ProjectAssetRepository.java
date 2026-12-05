@@ -2,6 +2,8 @@ package com.manga.repository;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
+import com.manga.agent.domain.SystemActor;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.AssetVisualReference;
 import com.manga.entity.CreativeArtifact;
@@ -14,9 +16,11 @@ import com.manga.mapper.ProjectAssetMapper;
 import com.manga.mapper.ScriptChapterAssetRefMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
+import org.springframework.util.StringUtils;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /** 批量读取资产、图片项和引用，所有领域写入由服务统一控制。 */
@@ -95,6 +99,34 @@ public class ProjectAssetRepository {
     public void publishVisual(long visualId, long artifactId, String actor) {
         visuals.update(null, Wrappers.<AssetVisual>lambdaUpdate().eq(AssetVisual::getId, visualId)
                 .set(AssetVisual::getCurrentArtifactId, artifactId).set(AssetVisual::getUpdatedBy, actor));
+    }
+
+    /** 在调用方事务中锁定图片项并条件回填正向译文。 */
+    public int backfillVisualPromptZh(long visualId, String expectedPrompt, String promptZh) {
+        return backfillVisualTranslation(visualId, expectedPrompt, promptZh, AssetVisual::getPrompt, AssetVisual::getPromptZh);
+    }
+
+    /** 在调用方事务中锁定图片项并条件回填负向译文。 */
+    public int backfillVisualNegativePromptZh(long visualId, String expectedNegativePrompt, String negativePromptZh) {
+        return backfillVisualTranslation(visualId, expectedNegativePrompt, negativePromptZh,
+                AssetVisual::getNegativePrompt, AssetVisual::getNegativePromptZh);
+    }
+
+    /** 锁内逐字符比较去除首尾空白后的原稿，保留并发保存的译文及后台写入审计。 */
+    private int backfillVisualTranslation(long visualId, String expectedEnglish, String translatedChinese,
+            SFunction<AssetVisual, String> source, SFunction<AssetVisual, String> translation) {
+        AssetVisual visual = visuals.lock(visualId);
+        if (visual == null || StringUtils.hasText(translation.apply(visual))) {
+            return 0;
+        }
+        String english = source.apply(visual);
+        if (english == null || !Objects.equals(english.strip(), expectedEnglish)) {
+            return 0;
+        }
+        return visuals.update(null, Wrappers.<AssetVisual>lambdaUpdate()
+                .eq(AssetVisual::getId, visualId)
+                .set(translation, translatedChinese)
+                .set(AssetVisual::getUpdatedBy, SystemActor.STEP_EXECUTION.code()));
     }
 
     public List<AssetVisualReference> findReferences(Collection<Long> visualIds) {

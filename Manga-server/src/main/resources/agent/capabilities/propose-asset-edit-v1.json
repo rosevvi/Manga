@@ -1,0 +1,20 @@
+{"type":"object","additionalProperties":false,"required":["action"],"properties":{
+  "action":{"type":"string","enum":["CREATE_ASSET","UPDATE_ASSET","ATTACH_ASSET","DETACH_ASSET","SAVE_VISUAL","SET_PRIMARY_VISUAL","ADOPT_SHOT_IMAGE"]},
+  "assetId":{"type":"integer","minimum":1},"chapterId":{"type":"integer","minimum":1},
+  "assetKind":{"type":"string","enum":["CHARACTER","SCENE","PROP"]},
+  "fields":{"type":"object","additionalProperties":false,"properties":{
+    "displayName":{"type":"string","maxLength":120},"overview":{"type":"string","maxLength":2000},
+    "roleLabel":{"type":"string","maxLength":40},"identityDescription":{"type":"string","maxLength":300},
+    "ageGroup":{"type":"string","maxLength":40},"appearanceDescription":{"type":"string","maxLength":800},
+    "costumeDescription":{"type":"string","maxLength":800},"locationDescription":{"type":"string","maxLength":300},
+    "environmentDescription":{"type":"string","maxLength":800},"lightingDescription":{"type":"string","maxLength":300},
+    "materialDescription":{"type":"string","maxLength":300}}},
+  "visualId":{"type":"integer","minimum":1},
+  "visual":{"type":"object","additionalProperties":false,"required":["visualKind"],"properties":{
+    "visualKind":{"type":"string","enum":["FRONT","SIDE","BACK","TURNAROUND","EXPRESSIONS","STATE","CONTEXT","SCENE_DESIGN","PROP_DESIGN"]},"displayName":{"type":"string","maxLength":120},
+    "prompt":{"type":"string","maxLength":500},"negativePrompt":{"type":"string","maxLength":300},
+    "imageWidth":{"type":"integer","minimum":1},"imageHeight":{"type":"integer","minimum":1},
+    "provider":{"type":"string","enum":["FAKE","OPENAI","AGNES"]},"modelConfigId":{"type":"integer","minimum":1},
+    "modelName":{"type":"string","maxLength":100},
+    "referenceVisualIds":{"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"integer","minimum":1}}}},
+  "shotId":{"type":"integer","minimum":1},"artifactId":{"type":"integer","minimum":1}}}

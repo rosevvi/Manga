@@ -61,7 +61,7 @@ export default function LandingPage() {
   const navigate = useNavigate()
   const authSession = useAuthStore((state) => state.session)
   const setSession = useAuthStore((state) => state.setSession)
-  const clearSession = useAuthStore((state) => state.clearSession)
+  const logout = useAuthStore((state) => state.logout)
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
@@ -148,7 +148,7 @@ export default function LandingPage() {
                   <button
                     type="button"
                     aria-label={t('home.signOut')}
-                    onClick={() => clearSession()}
+                    onClick={() => logout()}
                     className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white"
                   >
                     <LogOut size={13} />
@@ -194,7 +194,7 @@ export default function LandingPage() {
                   <Button className="flex-1" onClick={() => navigateToPath(APP_ROUTE.CONSOLE)}>
                     {t('home.console')}
                   </Button>
-                  <Button variant="secondary" onClick={() => clearSession()}>
+                  <Button variant="secondary" onClick={() => logout()}>
                     {t('home.signOut')}
                   </Button>
                 </>

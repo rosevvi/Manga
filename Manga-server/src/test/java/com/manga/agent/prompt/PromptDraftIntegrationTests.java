@@ -1,5 +1,7 @@
 package com.manga.agent.prompt;
 
+import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
+
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.harness.MangaAgentInvoker;
@@ -19,6 +21,7 @@ import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -40,6 +43,7 @@ import static org.mockito.Mockito.when;
 /** 覆盖表单草稿经过真实受理、调度和结果读取的链路。 */
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:prompt_draft;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE")
 @ActiveProfiles("test")
+@Import(InMemoryCapabilitySchemaStore.class)
 class PromptDraftIntegrationTests {
     private static final long USER = 1;
     private static final String ACTOR = "test:prompt-draft";
@@ -104,6 +108,87 @@ class PromptDraftIntegrationTests {
                 List.of(otherFront), 1536, 1024);
         assertThatThrownBy(() -> drafts.start(project, USER, imageRequest(character, wrongReference)))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void frontImageDraftResolvesArtStylePresetEnforcesWhiteBackgroundAndSupportsLongEnglishPrompts() {
+        long project = projectWithPresetStyle("玄鉴仙族", "家族修仙群像古风世界观", "anime_cn", "16:9");
+        long character = character(project, "李通崖");
+        configureModel();
+        var instruction = new AtomicReference<String>();
+        String longEnglishPrompt = "Official anime character design reference sheet, full-body front view, "
+                + "pure solid seamless white background (#FFFFFF). " + "Detailed layered robe texture. ".repeat(35);
+        when(model.invoke(any(), any(), any())).thenAnswer(call -> {
+            instruction.set(call.getArgument(2));
+            return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block",
+                    "{\"value\":\"" + longEnglishPrompt + "\"}"));
+        });
+
+        var draft = new PromptDraftRequest.ImageDraft(AssetVisualKind.FRONT, "", "", List.of(), 1024, 1536);
+        var request = new PromptDraftRequest(UUID.randomUUID().toString(), PromptDraftRequest.Field.IMAGE_PROMPT,
+                null, character, null, null, draft, null, "Add a subtle scar above his left eyebrow");
+        var result = complete(project, drafts.start(project, USER, request));
+
+        assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
+        assertThat(result.value()).hasSizeGreaterThan(500).isEqualTo(longEnglishPrompt.strip());
+        assertThat(instruction.get())
+                .contains("PURE ENGLISH", "#FFFFFF", "Modern Chinese animation style",
+                        "家族修仙群像古风世界观", "Add a subtle scar above his left eyebrow");
+    }
+
+    @Test
+    void sideImageDraftAutoFallsBackToPrimaryAnchorVisualWhenNoManualReferenceSelected() {
+        long project = project();
+        long character = character(project, "李项平");
+        long primaryFront = front(character, "Tall young cultivator in muted indigo linen robe with bronze belt");
+        db.update("UPDATE manga_project_asset SET primary_visual_id=? WHERE id=?", primaryFront, character);
+        configureModel();
+        var instruction = new AtomicReference<String>();
+        when(model.invoke(any(), any(), any())).thenAnswer(call -> {
+            instruction.set(call.getArgument(2));
+            return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block",
+                    "{\"value\":\"Official character design reference sheet, full-body 90-degree side profile view.\"}"));
+        });
+
+        var sideDraft = new PromptDraftRequest.ImageDraft(AssetVisualKind.SIDE, "", "", List.of(), 1024, 1536);
+        var result = complete(project, drafts.start(project, USER, imageRequest(character, sideDraft)));
+
+        assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
+        assertThat(instruction.get())
+                .contains("90-degree side profile view", "Tall young cultivator in muted indigo linen robe with bronze belt");
+    }
+
+    @Test
+    void translatesEnglishPromptToChineseAndBackToEnglish() {
+        long project = project();
+        configureModel();
+        var instruction = new AtomicReference<String>();
+        when(model.invoke(any(), any(), any())).thenAnswer(call -> {
+            instruction.set(call.getArgument(2));
+            return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block",
+                    "{\"value\":\"官方动画角色正面全身设定图，纯白无影底（#FFFFFF）。\"}"));
+        });
+
+        var translateRequest = new PromptTranslateRequest(
+                UUID.randomUUID().toString(),
+                PromptDraftRequest.Field.IMAGE_PROMPT,
+                "Official anime character design reference sheet, pure solid white background (#FFFFFF).",
+                PromptLanguage.EN,
+                PromptLanguage.ZH,
+                AssetVisualKind.FRONT);
+        var result = complete(project, drafts.startTranslation(project, USER, translateRequest));
+
+        assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
+        assertThat(result.value()).contains("纯白无影底");
+        assertThat(instruction.get()).contains("Simplified Chinese", "pureWhiteBackground=true");
+    }
+
+    private long projectWithPresetStyle(String title, String description, String artStyle, String aspectRatio) {
+        String name = title + "-" + UUID.randomUUID();
+        db.update(
+                "INSERT INTO manga_project(owner_user_id,name,description,art_style,aspect_ratio,created_by,updated_by) VALUES(?,?,?,?,?,?,?)",
+                USER, name, description, artStyle, aspectRatio, ACTOR, ACTOR);
+        return db.queryForObject("SELECT id FROM manga_project WHERE name=?", Long.class, name);
     }
 
     private void configureModel() {

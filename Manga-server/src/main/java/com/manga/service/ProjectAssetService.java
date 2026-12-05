@@ -7,6 +7,7 @@ import com.manga.agent.generation.ImageGenerationConfigService;
 import com.manga.common.enums.ProjectAssetError;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.common.exception.BusinessException;
+import com.manga.dto.ProjectAssetContracts;
 import com.manga.dto.ProjectAssetContracts.Asset;
 import com.manga.dto.ProjectAssetContracts.AssetSummary;
 import com.manga.dto.ProjectAssetContracts.CreateAsset;
@@ -177,11 +178,18 @@ public class ProjectAssetService {
         List<Long> refs = Objects.requireNonNullElse(request.referenceVisualIds(), List.of());
         validateReferences(visual, assetId, refs);
         String actor = CreativeActor.user(userId);
+        String nextPrompt = value(request.prompt());
+        String nextNegativePrompt = value(request.negativePrompt());
+        String nextPromptZh = resolveVisualTranslation(request.promptZh(), visual.getPromptZh(), visual.getPrompt(), nextPrompt, visualId != null);
+        String nextNegativePromptZh = resolveVisualTranslation(request.negativePromptZh(), visual.getNegativePromptZh(),
+                visual.getNegativePrompt(), nextNegativePrompt, visualId != null);
         visual.setProjectAssetId(assetId);
         visual.setVisualKind(request.visualKind());
         visual.setDisplayName(StringUtils.hasText(request.displayName()) ? request.displayName().trim() : request.visualKind().getDisplayName());
-        visual.setPrompt(value(request.prompt()));
-        visual.setNegativePrompt(value(request.negativePrompt()));
+        visual.setPrompt(nextPrompt);
+        visual.setPromptZh(nextPromptZh);
+        visual.setNegativePrompt(nextNegativePrompt);
+        visual.setNegativePromptZh(nextNegativePromptZh);
         visual.setImageWidth(request.imageWidth());
         visual.setImageHeight(request.imageHeight());
         visual.setProvider(request.provider());
@@ -354,7 +362,7 @@ public class ProjectAssetService {
         return new Visual(visual.getId(), visual.getVisualKind(), visual.getDisplayName(), visual.getPrompt(), visual.getNegativePrompt(),
                 visual.getImageWidth(), visual.getImageHeight(), visual.getProvider(), visual.getModelConfigId(), visual.getModelName(), refs,
                 visual.getCurrentArtifactId(), artifact == null ? null : storage.previewGeneratedMedia(artifact.getUrl()),
-                artifact == null ? null : artifact.getCreatedAt(), busy);
+                artifact == null ? null : artifact.getCreatedAt(), busy, visual.getPromptZh(), visual.getNegativePromptZh());
     }
 
     private Fields fields(ProjectAsset asset) {
@@ -380,12 +388,33 @@ public class ProjectAssetService {
         asset.setUpdatedBy(CreativeActor.user(userId));
     }
 
+    /** 组合正向提示词与精炼负向约束，提交给下游生图模型。 */
     private String positiveAndNegative(AssetVisual visual) {
         return StringUtils.hasText(visual.getNegativePrompt())
-                ? visual.getPrompt() + "\n\n避免出现：" + visual.getNegativePrompt() : visual.getPrompt();
+                ? visual.getPrompt() + ProjectAssetContracts.NEGATIVE_PROMPT_JOIN_PREFIX + visual.getNegativePrompt()
+                : visual.getPrompt();
     }
 
     private static String value(String text) { return text == null ? "" : text.trim(); }
+
+    /** 解析应落库的中文译文：显式传入优先，英文变更且未传入新译文时自动清空旧译文防止错配。 */
+    private static String resolveVisualTranslation(
+            String requestedZh,
+            String existingZh,
+            String existingEnglish,
+            String nextEnglish,
+            boolean updating) {
+        if (!StringUtils.hasText(nextEnglish)) {
+            return null;
+        }
+        if (requestedZh != null) {
+            return StringUtils.hasText(requestedZh) ? requestedZh.trim() : null;
+        }
+        if (updating && Objects.equals(value(existingEnglish), nextEnglish)) {
+            return existingZh;
+        }
+        return null;
+    }
 
     private static BusinessException notFound() { return new BusinessException(ProjectAssetError.NOT_FOUND, HttpStatus.NOT_FOUND); }
 }

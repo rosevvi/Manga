@@ -2,7 +2,8 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.manga.mapper.AssetVisualMapper">
     <select id="lock" resultType="com.manga.entity.AssetVisual">
-        SELECT id, project_asset_id, visual_kind, display_name, current_artifact_id, prompt, negative_prompt,
+        SELECT id, project_asset_id, visual_kind, display_name, current_artifact_id,
+               prompt, prompt_zh, negative_prompt, negative_prompt_zh,
                image_width, image_height, provider, model_config_id, model_name, created_at, updated_at, created_by, updated_by
         FROM manga_asset_visual WHERE id = #{id} FOR UPDATE
     </select>

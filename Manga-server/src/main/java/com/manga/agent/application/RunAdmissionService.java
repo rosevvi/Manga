@@ -25,6 +25,7 @@ import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.domain.CreativeWorkflowType;
 import com.manga.agent.event.CreativeEventSources;
 import com.manga.agent.event.RunAcceptedEventPayload;
+import com.manga.agent.event.StepCompletedEventPayload;
 import com.manga.agent.event.StepCreatedEventPayload;
 import com.manga.agent.execution.CreativeStepDispatcher;
 import com.manga.agent.profile.AgentOperationBinding;
@@ -127,6 +128,74 @@ public class RunAdmissionService {
         return admitInternal(command, blueprint);
     }
 
+    /**
+     * 为直接命中表内持久化译文的提示词请求登记已完结的只读运行记录：
+     * 不创建 Outbox、不派发线程池、不调用模型，同时保持 {@code requestId} 幂等与 {@code GET /{runId}} 查询语义完全一致。
+     *
+     * @param command 提示词草稿受理命令
+     * @param outputJson 序列化后的 {@code AgentStepResult} 输出内容
+     * @return 已持久化且处于 {@link CreativeRunStatus#COMPLETED} 状态的运行回执
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CreativeRunStartResult admitCompletedPromptDraft(StartCreativeRunCommand command, String outputJson) {
+        if (command.operationType() != CreativeOperationType.GENERATE_PROMPT_DRAFT
+                || command.permissionPolicy() != AgentPermissionPolicy.READ_ONLY
+                || Objects.isNull(command.projectId())
+                || !StringUtils.hasText(outputJson)) {
+            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
+        }
+        String requestFingerprint = requestFingerprint(command);
+        CreativeRun existing = runRepository.findByRequestId(command.userId(), command.requestId()).orElse(null);
+        if (Objects.nonNull(existing)) {
+            requireSameRequest(existing, requestFingerprint);
+            return toResult(existing);
+        }
+        projectService.requireAccessibleProject(command.projectId(), command.userId());
+        LocalDateTime now = LocalDateTime.now();
+        CreativeRun run = createRun(command, null, command.projectId(), requestFingerprint);
+        run.setStatus(CreativeRunStatus.COMPLETED);
+        run.setStartedAt(now);
+        run.setFinishedAt(now);
+        try {
+            runRepository.create(run);
+        } catch (DuplicateKeyException exception) {
+            throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
+        }
+        String actor = CreativeActor.user(command.userId());
+        CreativeStep rootStep = CreativeStep.builder()
+                .stepId(identifierGenerator.nextStepId())
+                .runId(run.getRunId())
+                .stepType(CreativeStepType.AGENT_INVOCATION)
+                .status(CreativeStepStatus.COMPLETED)
+                .delegationDepth(0)
+                .delegationRound(0)
+                .reservedEpoch(-1L)
+                .scheduleVersion(1L)
+                .ownerEpoch(0L)
+                .attemptNo(0)
+                .maxAttempts(ROOT_STEP_MAX_ATTEMPTS)
+                .inputJson(write(new CreativeStepInput(command.instruction(), command.operationType(), command.target())))
+                .outputJson(outputJson)
+                .startedAt(now)
+                .finishedAt(now)
+                .createdBy(actor)
+                .updatedBy(actor)
+                .build();
+        stepRepository.create(rootStep);
+        // 本事务已插入并持有 Run 行锁，终态和事件序号随缓存结果一起提交。
+        eventService.appendLocked(run, null, CreativeEventType.RUN_ACCEPTED, CreativeEventSources.RUNTIME, null,
+                new RunAcceptedEventPayload(command.requestId(), command.triggerSource(), command.operationType(), null));
+        eventService.appendLocked(run, rootStep.getStepId(), CreativeEventType.STEP_CREATED,
+                CreativeEventSources.RUNTIME, null,
+                new StepCreatedEventPayload(rootStep.getStepId(), rootStep.getStepType(), rootStep.getScheduleVersion()));
+        eventService.appendLocked(run, rootStep.getStepId(), CreativeEventType.STEP_COMPLETED,
+                CreativeEventSources.RUNTIME, null, new StepCompletedEventPayload(rootStep.getStepId(), rootStep.getOwnerEpoch()));
+        eventService.appendLocked(run, null, CreativeEventType.RUN_COMPLETED, CreativeEventSources.RUNTIME, null, null);
+        log.info("Cached prompt translation completed without model call runId={} stepId={} userId={} projectId={}",
+                run.getRunId(), rootStep.getStepId(), command.userId(), command.projectId());
+        return toResult(run);
+    }
+
     /** 两类入口共享一份事务实现，沙箱没有额外后台执行管道。 */
     private CreativeRunStartResult admitInternal(StartCreativeRunCommand command, CompiledAgentBlueprint sandbox) {
         String requestFingerprint = requestFingerprint(command);
@@ -188,7 +257,7 @@ public class RunAdmissionService {
                 CreativeEventSources.RUNTIME, null,
                 new StepCreatedEventPayload(rootStep.getStepId(), rootStep.getStepType(),
                         rootStep.getScheduleVersion()));
-        dispatchAfterCommit(rootStep);
+        dispatchAfterCommit(rootStep, command.operationType());
         log.info("Creative Run admitted runId={} rootStepId={} userId={} projectId={} triggerSource={} operationType={}",
                 run.getRunId(), rootStep.getStepId(), command.userId(), projectId,
                 command.triggerSource(), command.operationType());
@@ -304,10 +373,10 @@ public class RunAdmissionService {
         return new AgentStepConfiguration(compiled, identifierGenerator.nextStateSessionId());
     }
 
-    /** 注册事务提交回调，避免执行器读取到尚未提交的 Step。 */
-    private void dispatchAfterCommit(CreativeStep step) {
+    /** 注册事务提交回调，避免执行器读取到尚未提交的 Step，并按操作类型路由至隔离线程池。 */
+    private void dispatchAfterCommit(CreativeStep step, CreativeOperationType operationType) {
         Runnable dispatch = () -> {
-            try { stepDispatcher.dispatchAsync(step.getStepId(), step.getScheduleVersion()); }
+            try { stepDispatcher.dispatchAsync(step.getStepId(), step.getScheduleVersion(), operationType); }
             catch (RuntimeException failure) {
                 // 受理事实已经提交；线程池饱和不能把已创建的 Run 变成 HTTP 失败。
                 log.warn("Creative root dispatch deferred to outbox runId={} stepId={}", step.getRunId(), step.getStepId(), failure);

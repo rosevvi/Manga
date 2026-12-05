@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeRuntimeMessages;
+import org.springframework.core.io.ClassPathResource;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -23,6 +25,26 @@ public final class CapabilityContractSupport {
     private CapabilityContractSupport() {
     }
 
+    /** 从 classpath 版本化资源读取工具 Schema。 */
+    private static String readResource(String resourceName) {
+        try {
+            return new ClassPathResource("agent/capabilities/" + resourceName)
+                    .getContentAsString(StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            throw new IllegalStateException(
+                    CreativeRuntimeMessages.CAPABILITY_SCHEMA_UNAVAILABLE_TEMPLATE.formatted(resourceName), exception);
+        }
+    }
+
+    /** 计算随包 Schema 的指纹，工具 Bean 只保留资源引用。 */
+    public static CapabilityDescriptor readOnlyResourceDescriptor(
+            ObjectMapper mapper, CapabilityName name, String description, long implementationVersion) {
+        String resource = name.code().replace('_', '-') + "-v" + implementationVersion + ".json";
+        String fingerprint = sha256(schemaJson(mapper, parseSchema(mapper, readResource(resource))));
+        return new CapabilityDescriptor(name, description, () -> parseSchema(mapper, readResource(resource)),
+                fingerprint, true, true, AgentPermissionPolicy.READ_ONLY, implementationVersion);
+    }
+
     /** 从 JSON Schema 构建只读能力描述并计算稳定指纹。 */
     public static CapabilityDescriptor readOnlyDescriptor(
             ObjectMapper objectMapper,
@@ -30,21 +52,24 @@ public final class CapabilityContractSupport {
             String description,
             String schemaJson,
             long implementationVersion) {
+        JsonNode schema = parseSchema(objectMapper, schemaJson);
+        return new CapabilityDescriptor(name, description, schema, sha256(schemaJson(objectMapper, schema)),
+                true, true, AgentPermissionPolicy.READ_ONLY, implementationVersion);
+    }
+
+    /** 解析资源或 Redis 中保存的 Schema。 */
+    static JsonNode parseSchema(ObjectMapper mapper, String json) {
         try {
-            JsonNode schema = objectMapper.readTree(schemaJson);
-            ObjectMapper canonicalMapper = objectMapper.copy()
-                    .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
-            String canonicalJson = canonicalMapper.writeValueAsString(schema);
-            return new CapabilityDescriptor(
-                    name,
-                    description,
-                    schema,
-                    sha256(canonicalJson),
-                    true,
-                    true,
-                    AgentPermissionPolicy.READ_ONLY,
-                    implementationVersion
-            );
+            return mapper.readTree(json);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalArgumentException(CreativeRuntimeMessages.CAPABILITY_SCHEMA_INVALID, exception);
+        }
+    }
+
+    /** 与原 Blueprint 使用相同的 JSON 序列化方式计算契约指纹。 */
+    static String schemaJson(ObjectMapper mapper, JsonNode schema) {
+        try {
+            return mapper.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsString(schema);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException(
                     CreativeRuntimeMessages.CAPABILITY_RESULT_SERIALIZATION_FAILED, exception);

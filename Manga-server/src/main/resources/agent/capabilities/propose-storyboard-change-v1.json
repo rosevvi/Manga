@@ -1,0 +1,66 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "chapterId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "shots": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                    },
+                    "sceneName": {
+                        "type": "string",
+                        "maxLength": 120
+                    },
+                    "shotType": {
+                        "type": "string",
+                        "maxLength": 32
+                    },
+                    "cameraMovement": {
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    "durationSeconds": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 3600
+                    },
+                    "content": {
+                        "type": "string",
+                        "maxLength": 2000
+                    },
+                    "dialogue": {
+                        "type": "string",
+                        "maxLength": 2000
+                    },
+                    "soundEffect": {
+                        "type": "string",
+                        "maxLength": 500
+                    },
+                    "notes": {
+                        "type": "string",
+                        "maxLength": 2000
+                    }
+                },
+                "required": [
+                    "title"
+                ]
+            }
+        }
+    },
+    "required": [
+        "chapterId",
+        "shots"
+    ]
+}

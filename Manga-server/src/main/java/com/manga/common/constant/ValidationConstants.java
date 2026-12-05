@@ -72,6 +72,8 @@ public final class ValidationConstants {
     public static final int SHOT_IMAGE_URL_MAX_LENGTH = 1024;
     /** 分镜备注最大长度。 */
     public static final int SHOT_NOTES_MAX_LENGTH = 2000;
+    /** 镜头图片提示词与生成提案共用的最大字符数。 */
+    public static final int SHOT_IMAGE_PROMPT_MAX_LENGTH = 4000;
     /** 镜头视频提示词与生成提案共用的最大字符数。 */
     public static final int SHOT_VIDEO_PROMPT_MAX_LENGTH = 4000;
     /** 镜头时长最大秒数。 */

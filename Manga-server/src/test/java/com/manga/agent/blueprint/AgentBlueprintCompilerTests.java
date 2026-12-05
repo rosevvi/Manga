@@ -5,6 +5,7 @@ import com.manga.agent.capability.CapabilityContractSupport;
 import com.manga.agent.capability.CapabilityDescriptor;
 import com.manga.agent.capability.CapabilityName;
 import com.manga.agent.capability.CapabilityRegistry;
+import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 import com.manga.agent.capability.MangaAgentCapability;
 import com.manga.agent.config.CreativeAgentProperties;
 import com.manga.agent.domain.AgentPermissionPolicy;
@@ -130,7 +131,7 @@ class AgentBlueprintCompilerTests {
                 12
         );
         AgentProfileSource profileSource = key -> profile;
-        CapabilityRegistry registry = new CapabilityRegistry(capabilities());
+        CapabilityRegistry registry = new CapabilityRegistry(capabilities(), new InMemoryCapabilitySchemaStore(), objectMapper);
         AiProviderConfigRepository repository = mock(AiProviderConfigRepository.class);
         when(repository.findDefaultOwnedBy(USER_ID)).thenReturn(Optional.of(config));
         CreativeAgentProperties properties = new CreativeAgentProperties(

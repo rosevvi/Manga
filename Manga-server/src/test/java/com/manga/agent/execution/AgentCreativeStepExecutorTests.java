@@ -28,6 +28,12 @@ import com.manga.agent.domain.CreativeToolStatus;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.profile.AgentProfileContracts;
+import com.manga.agent.prompt.PromptDraftRequest;
+import com.manga.agent.prompt.PromptDraftSnapshot;
+import com.manga.agent.prompt.PromptLanguage;
+import com.manga.agent.prompt.PromptTranslationContext;
+import com.manga.agent.prompt.PromptTranslationPersistenceService;
+import com.manga.common.enums.AssetVisualKind;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
@@ -173,6 +179,98 @@ class AgentCreativeStepExecutorTests {
         verify(lifecycle).complete(claim, "{\"content\":\"雨声中烛火熄灭，主角轻声说：走吧。\"}");
         verify(lifecycle, never()).appendText(any(), any(), any(), any(), any());
         verify(lifecycle, never()).appendDelta(any(), any());
+    }
+
+    @Test
+    void shouldNotBackfillChineseTranslationWhenCompleteFenceRejectsCancelledOrLostStep() throws Exception {
+        AgentBlueprintCodec blueprintCodec = mock(AgentBlueprintCodec.class);
+        MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
+        CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
+        TaskScheduler scheduler = mock(TaskScheduler.class);
+        PromptTranslationPersistenceService translationPersistence = mock(PromptTranslationPersistenceService.class);
+        doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleAtFixedRate(
+                any(Runnable.class), any(Instant.class), eq(STEP_LEASE.dividedBy(3)));
+        AgentBlueprint blueprint = new AgentBlueprint(new AgentKernelKey("kernel-1"), AgentProfileKey.PROMPT_DESIGNER,
+                1L, null, "提示词翻译", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
+                AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
+        ChangeSetCodec codec = new ChangeSetCodec(objectMapper, mock(Validator.class));
+        String snapshot = codec.write(PromptDraftSnapshot.translate(
+                "fp-tr-cancelled",
+                PromptTranslationContext.builder()
+                        .field(PromptDraftRequest.Field.IMAGE_PROMPT)
+                        .sourceText("Official anime character sheet, pure white background (#FFFFFF).")
+                        .sourceLanguage(PromptLanguage.EN)
+                        .targetLanguage(PromptLanguage.ZH)
+                        .visualKind(AssetVisualKind.FRONT)
+                        .visualId(501L)
+                        .build()));
+        ClaimedCreativeStep claim = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
+                snapshot, CreativeOperationType.GENERATE_PROMPT_DRAFT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
+        when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
+        when(lifecycle.canContinue(claim)).thenReturn(true);
+        // 模拟在 canContinue 之后、complete 提交之前任务被取消或执行租约失效。
+        when(lifecycle.complete(eq(claim), any())).thenReturn(false);
+        when(invoker.invoke(eq(blueprint), any(), any())).thenReturn(Flux.just(
+                new TextBlockDeltaEvent("reply", "body", "{\"value\":\"官方动画角色设定图，纯白无影底。\"}")).cast(AgentEvent.class));
+
+        AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
+                blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
+                mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
+                codec, mock(ChangeSetApprovalService.class),
+                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
+                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
+                translationPersistence);
+
+        executor.execute(claim);
+
+        verify(lifecycle).complete(claim, "{\"content\":\"官方动画角色设定图，纯白无影底。\"}");
+        verify(translationPersistence, never()).backfillIfApplicable(any(), any(), any());
+    }
+
+    @Test
+    void shouldBackfillChineseTranslationOnlyAfterCompleteFenceSucceeds() throws Exception {
+        AgentBlueprintCodec blueprintCodec = mock(AgentBlueprintCodec.class);
+        MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
+        CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
+        TaskScheduler scheduler = mock(TaskScheduler.class);
+        PromptTranslationPersistenceService translationPersistence = mock(PromptTranslationPersistenceService.class);
+        doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleAtFixedRate(
+                any(Runnable.class), any(Instant.class), eq(STEP_LEASE.dividedBy(3)));
+        AgentBlueprint blueprint = new AgentBlueprint(new AgentKernelKey("kernel-1"), AgentProfileKey.PROMPT_DESIGNER,
+                1L, null, "提示词翻译", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
+                AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
+        ChangeSetCodec codec = new ChangeSetCodec(objectMapper, mock(Validator.class));
+        String snapshot = codec.write(PromptDraftSnapshot.translate(
+                "fp-tr-ok",
+                PromptTranslationContext.builder()
+                        .field(PromptDraftRequest.Field.IMAGE_PROMPT)
+                        .sourceText("Official anime character sheet, pure white background (#FFFFFF).")
+                        .sourceLanguage(PromptLanguage.EN)
+                        .targetLanguage(PromptLanguage.ZH)
+                        .visualKind(AssetVisualKind.FRONT)
+                        .visualId(502L)
+                        .build()));
+        ClaimedCreativeStep claim = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
+                snapshot, CreativeOperationType.GENERATE_PROMPT_DRAFT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
+        when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
+        when(lifecycle.canContinue(claim)).thenReturn(true);
+        when(lifecycle.complete(eq(claim), any())).thenReturn(true);
+        when(invoker.invoke(eq(blueprint), any(), any())).thenReturn(Flux.just(
+                new TextBlockDeltaEvent("reply", "body", "{\"value\":\"官方动画角色设定图，纯白无影底。\"}")).cast(AgentEvent.class));
+
+        AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
+                blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
+                mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
+                codec, mock(ChangeSetApprovalService.class),
+                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
+                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
+                translationPersistence);
+
+        executor.execute(claim);
+
+        var order = inOrder(lifecycle, translationPersistence);
+        order.verify(lifecycle).complete(claim, "{\"content\":\"官方动画角色设定图，纯白无影底。\"}");
+        order.verify(translationPersistence).backfillIfApplicable(21L, snapshot, "官方动画角色设定图，纯白无影底。");
     }
 
     /** 构造测试用且指纹稳定的最小 Blueprint。 */

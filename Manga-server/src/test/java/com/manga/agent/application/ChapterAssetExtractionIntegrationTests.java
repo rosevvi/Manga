@@ -1,5 +1,7 @@
 package com.manga.agent.application;
 
+import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.manga.agent.blueprint.AgentBlueprint;
@@ -27,6 +29,7 @@ import com.manga.service.ProjectScriptService;
 import com.manga.service.ScriptTaskService;
 import com.manga.common.enums.TaskStatus;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.mockito.Answers;
 import java.nio.charset.StandardCharsets;
@@ -52,6 +55,7 @@ import static org.mockito.Mockito.when;
 /** 走实际导入、调度、工具、事务和状态查询，仅替换模型响应。 */
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:chapter_assets;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE")
 @ActiveProfiles("test")
+@Import(InMemoryCapabilitySchemaStore.class)
 class ChapterAssetExtractionIntegrationTests {
     private static final long USER = 1;
     private static final String ACTOR = "test:chapter-assets";

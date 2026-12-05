@@ -1,6 +1,5 @@
 package com.manga.agent.blueprint;
 
-import com.manga.agent.capability.CapabilityDescriptor;
 import com.manga.agent.application.DirectorProjectTask;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.capability.CapabilityRegistry;
@@ -21,6 +20,7 @@ import com.manga.agent.capability.CapabilityName;
 import com.manga.common.exception.BusinessException;
 import com.manga.entity.AiProviderConfig;
 import com.manga.common.enums.AiModelType;
+import com.manga.common.enums.ModelWebSearchMode;
 import com.manga.repository.AiProviderConfigRepository;
 import org.springframework.stereotype.Component;
 
@@ -107,10 +107,10 @@ public class AgentBlueprintCompiler {
         if (projectDirector) {
             allowed.addAll(CapabilityName.directorProjectCapabilities());
         }
-        List<CapabilityManifest> capabilities = capabilityRegistry.descriptors(allowed).stream()
+        List<CapabilityManifest> capabilities = capabilityRegistry.manifests(allowed).stream()
                 .filter(capability -> request.permissionPolicy().allows(capability.requiredPermission()))
                 .filter(capability -> !sandbox || CapabilityName.phaseTwoReadOnlyCapabilities().contains(capability.name()))
-                .map(this::manifest).toList();
+                .toList();
         String prompt = profile.systemPrompt() + (sandbox ? AgentProfileContracts.SANDBOX_PROMPT
                 : projectDirector ? DirectorProjectTask.DIRECTOR_GUIDANCE : "");
         var material = new AgentBlueprintFingerprintMaterial(profile.key(), profile.version(), model, prompt,
@@ -138,28 +138,20 @@ public class AgentBlueprintCompiler {
 
     /** 构造不含密钥、密码和用户标识的模型快照。 */
     private ModelSnapshot modelSnapshot(AiProviderConfig config) {
+        ModelWebSearchMode resolvedWebSearchMode = ModelWebSearchMode.resolve(config.getWebSearchMode());
         return new ModelSnapshot(
                 config.getId(),
                 config.getProviderType(),
                 config.getBaseUrl(),
                 config.getDefaultModel(),
                 modelFingerprint.fingerprint(config),
-                properties.contextWindow(), config.getCallTimeout()
+                properties.contextWindow(),
+                config.getCallTimeout(),
+                resolvedWebSearchMode.enabled() ? resolvedWebSearchMode : null
         );
     }
 
     /** 工具描述符进入冻结白名单和指纹。 */
-    private CapabilityManifest manifest(CapabilityDescriptor descriptor) {
-        return new CapabilityManifest(
-                descriptor.name(),
-                descriptor.schemaSha256(),
-                descriptor.readOnly(),
-                descriptor.concurrencySafe(),
-                descriptor.requiredPermission(),
-                descriptor.implementationVersion()
-        );
-    }
-
     /** 请求可以缩小 Profile 权限，但不能越过其最高授权。 */
     private void requirePermission(AgentProfile profile, AgentPermissionPolicy requested) {
         if (Objects.isNull(requested) || !profile.permissionPolicy().allows(requested)) {

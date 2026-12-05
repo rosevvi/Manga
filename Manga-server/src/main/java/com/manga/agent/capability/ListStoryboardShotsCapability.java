@@ -15,9 +15,6 @@ import java.util.List;
 @Component
 public class ListStoryboardShotsCapability extends AbstractProjectReadCapability {
 
-    private static final String INPUT_SCHEMA = """
-            {"type":"object","properties":{"chapterId":{"type":["integer","null"],"minimum":1}},"additionalProperties":false}
-            """;
     private final StoryboardShotRepository shotRepository;
     private final CapabilityDescriptor descriptor;
 
@@ -27,11 +24,10 @@ public class ListStoryboardShotsCapability extends AbstractProjectReadCapability
             ObjectMapper objectMapper) {
         super(projectRepository, objectMapper);
         this.shotRepository = shotRepository;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(
                 objectMapper,
                 CapabilityName.LIST_STORYBOARD_SHOTS,
                 "读取当前项目全部分镜，或按章节筛选分镜镜头。",
-                INPUT_SCHEMA,
                 1
         );
     }

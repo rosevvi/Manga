@@ -16,9 +16,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class GetChapterContentCapability extends AbstractProjectReadCapability {
 
-    private static final String INPUT_SCHEMA = """
-            {"type":"object","properties":{"chapterId":{"type":"integer","minimum":1}},"required":["chapterId"],"additionalProperties":false}
-            """;
     private final ProjectScriptRepository scriptRepository;
     private final ProjectScriptChapterRepository chapterRepository;
     private final CapabilityDescriptor descriptor;
@@ -31,11 +28,10 @@ public class GetChapterContentCapability extends AbstractProjectReadCapability {
         super(projectRepository, objectMapper);
         this.scriptRepository = scriptRepository;
         this.chapterRepository = chapterRepository;
-        descriptor = CapabilityContractSupport.readOnlyDescriptor(
+        descriptor = CapabilityContractSupport.readOnlyResourceDescriptor(
                 objectMapper,
                 CapabilityName.GET_CHAPTER_CONTENT,
                 "读取当前项目内一个剧本章节的标题、简介、正文和结构化解析结果。",
-                INPUT_SCHEMA,
                 1
         );
     }

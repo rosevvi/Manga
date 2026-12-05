@@ -1,44 +1,24 @@
 package com.manga.agent.capability;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.manga.agent.changeset.AssetEdit;
 import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.agent.changeset.ChangeSetProposalService;
-import com.manga.agent.generation.GenerationProviderKey;
-import com.manga.common.enums.AssetVisualKind;
-import com.manga.common.enums.ProjectAssetKind;
-import com.manga.dto.ProjectAssetContracts;
 import org.springframework.stereotype.Component;
 
-import java.util.Arrays;
-import java.util.stream.Collectors;
+import java.util.List;
 
 /** 提交当前项目的资产写入提案，沿用原有审批和领域写入。 */
 @Component
 public class ProposeAssetEditCapability extends AbstractChangeSetCapability {
-    private static final String SCHEMA = """
-            {"type":"object","additionalProperties":false,"required":["action"],"properties":{
-              "action":{"type":"string","enum":[%s]},
-              "assetId":{"type":"integer","minimum":1},"chapterId":{"type":"integer","minimum":1},
-              "assetKind":{"type":"string","enum":[%s]},
-              "fields":{"type":"object","additionalProperties":false,"properties":{
-                "displayName":{"type":"string","maxLength":120},"overview":{"type":"string","maxLength":2000},
-                "roleLabel":{"type":"string","maxLength":40},"identityDescription":{"type":"string","maxLength":300},
-                "ageGroup":{"type":"string","maxLength":40},"appearanceDescription":{"type":"string","maxLength":800},
-                "costumeDescription":{"type":"string","maxLength":800},"locationDescription":{"type":"string","maxLength":300},
-                "environmentDescription":{"type":"string","maxLength":800},"lightingDescription":{"type":"string","maxLength":300},
-                "materialDescription":{"type":"string","maxLength":300}}},
-              "visualId":{"type":"integer","minimum":1},
-              "visual":{"type":"object","additionalProperties":false,"required":["visualKind"],"properties":{
-                "visualKind":{"type":"string","enum":[%s]},"displayName":{"type":"string","maxLength":120},
-                "prompt":{"type":"string","maxLength":500},"negativePrompt":{"type":"string","maxLength":300},
-                "imageWidth":{"type":"integer","minimum":1},"imageHeight":{"type":"integer","minimum":1},
-                "provider":{"type":"string","enum":[%s]},"modelConfigId":{"type":"integer","minimum":1},
-                "modelName":{"type":"string","maxLength":100},
-                "referenceVisualIds":{"type":"array","maxItems":%d,"uniqueItems":true,"items":{"type":"integer","minimum":1}}}},
-              "shotId":{"type":"integer","minimum":1},"artifactId":{"type":"integer","minimum":1}}}
-            """.formatted(enumNames(AssetEdit.Action.values()), enumNames(ProjectAssetKind.values()), enumNames(AssetVisualKind.values()),
-                    enumNames(GenerationProviderKey.values()), ProjectAssetContracts.MAX_REFERENCES);
+    private static final long BILINGUAL_VERSION = 2;
+    private static final int LEGACY_PROMPT_MAX_LENGTH = 500;
+    private static final int LEGACY_NEGATIVE_PROMPT_MAX_LENGTH = 300;
+    private static final String VISUAL_FIELD = "visual";
+    private static final String PROMPT_FIELD = "prompt";
+    private static final String NEGATIVE_PROMPT_FIELD = "negativePrompt";
+    private static final String PROMPT_ZH_FIELD = "promptZh";
+    private static final String NEGATIVE_PROMPT_ZH_FIELD = "negativePromptZh";
     private static final String DESCRIPTION = """
             对当前项目提交一项资产变更提案，平台审批后执行。先从项目目录读取真实资源标识。
             CREATE_ASSET 传 assetKind、fields（含 displayName）和可选 chapterId。UPDATE_ASSET 传 assetId 和需要修改的 fields；未给出的字段保留。
@@ -48,11 +28,35 @@ public class ProposeAssetEditCapability extends AbstractChangeSetCapability {
             ADOPT_SHOT_IMAGE 传 shotId、visualId、当前 artifactId，将章节关联资产的图片采用为镜头参考图。
             """;
 
+    /** 可供同一资产工具的旧 Blueprint 恢复的首版契约。 */
+    private final List<MangaAgentCapability> legacyVersions;
+
+    /** 注册双语编辑工具及可恢复的首版工具。 */
     public ProposeAssetEditCapability(ChangeSetProposalService service, ObjectMapper mapper) {
-        super(service, mapper, ChangeSetKind.ASSET_EDIT, CapabilityName.PROPOSE_ASSET_EDIT, DESCRIPTION, SCHEMA);
+        super(service, mapper, ChangeSetKind.ASSET_EDIT, CapabilityName.PROPOSE_ASSET_EDIT, DESCRIPTION, BILINGUAL_VERSION);
+        legacyVersions = List.of(initialVersion(ProposeAssetEditCapability::validateInitialInput));
     }
 
-    private static String enumNames(Enum<?>[] values) {
-        return Arrays.stream(values).map(value -> "\"" + value.name() + "\"").collect(Collectors.joining(","));
+    /** 恢复历史资产提案时沿用原工具参数。 */
+    @Override
+    public List<MangaAgentCapability> legacyVersions() {
+        return legacyVersions;
     }
+
+    /** 恢复时保留首版字段范围和提示词上限。 */
+    private static void validateInitialInput(JsonNode input) {
+        if (input == null) {
+            return;
+        }
+        JsonNode visual = input.path(VISUAL_FIELD);
+        for (String field : List.of(PROMPT_ZH_FIELD, NEGATIVE_PROMPT_ZH_FIELD)) {
+            if (visual.has(field)) {
+                throw unsupportedLegacyField(VISUAL_FIELD + "." + field);
+            }
+        }
+        requireLegacyLength(visual.path(PROMPT_FIELD), VISUAL_FIELD + "." + PROMPT_FIELD, LEGACY_PROMPT_MAX_LENGTH);
+        requireLegacyLength(visual.path(NEGATIVE_PROMPT_FIELD), VISUAL_FIELD + "." + NEGATIVE_PROMPT_FIELD,
+                LEGACY_NEGATIVE_PROMPT_MAX_LENGTH);
+    }
+
 }

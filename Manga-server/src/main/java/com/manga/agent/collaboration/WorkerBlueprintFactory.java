@@ -1,13 +1,12 @@
 package com.manga.agent.collaboration;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
 import com.manga.agent.blueprint.AgentBlueprintFingerprintMaterial;
 import com.manga.agent.blueprint.AgentKernelKey;
 import com.manga.agent.blueprint.CapabilityManifest;
-import com.manga.agent.capability.CapabilityDescriptor;
 import com.manga.agent.capability.CapabilityName;
+import com.manga.agent.capability.CapabilityRegistry;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.profile.AgentProfile;
 import com.manga.agent.profile.AgentProfileKey;
@@ -27,7 +26,7 @@ import java.util.Comparator;
 public class WorkerBlueprintFactory {
     private final AgentProfileSource profiles;
     private final AgentBlueprintCodec codec;
-    private final ObjectMapper mapper;
+    private final CapabilityRegistry capabilityRegistry;
 
     /** 在计划提交时编译并冻结独立的 Worker 执行规格。 */
     public AgentBlueprint freeze(AgentProfileKey key, AgentBlueprint parent) {
@@ -52,9 +51,7 @@ public class WorkerBlueprintFactory {
                 .filter(value -> profile.allowedCapabilities().contains(value.name()))
                 .toList());
         for (CapabilityName name : new CapabilityName[]{CapabilityName.READ_DELEGATED_RESULT, CapabilityName.SUBMIT_CREATIVE_STEP_RESULT}) {
-            CapabilityDescriptor descriptor = CollaborationToolContract.descriptor(mapper, name);
-            capabilities.add(new CapabilityManifest(name, descriptor.schemaSha256(), descriptor.readOnly(),
-                    descriptor.concurrencySafe(), descriptor.requiredPermission(), descriptor.implementationVersion()));
+            capabilities.add(capabilityRegistry.publishedManifest(name));
         }
         capabilities.sort(Comparator.comparing(value -> value.name().code()));
         AgentBlueprintFingerprintMaterial material = new AgentBlueprintFingerprintMaterial(profile.key(), profile.version(),

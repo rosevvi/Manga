@@ -1,0 +1,19 @@
+{
+    "type": "object",
+    "properties": {
+        "role": {
+            "type": "string",
+            "enum": [
+                "script_parser",
+                "script_writer",
+                "storyboard_director",
+                "continuity_reviewer"
+            ]
+        },
+        "afterProfileId": {
+            "type": "string",
+            "maxLength": 64
+        }
+    },
+    "additionalProperties": false
+}

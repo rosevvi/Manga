@@ -1,0 +1,124 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "title": {
+            "type": "string",
+            "maxLength": 120
+        },
+        "nodes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,47}$"
+                    },
+                    "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{2,63}$"
+                    },
+                    "dynamicAgent": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "name": {
+                                "type": "string",
+                                "maxLength": 120
+                            },
+                            "reason": {
+                                "type": "string",
+                                "maxLength": 1000
+                            },
+                            "role": {
+                                "type": "string",
+                                "enum": [
+                                    "script_parser",
+                                    "script_writer",
+                                    "storyboard_director",
+                                    "continuity_reviewer"
+                                ]
+                            },
+                            "systemPrompt": {
+                                "type": "string",
+                                "maxLength": 6000
+                            },
+                            "capabilities": {
+                                "type": "array",
+                                "maxItems": 4,
+                                "uniqueItems": true,
+                                "items": {
+                                    "type": "string",
+                                    "enum": [
+                                        "get_project_overview",
+                                        "get_script_structure",
+                                        "get_chapter_content",
+                                        "list_storyboard_shots"
+                                    ]
+                                }
+                            },
+                            "maxTurns": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 8
+                            }
+                        },
+                        "required": [
+                            "name",
+                            "reason",
+                            "role",
+                            "systemPrompt",
+                            "capabilities",
+                            "maxTurns"
+                        ]
+                    },
+                    "instruction": {
+                        "type": "string",
+                        "maxLength": 12000
+                    },
+                    "dependsOn": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": [
+                    "key",
+                    "instruction",
+                    "dependsOn"
+                ],
+                "oneOf": [
+                    {
+                        "required": [
+                            "profile"
+                        ],
+                        "not": {
+                            "required": [
+                                "dynamicAgent"
+                            ]
+                        }
+                    },
+                    {
+                        "required": [
+                            "dynamicAgent"
+                        ],
+                        "not": {
+                            "required": [
+                                "profile"
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    },
+    "required": [
+        "title",
+        "nodes"
+    ]
+}

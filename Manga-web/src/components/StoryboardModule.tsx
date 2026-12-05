@@ -62,6 +62,7 @@ interface ShotFormState {
   imageUrl: string
   notes: string
   videoPrompt: string | null
+  videoPromptZh: string | null
   status: string
 }
 
@@ -78,6 +79,7 @@ const EMPTY_SHOT: ShotFormState = Object.freeze({
   imageUrl: '',
   notes: '',
   videoPrompt: null,
+  videoPromptZh: null,
   status: STORYBOARD_SHOT_STATUS.DRAFT,
 })
 
@@ -645,10 +647,12 @@ export default function StoryboardModule({
 
             <ShotDetailsFields
               shot={editing ? form : selectedShot}
+              shotId={selectedShot?.id ?? null}
               chapters={chapters}
               editing={editing}
               saving={saving}
               onChange={update}
+              onChangePatch={(patch) => setForm((currentForm) => ({ ...currentForm, ...patch }))}
               accessToken={accessToken}
               projectId={projectId}
               promptScope={promptScope}
@@ -876,10 +880,12 @@ export default function StoryboardModule({
 
 function ShotDetailsFields({
   shot,
+  shotId,
   chapters,
   editing,
   saving,
   onChange,
+  onChangePatch,
   accessToken,
   projectId,
   promptScope,
@@ -887,10 +893,12 @@ function ShotDetailsFields({
   videoSettings,
 }: {
   shot: any
+  shotId?: number | null
   chapters: any[]
   editing: boolean
   saving: boolean
   onChange: (field: string, value: any) => void
+  onChangePatch: (patch: Partial<ShotFormState>) => void
   accessToken: string
   projectId: number | string
   promptScope: string
@@ -1000,6 +1008,7 @@ function ShotDetailsFields({
               unavailableReason = `请将视频时长设为 ${VIDEO_SECONDS_RANGE.min}–${VIDEO_SECONDS_RANGE.max} 秒的整数`
             }
           }
+          const isBilingualField = draftField === PROMPT_DRAFT_FIELD.VIDEO_PROMPT
           return (
             <PromptDraftControl
               key={`${promptScope}:${editing}:${field}`}
@@ -1008,11 +1017,20 @@ function ShotDetailsFields({
               request={request}
               label={label}
               value={value}
+              zhValue={isBilingualField ? (shot.videoPromptZh ?? '') : undefined}
               disabled={saving}
+              readOnly={!editing}
+              bilingual={isBilingualField}
+              field={draftField}
+              shotId={isBilingualField ? (shotId ?? null) : null}
               unavailableReason={unavailableReason}
               onApply={(candidate) => onChange(field, candidate)}
+              onApplyChinese={isBilingualField ? (zh) => onChange('videoPromptZh', zh) : undefined}
+              onApplyBilingual={isBilingualField
+                ? (en, zh) => onChangePatch({ videoPrompt: en, videoPromptZh: zh })
+                : undefined}
             >
-              {(trigger: ReactNode, feedback: ReactNode) => (
+              {(trigger: ReactNode, feedback: ReactNode, binding) => (
                 <div className="space-y-1.5">
                   <dt className="flex items-center gap-2 text-xs font-medium text-zinc-400">
                     <Icon size={14} aria-hidden="true" />
@@ -1022,17 +1040,18 @@ function ShotDetailsFields({
                   <dd>
                     {editing ? (
                       <Textarea
-                        rows={3}
+                        rows={isBilingualField ? 4 : 3}
                         aria-label={label}
                         maxLength={max}
                         placeholder="—"
-                        value={value}
-                        onChange={(event) => onChange(field, event.target.value)}
+                        disabled={saving || binding.translating}
+                        value={binding.value}
+                        onChange={(event) => binding.onChange(event.target.value)}
                         className="text-[13px] leading-relaxed"
                       />
                     ) : (
                       <div className="whitespace-pre-wrap rounded-xl border border-white/[0.06] bg-[#151519] px-3.5 py-2.5 text-[13px] leading-relaxed text-zinc-200">
-                        {value || <span className="text-zinc-500">—</span>}
+                        {binding.value || <span className="text-zinc-500">—</span>}
                       </div>
                     )}
                   </dd>

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Bot,
   CheckCircle2,
+  Globe,
   KeyRound,
   LoaderCircle,
   Network,
@@ -148,6 +149,7 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
         defaultModel: config.defaultModel ?? '',
         modelType: config.modelType ?? 'TEXT',
         callTimeout: config.callTimeout ?? null,
+        webSearchMode: config.webSearchMode ?? null,
         apiKey: '',
         proxyType: config.proxyType ?? 'NONE',
         proxyHost: config.proxyHost ?? '',
@@ -340,6 +342,12 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
                       {capabilityLabel(capability)}
                     </Badge>
                   ))}
+                  {config.modelType === 'TEXT' && config.webSearchMode && config.webSearchMode !== 'DISABLED' && (
+                    <Badge variant="secondary" className="gap-1 border-white/[0.16] bg-white/[0.06] text-zinc-100">
+                      <Globe className="h-3 w-3" />
+                      {t('aiConfig.webSearch.badge')}
+                    </Badge>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-2 rounded-lg border border-white/[0.06] bg-black/25 p-3 sm:grid-cols-2">

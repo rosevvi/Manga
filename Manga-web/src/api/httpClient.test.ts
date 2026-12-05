@@ -91,4 +91,75 @@ describe('httpClient apiRequest', () => {
 
     expect(capturedContentType).toBe('application/json')
   })
+
+  it('refreshes access token once and retries request transparently on 401', async () => {
+    const refreshAccessToken = vi.fn().mockResolvedValue('fresh-token')
+    const onUnauthorized = vi.fn()
+    configureHttpAuth({
+      getAccessToken: () => 'expired-token',
+      refreshAccessToken,
+      onUnauthorized,
+    })
+
+    const requestSpy = vi.spyOn(httpClient, 'request')
+      .mockResolvedValueOnce({
+        status: 401,
+        data: { success: false, message: 'Token expired', code: 'UNAUTHORIZED' },
+      } as never)
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { success: true, data: { ok: true } },
+      } as never)
+
+    const result = await apiRequest<{ ok: boolean }>({ url: '/projects', method: 'GET' })
+    expect(result).toEqual({ ok: true })
+    expect(refreshAccessToken).toHaveBeenCalledTimes(1)
+    expect(refreshAccessToken).toHaveBeenCalledWith('expired-token')
+    expect(requestSpy).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer fresh-token' }),
+    }))
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('preserves session without calling onUnauthorized when refresh fails due to transient network error', async () => {
+    const refreshAccessToken = vi.fn().mockRejectedValue(new Error('Network down'))
+    const onUnauthorized = vi.fn()
+    configureHttpAuth({
+      getAccessToken: () => 'expired-token',
+      refreshAccessToken,
+      onUnauthorized,
+    })
+
+    vi.spyOn(httpClient, 'request').mockResolvedValueOnce({
+      status: 401,
+      data: { success: false, message: 'Token expired', code: 'UNAUTHORIZED' },
+    } as never)
+
+    await expect(apiRequest({ url: '/projects', method: 'GET' })).rejects.toMatchObject({
+      status: 401,
+      code: 'UNAUTHORIZED',
+    })
+    expect(refreshAccessToken).toHaveBeenCalledWith('expired-token')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('invokes onUnauthorized when refresh returns null (terminal expiration)', async () => {
+    const refreshAccessToken = vi.fn().mockResolvedValue(null)
+    const onUnauthorized = vi.fn()
+    configureHttpAuth({
+      getAccessToken: () => 'expired-token',
+      refreshAccessToken,
+      onUnauthorized,
+    })
+
+    vi.spyOn(httpClient, 'request').mockResolvedValueOnce({
+      status: 401,
+      data: { success: false, message: 'Token expired', code: 'UNAUTHORIZED' },
+    } as never)
+
+    await expect(apiRequest({ url: '/projects', method: 'GET' })).rejects.toMatchObject({
+      status: 401,
+    })
+    expect(onUnauthorized).toHaveBeenCalledWith('expired-token', expect.any(ApiError))
+  })
 })

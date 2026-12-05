@@ -3,6 +3,8 @@ package com.manga.controller;
 import com.manga.common.api.ApiResponse;
 import com.manga.dto.AuthResponse;
 import com.manga.dto.LoginRequest;
+import com.manga.dto.LogoutRequest;
+import com.manga.dto.RefreshTokenRequest;
 import com.manga.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 提供账号密码与游客两种登录接口。
+ * 提供账号密码登录、游客登录、刷新令牌续期与退出登录吊销接口。
  */
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -21,23 +23,52 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AuthController {
 
+    /** 认证与令牌续期业务服务。 */
     private final AuthService authService;
 
     /**
-     * 校验账号密码并返回访问令牌。
+     * 校验账号密码并返回访问令牌与刷新令牌。
      */
     @PostMapping("/login")
     public ApiResponse<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         log.info("[AuthController#login] request username={}", request.username());
         AuthResponse result = authService.login(request);
         log.info(
-                "[AuthController#login] response userId={} guest={} roles={} expiresInSeconds={}",
+                "[AuthController#login] response userId={} guest={} roles={} expiresInSeconds={} refreshExpiresInSeconds={}",
                 result.user().id(),
                 result.user().guest(),
                 result.user().roles(),
-                result.expiresIn()
+                result.expiresIn(),
+                result.refreshExpiresIn()
         );
         return ApiResponse.success(result);
+    }
+
+    /**
+     * 使用有效刷新令牌无感轮换签发新的访问令牌和刷新令牌。
+     */
+    @PostMapping("/refresh")
+    public ApiResponse<AuthResponse> refresh(@Valid @RequestBody RefreshTokenRequest request) {
+        log.info("[AuthController#refresh] request");
+        AuthResponse result = authService.refresh(request);
+        log.info(
+                "[AuthController#refresh] response userId={} roles={} expiresInSeconds={} refreshExpiresInSeconds={}",
+                result.user().id(),
+                result.user().roles(),
+                result.expiresIn(),
+                result.refreshExpiresIn()
+        );
+        return ApiResponse.success(result);
+    }
+
+    /**
+     * 幂等退出登录并吊销对应刷新令牌。
+     */
+    @PostMapping("/logout")
+    public ApiResponse<Void> logout(@Valid @RequestBody(required = false) LogoutRequest request) {
+        log.info("[AuthController#logout] request");
+        authService.logout(request);
+        return ApiResponse.success(null);
     }
 
     /**

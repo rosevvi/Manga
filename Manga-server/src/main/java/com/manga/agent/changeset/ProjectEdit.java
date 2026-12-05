@@ -117,8 +117,20 @@ public record ProjectEdit(
             @Size(max = SHOT_SOUND_EFFECT_MAX_LENGTH) String soundEffect,
             @Size(max = SHOT_NOTES_MAX_LENGTH) String notes,
             StoryboardShotStatus status,
-            @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH) String videoPrompt
+            /** 英文视频提示词，省略时保留原稿，空字符串清空。 */
+            @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH) String videoPrompt,
+            /** 对应的中文译文。省略时随原稿变更清空，原稿不变则保留；空字符串表示显式清空。 */
+            @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH) String videoPromptZh
     ) {
+        /** 兼容未携带中文视频提示词译文的旧构造调用。 */
+        public Shot(
+                Long chapterId, Boolean detachChapter, String title, String sceneName, String shotType,
+                String cameraMovement, Integer durationSeconds, String content, String dialogue,
+                String soundEffect, String notes, StoryboardShotStatus status, String videoPrompt) {
+            this(chapterId, detachChapter, title, sceneName, shotType, cameraMovement, durationSeconds,
+                    content, dialogue, soundEffect, notes, status, videoPrompt, null);
+        }
+
         @AssertTrue
         @JsonIgnore
         public boolean isValidPatch() {
@@ -127,7 +139,7 @@ public record ProjectEdit(
 
         private boolean hasChanges() {
             return Arrays.stream(new Object[]{chapterId, title, sceneName, shotType, cameraMovement, durationSeconds,
-                    content, dialogue, soundEffect, notes, status, videoPrompt}).anyMatch(Objects::nonNull)
+                    content, dialogue, soundEffect, notes, status, videoPrompt, videoPromptZh}).anyMatch(Objects::nonNull)
                     || Boolean.TRUE.equals(detachChapter);
         }
     }
