@@ -14,12 +14,14 @@ export interface AiProviderOption {
   label: string
   baseUrl: string
   defaultBaseUrl?: string
-  model: string
-  recommendedModel?: string
-  modelsByType?: Partial<Record<AiCapability, string>>
   apiKeyRequired: boolean
   capabilities: AiCapability[]
   description: string
+}
+
+export interface AiProviderModelOption {
+  id: string
+  name: string
 }
 
 export interface AiProviderConfig {
@@ -30,7 +32,6 @@ export interface AiProviderConfig {
   providerDescription?: string
   baseUrl: string
   defaultModel?: string | null
-  recommendedModel?: string | null
   modelType?: AiCapability
   callTimeout?: AiCallTimeout | null
   hasApiKey?: boolean

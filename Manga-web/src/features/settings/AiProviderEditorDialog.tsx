@@ -1,26 +1,37 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Eye,
   EyeOff,
   LoaderCircle,
   Network,
   PlugZap,
+  RefreshCw,
 } from 'lucide-react'
 import {
+  listAiProviderModels,
   revealAiProviderKey,
   testAiProviderDraftConnection,
 } from '@/api/aiProviderApi'
-import { AI_CONFIG_LIMITS, AI_PROXY_OPTIONS } from '@/constants/aiProvider'
+import {
+  AI_CONFIG_LIMITS,
+  AI_PROXY_OPTIONS,
+  MODEL_LIST_UNSUPPORTED_PROVIDERS,
+} from '@/constants/aiProvider'
+import { toast } from '@/stores/toastStore'
 import type {
   AiCallTimeout,
   AiCapability,
   AiConnectionTestResult,
   AiProviderConfig,
   AiProviderConfigPayload,
+  AiProviderDraftTestPayload,
+  AiProviderModelOption,
   AiProviderOption,
   AiProxyType,
 } from '@/types/aiProvider'
@@ -36,6 +47,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { Badge } from '@/components/ui/badge'
 import WorkspaceSelect from '@/components/WorkspaceSelect'
 import { cn } from '@/lib/utils'
 import {
@@ -47,7 +59,6 @@ import {
   MODEL_TYPE_LABEL,
   proxyDefaults,
   proxyPortValue,
-  suggestedModel,
   validateAiConfigForm,
   type AiProviderFormState,
 } from './aiProviderHelpers'
@@ -65,7 +76,7 @@ interface AiProviderEditorDialogProps {
   onSubmit: (payload: AiProviderConfigPayload, editingId: number | null) => void
 }
 
-/** 新增/编辑 AI 供应商配置弹窗（TS + Tailwind + shadcn/ui）。 */
+/** 新增/编辑 AI 供应商配置弹窗（左栏服务商列表 + 右栏紧凑双列表单，常规桌面单屏直显无需滚动）。 */
 export default function AiProviderEditorDialog({
   open,
   accessToken,
@@ -74,27 +85,101 @@ export default function AiProviderEditorDialog({
   providerOptions,
   providerLookup,
   saving,
-  serverError,
+  serverError: _serverError,
   onClose,
   onSubmit,
 }: AiProviderEditorDialogProps) {
   const { t } = useTranslation()
   const [form, setForm] = useState<AiProviderFormState>(EMPTY_AI_FORM)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<'name' | 'baseUrl', string>>>({})
-  const [localError, setLocalError] = useState('')
   const [connectionResult, setConnectionResult] = useState<AiConnectionTestResult | null>(null)
   const [showApiKey, setShowApiKey] = useState(false)
   const [revealedKey, setRevealedKey] = useState('')
   const [replacingKey, setReplacingKey] = useState(false)
   const [revealingKey, setRevealingKey] = useState(false)
   const [showProxyPassword, setShowProxyPassword] = useState(false)
+
+  // 模型目录拉取与可输入下拉状态
+  const [fetchedModels, setFetchedModels] = useState<AiProviderModelOption[] | null>(null)
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [modelDropdownOpen, setModelDropdownOpen] = useState(false)
+  const [isTypingFilter, setIsTypingFilter] = useState(false)
+  const [highlightedIndex, setHighlightedIndex] = useState(-1)
+
   const keyGeneration = useRef(0)
+  const modelRequestSeq = useRef(0)
+  const modelBoxRef = useRef<HTMLDivElement>(null)
 
   const proxyEnabled = form.proxyType !== 'NONE'
   const proxyInvalid = isProxyInvalid(form)
+  const modelListSupported = !MODEL_LIST_UNSUPPORTED_PROVIDERS.has(form.providerType)
   const savedKey = Boolean(
     editingConfig?.hasApiKey && !replacingKey && form.providerType === editingConfig.providerType,
   )
+
+  const buildDraftPayload = (targetForm: AiProviderFormState, configId?: number): AiProviderDraftTestPayload => ({
+    configId,
+    providerType: targetForm.providerType,
+    modelType: targetForm.modelType,
+    baseUrl: targetForm.baseUrl,
+    defaultModel: targetForm.defaultModel,
+    apiKey: targetForm.apiKey,
+    proxyType: targetForm.proxyType,
+    proxyHost: targetForm.proxyHost,
+    proxyPort: proxyPortValue(targetForm.proxyPort),
+    proxyUsername: targetForm.proxyUsername,
+    proxyPassword: targetForm.proxyPassword,
+    removeProxyPassword: targetForm.removeProxyPassword,
+  })
+
+  const resetFetchedModels = () => {
+    modelRequestSeq.current += 1
+    setFetchedModels(null)
+    setFetchingModels(false)
+    setModelDropdownOpen(false)
+    setIsTypingFilter(false)
+    setHighlightedIndex(-1)
+  }
+
+  const fetchModelList = async (
+    targetForm: AiProviderFormState,
+    configId: number | undefined,
+    { silent = false, openMenu = true }: { silent?: boolean; openMenu?: boolean } = {},
+  ) => {
+    if (MODEL_LIST_UNSUPPORTED_PROVIDERS.has(targetForm.providerType)) {
+      if (!silent) toast.info(t('aiConfig.modelListUnsupported'))
+      return
+    }
+    if (!targetForm.baseUrl.trim() || isProxyInvalid(targetForm)) {
+      return
+    }
+
+    const seq = ++modelRequestSeq.current
+    setFetchingModels(true)
+    try {
+      const models = await listAiProviderModels(accessToken, buildDraftPayload(targetForm, configId))
+      if (seq !== modelRequestSeq.current) return
+      setFetchedModels(models)
+      setIsTypingFilter(false)
+      setHighlightedIndex(-1)
+      if (openMenu) {
+        if (models.length > 0) {
+          setModelDropdownOpen(true)
+        } else {
+          setModelDropdownOpen(false)
+          if (!silent) toast.info(t('aiConfig.modelListEmpty'))
+        }
+      }
+    } catch (failure) {
+      if (seq !== modelRequestSeq.current) return
+      if (!silent) {
+        const message = failure instanceof Error ? failure.message : String(failure)
+        toast.error(message, '获取模型列表失败')
+      }
+    } finally {
+      if (seq === modelRequestSeq.current) setFetchingModels(false)
+    }
+  }
 
   useEffect(() => {
     if (!open) return
@@ -105,18 +190,23 @@ export default function AiProviderEditorDialog({
     setRevealingKey(false)
     setShowProxyPassword(false)
     setFieldErrors({})
-    setLocalError('')
     setConnectionResult(null)
+    resetFetchedModels()
 
     if (editingConfig) {
-      setForm(formFromConfig(editingConfig))
+      const initialForm = formFromConfig(editingConfig)
+      setForm(initialForm)
+      // 编辑已有配置时静默预拉取模型列表，点击模型框即可直接选择
+      if (initialForm.baseUrl.trim() && !MODEL_LIST_UNSUPPORTED_PROVIDERS.has(initialForm.providerType)) {
+        void fetchModelList(initialForm, editingConfig.id, { silent: true, openMenu: false })
+      }
     } else {
       const firstProvider = providerOptions[0]
       setForm({
         ...EMPTY_AI_FORM,
         providerType: firstProvider?.value ?? EMPTY_AI_FORM.providerType,
         baseUrl: firstProvider?.baseUrl ?? EMPTY_AI_FORM.baseUrl,
-        defaultModel: firstProvider?.model ?? EMPTY_AI_FORM.defaultModel,
+        defaultModel: '',
         modelType: firstProvider?.capabilities[0] ?? 'TEXT',
         defaultConfig: !hasExistingConfigs,
       })
@@ -133,31 +223,54 @@ export default function AiProviderEditorDialog({
     return () => { keyGeneration.current += 1 }
   }, [editingConfig, form.providerType])
 
+  // 关闭弹窗或卸载时丢弃在途模型列表响应
+  useEffect(() => {
+    if (!open) resetFetchedModels()
+    return () => { modelRequestSeq.current += 1 }
+  }, [open])
+
+  // 点击下拉框外部时收起模型选项
+  useEffect(() => {
+    if (!modelDropdownOpen) return undefined
+    const handlePointerDown = (event: MouseEvent) => {
+      if (modelBoxRef.current && !modelBoxRef.current.contains(event.target as Node)) {
+        setModelDropdownOpen(false)
+        setIsTypingFilter(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [modelDropdownOpen])
+
+  const filteredModels = useMemo(() => {
+    if (!fetchedModels) return []
+    const keyword = isTypingFilter ? form.defaultModel.trim().toLowerCase() : ''
+    if (!keyword) return fetchedModels
+    return fetchedModels.filter(
+      (item) => item.id.toLowerCase().includes(keyword) || item.name.toLowerCase().includes(keyword),
+    )
+  }, [fetchedModels, form.defaultModel, isTypingFilter])
+
   const draftTestMutation = useMutation({
-    mutationFn: () =>
-      testAiProviderDraftConnection(accessToken, {
-        configId: editingConfig?.id,
-        providerType: form.providerType,
-        modelType: form.modelType,
-        baseUrl: form.baseUrl,
-        defaultModel: form.defaultModel,
-        apiKey: form.apiKey,
-        proxyType: form.proxyType,
-        proxyHost: form.proxyHost,
-        proxyPort: proxyPortValue(form.proxyPort),
-        proxyUsername: form.proxyUsername,
-        proxyPassword: form.proxyPassword,
-        removeProxyPassword: form.removeProxyPassword,
-      }),
+    mutationFn: () => testAiProviderDraftConnection(accessToken, buildDraftPayload(form, editingConfig?.id)),
     onMutate: () => {
-      setLocalError('')
       setConnectionResult(null)
     },
-    onSuccess: (result) => setConnectionResult(result),
-    onError: (err: Error) => setLocalError(err.message),
+    onSuccess: (result) => {
+      setConnectionResult(result)
+      if (!result.reachable) {
+        toast.error(result.message, '连接检测未通过')
+      }
+    },
+    onError: (err: Error) => {
+      toast.error(err.message, '连接测试失败')
+    },
   })
 
   const updateForm = <K extends keyof AiProviderFormState>(field: K, value: AiProviderFormState[K]) => {
+    if (field === 'baseUrl' && value !== form.baseUrl) {
+      resetFetchedModels()
+    }
     setForm((current) => ({ ...current, [field]: value }))
     if (field === 'name' || field === 'baseUrl') {
       const errorField: 'name' | 'baseUrl' = field
@@ -175,13 +288,12 @@ export default function AiProviderEditorDialog({
     setRevealedKey('')
     setShowApiKey(false)
     setRevealingKey(false)
+    if (providerType !== form.providerType) {
+      resetFetchedModels()
+    }
     const previousProvider = providerLookup.get(form.providerType)
     const nextProvider = providerLookup.get(providerType)
     const canApplyDefaultUrl = !form.baseUrl || form.baseUrl === previousProvider?.baseUrl
-    const canApplyDefaultModel = !form.defaultModel
-      || form.defaultModel === suggestedModel(previousProvider, form.modelType)
-      || Boolean(previousProvider?.modelsByType)
-      || Boolean(nextProvider?.modelsByType)
     const modelType: AiCapability = nextProvider?.capabilities.includes(form.modelType)
       ? form.modelType
       : nextProvider?.capabilities[0] ?? 'TEXT'
@@ -193,9 +305,7 @@ export default function AiProviderEditorDialog({
       baseUrl: canApplyDefaultUrl || providerType === 'AGNES'
         ? nextProvider?.baseUrl ?? ''
         : current.baseUrl,
-      defaultModel: providerType !== current.providerType && canApplyDefaultModel
-        ? suggestedModel(nextProvider, modelType)
-        : current.defaultModel,
+      defaultModel: providerType === current.providerType ? current.defaultModel : '',
       apiKey: providerType === current.providerType ? current.apiKey : '',
     }))
   }
@@ -205,7 +315,12 @@ export default function AiProviderEditorDialog({
     setRevealedKey('')
     setShowApiKey(false)
     setRevealingKey(false)
+    if (provider.value !== form.providerType) {
+      resetFetchedModels()
+    }
     setForm((current) => {
+      const previousProvider = providerLookup.get(current.providerType)
+      const canApplyDefaultUrl = !current.baseUrl || current.baseUrl === previousProvider?.baseUrl
       const modelType: AiCapability = provider.capabilities.includes(current.modelType)
         ? current.modelType
         : provider.capabilities[0] ?? 'TEXT'
@@ -215,19 +330,58 @@ export default function AiProviderEditorDialog({
         modelType,
         apiKey: provider.value === current.providerType ? current.apiKey : '',
         name: current.name || provider.label,
-        baseUrl: provider.baseUrl || current.baseUrl,
-        defaultModel: suggestedModel(provider, modelType) || current.defaultModel,
+        baseUrl: canApplyDefaultUrl || provider.value === 'AGNES'
+          ? provider.baseUrl ?? ''
+          : current.baseUrl,
+        defaultModel: provider.value === current.providerType ? current.defaultModel : '',
       }
     })
   }
 
   const selectModelType = (modelType: AiCapability) => {
-    setForm((current) => {
-      if (modelType === current.modelType) return current
-      const provider = providerLookup.get(current.providerType)
-      const defaultModel = provider?.modelsByType ? suggestedModel(provider, modelType) : current.defaultModel
-      return { ...current, modelType, defaultModel, defaultConfig: false }
-    })
+    if (modelType === form.modelType) return
+    if (form.providerType === 'AGNES') {
+      resetFetchedModels()
+    }
+    setForm((current) => ({
+      ...current,
+      modelType,
+      defaultModel: current.providerType === 'AGNES' ? '' : current.defaultModel,
+      defaultConfig: false,
+    }))
+  }
+
+  const selectModelOption = (model: AiProviderModelOption) => {
+    setForm((current) => ({ ...current, defaultModel: model.id }))
+    setModelDropdownOpen(false)
+    setIsTypingFilter(false)
+    setHighlightedIndex(-1)
+  }
+
+  const handleModelKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!modelDropdownOpen || filteredModels.length === 0) {
+      if (event.key === 'ArrowDown' && fetchedModels && fetchedModels.length > 0) {
+        event.preventDefault()
+        setModelDropdownOpen(true)
+        setHighlightedIndex(0)
+      }
+      return
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setHighlightedIndex((prev) => (prev + 1) % filteredModels.length)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setHighlightedIndex((prev) => (prev <= 0 ? filteredModels.length - 1 : prev - 1))
+    } else if (event.key === 'Enter' && highlightedIndex >= 0 && highlightedIndex < filteredModels.length) {
+      event.preventDefault()
+      selectModelOption(filteredModels[highlightedIndex])
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      setModelDropdownOpen(false)
+      setIsTypingFilter(false)
+    }
   }
 
   const toggleApiKey = async () => {
@@ -242,7 +396,6 @@ export default function AiProviderEditorDialog({
     }
     const generation = keyGeneration.current
     setRevealingKey(true)
-    setLocalError('')
     try {
       const result = await revealAiProviderKey(accessToken, editingConfig.id)
       if (generation !== keyGeneration.current) return
@@ -250,7 +403,7 @@ export default function AiProviderEditorDialog({
       setShowApiKey(true)
     } catch (failure) {
       if (generation === keyGeneration.current) {
-        setLocalError(failure instanceof Error ? failure.message : String(failure))
+        toast.error(failure instanceof Error ? failure.message : String(failure), '读取密钥失败')
       }
     } finally {
       if (generation === keyGeneration.current) setRevealingKey(false)
@@ -262,14 +415,15 @@ export default function AiProviderEditorDialog({
     const nextFieldErrors = validateAiConfigForm(form, t)
     if (Object.keys(nextFieldErrors).length > 0) {
       setFieldErrors(nextFieldErrors)
+      toast.warning(t('common.fieldRequired'))
       return
     }
-    setLocalError('')
     onSubmit(buildConfigPayload(form), editingConfig?.id ?? null)
   }
 
-  const displayError = localError || serverError
-  const currentCapabilities = providerLookup.get(form.providerType)?.capabilities ?? ['TEXT']
+  const currentProvider = providerLookup.get(form.providerType)
+  const currentCapabilities = currentProvider?.capabilities ?? ['TEXT']
+  const canFetchModels = Boolean(modelListSupported && form.baseUrl.trim() && !proxyInvalid && !fetchingModels && !saving)
 
   return (
     <Dialog
@@ -278,373 +432,528 @@ export default function AiProviderEditorDialog({
         if (!nextOpen) onClose()
       }}
     >
-      <DialogContent closeLabel={t('common.close')} className="max-w-[780px] p-6">
-        <form onSubmit={handleSubmit} noValidate className="space-y-5">
-          <DialogHeader className="border-b border-border/70 pb-3.5">
-            <span className="text-[11px] font-semibold tracking-[0.16em] text-accent-foreground uppercase">
-              {t('aiConfig.editorEyebrow')}
-            </span>
-            <DialogTitle className="text-[19px]">
-              {t(editingConfig ? 'aiConfig.editTitle' : 'aiConfig.createTitle')}
-            </DialogTitle>
+      <DialogContent
+        closeLabel={t('common.close')}
+        className="flex max-h-[92dvh] max-w-[980px] flex-col gap-0 overflow-hidden p-0"
+      >
+        <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
+          {/* 顶部紧凑固定栏 */}
+          <DialogHeader className="shrink-0 border-b border-white/[0.08] px-5 py-3 pr-12">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-[10px] font-medium tracking-[0.16em] text-zinc-500 uppercase">
+                {t('aiConfig.editorEyebrow')}
+              </span>
+              <span className="h-3 w-px bg-white/[0.12]" aria-hidden="true" />
+              <DialogTitle className="truncate text-base">
+                {t(editingConfig ? 'aiConfig.editTitle' : 'aiConfig.createTitle')}
+              </DialogTitle>
+              {currentProvider && (
+                <Badge variant="secondary" className="text-[10px]">
+                  {currentProvider.label}
+                </Badge>
+              )}
+            </div>
           </DialogHeader>
 
-          {/* 服务商预设快选条 */}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-            {providerOptions.map((provider) => {
-              const active = form.providerType === provider.value
-              return (
-                <button
-                  key={provider.value}
-                  type="button"
-                  onClick={() => applyProviderPreset(provider)}
-                  className={cn(
-                    'flex cursor-pointer flex-col items-start rounded-xl border px-3 py-2 text-left transition-all duration-150',
-                    active
-                      ? 'border-white/35 bg-white/[0.1] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
-                      : 'border-white/[0.08] bg-[#161619] text-zinc-300 hover:border-white/[0.18] hover:bg-[#1c1c21]',
-                  )}
-                >
-                  <strong className="truncate text-xs font-semibold text-foreground">
-                    {provider.label}
-                  </strong>
-                  <small className="mt-0.5 line-clamp-1 text-[10px] text-muted-foreground">
-                    {provider.description}
-                  </small>
-                </button>
-              )
-            })}
-          </div>
-
-          {/* 表单主体 */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="ai-config-name">{t('aiConfig.field.name')}</Label>
-              <Input
-                id="ai-config-name"
-                maxLength={AI_CONFIG_LIMITS.name}
-                value={form.name}
-                onChange={(event) => updateForm('name', event.target.value)}
-              />
-              {fieldErrors.name && <p className="text-xs text-danger">{fieldErrors.name}</p>}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>{t('aiConfig.field.provider')}</Label>
-              <WorkspaceSelect
-                label={t('aiConfig.field.provider')}
-                value={form.providerType}
-                options={providerOptions.map((provider) => ({
-                  value: provider.value,
-                  label: provider.label,
-                  description: provider.description,
-                }))}
-                onChange={(val) => selectProvider(String(val))}
-              />
-            </div>
-
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="ai-config-base-url">{t('aiConfig.field.baseUrl')}</Label>
-              <Input
-                id="ai-config-base-url"
-                type="url"
-                maxLength={AI_CONFIG_LIMITS.baseUrl}
-                value={form.baseUrl}
-                onChange={(event) => updateForm('baseUrl', event.target.value)}
-                placeholder="https://api.example.com"
-              />
-              {fieldErrors.baseUrl && <p className="text-xs text-danger">{fieldErrors.baseUrl}</p>}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>{t('aiConfig.modelType')}</Label>
-              <WorkspaceSelect
-                label={t('aiConfig.modelType')}
-                value={form.modelType}
-                options={currentCapabilities.map((type) => ({
-                  value: type,
-                  label: MODEL_TYPE_LABEL[type],
-                }))}
-                onChange={(val) => selectModelType(val as AiCapability)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="ai-config-model">{t('aiConfig.field.model')}</Label>
-              <Input
-                id="ai-config-model"
-                maxLength={AI_CONFIG_LIMITS.model}
-                value={form.defaultModel}
-                onChange={(event) => updateForm('defaultModel', event.target.value)}
-                placeholder={
-                  suggestedModel(providerLookup.get(form.providerType), form.modelType)
-                  || t('aiConfig.modelPlaceholder')
-                }
-              />
-            </div>
-
-            {form.modelType === 'TEXT' && (
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label>{t('aiConfig.callTimeout')}</Label>
-                <WorkspaceSelect
-                  label={t('aiConfig.callTimeout')}
-                  value={form.callTimeout}
-                  options={MODEL_CALL_TIMEOUTS.map(([value, key]) => ({
-                    value,
-                    label: ['2h', 'unlimited'].includes(key)
-                      ? t(`aiConfig.callTimeout.${key}`)
-                      : t('aiConfig.callTimeout.minutes', { count: key }),
-                  }))}
-                  onChange={(value) => updateForm('callTimeout', value as AiCallTimeout)}
-                />
-                {form.callTimeout === 'UNLIMITED' && (
-                  <p className="text-[11px] text-muted-foreground">{t('aiConfig.callTimeout.hint')}</p>
-                )}
+          {/* 主体双栏：左侧服务商列表 + 右侧紧凑表单 */}
+          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[214px_minmax(0,1fr)]">
+            {/* 桌面左侧服务商目录 */}
+            <aside
+              aria-label={t('aiConfig.field.provider')}
+              className="hidden min-h-0 flex-col border-r border-white/[0.08] bg-[#0e0e11] lg:flex"
+            >
+              <div className="shrink-0 border-b border-white/[0.06] px-3 py-2 text-[11px] font-medium text-zinc-400">
+                {t('aiConfig.field.provider')}
               </div>
-            )}
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="ai-config-api-key">{t('aiConfig.field.apiKey')}</Label>
-                {savedKey && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      keyGeneration.current += 1
-                      setRevealedKey('')
-                      setShowApiKey(false)
-                      setReplacingKey(true)
-                    }}
-                    className="cursor-pointer text-[11px] font-medium text-accent-foreground hover:underline"
-                  >
-                    更换密钥
-                  </button>
-                )}
+              <div className="relative min-h-0 flex-1">
+                <div className="space-y-1 overflow-y-auto overscroll-contain p-2 lg:absolute lg:inset-0">
+                {providerOptions.map((provider) => {
+                  const active = form.providerType === provider.value
+                  return (
+                    <button
+                      key={provider.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => applyProviderPreset(provider)}
+                      className={cn(
+                        'flex w-full cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-all duration-150',
+                        active
+                          ? 'border-white/30 bg-white/[0.1] text-white'
+                          : 'border-transparent bg-transparent text-zinc-300 hover:bg-white/[0.04] hover:text-zinc-100',
+                      )}
+                    >
+                      <span className="flex w-full items-center justify-between gap-1.5">
+                        <strong className="truncate text-xs font-medium">{provider.label}</strong>
+                        {active && <Check size={12} className="shrink-0 text-white" />}
+                      </span>
+                      <small className="line-clamp-1 text-[10px] leading-tight text-zinc-500">
+                        {provider.description}
+                      </small>
+                    </button>
+                  )
+                })}
+                </div>
               </div>
-              <div className="relative flex items-center">
-                <Input
-                  id="ai-config-api-key"
-                  type={savedKey || showApiKey ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  maxLength={AI_CONFIG_LIMITS.apiKey}
-                  value={savedKey ? (showApiKey ? revealedKey : (editingConfig?.apiKeyHint ?? '')) : form.apiKey}
-                  readOnly={savedKey}
-                  onChange={(event) => updateForm('apiKey', event.target.value)}
-                  placeholder={editingConfig?.hasApiKey ? (editingConfig.apiKeyHint ?? 'sk-...') : 'sk-...'}
-                  className="pr-10"
-                />
-                <button
-                  type="button"
-                  aria-label={t(showApiKey ? 'aiConfig.hideApiKey' : 'aiConfig.showApiKey')}
-                  title={t(showApiKey ? 'aiConfig.hideApiKey' : 'aiConfig.showApiKey')}
-                  disabled={revealingKey}
-                  onClick={toggleApiKey}
-                  className="absolute right-2 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground disabled:opacity-50"
-                >
-                  {revealingKey
-                    ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                    : showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
+            </aside>
 
-            <div className="space-y-1.5">
-              <Label className="inline-flex items-center gap-1.5">
-                <Network className="h-3.5 w-3.5 text-muted-foreground" />
-                {t('aiConfig.proxy.title')}
-              </Label>
-              <WorkspaceSelect
-                label={t('aiConfig.proxy.title')}
-                value={form.proxyType}
-                options={AI_PROXY_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: t(option.labelKey),
-                }))}
-                onChange={(proxyType) =>
-                  setForm((current) => ({ ...current, ...proxyDefaults(proxyType as AiProxyType) }))
-                }
-              />
-            </div>
-
-            {proxyEnabled && (
-              <>
-                <div className="space-y-1.5">
-                  <Label htmlFor="ai-proxy-host">{t('aiConfig.proxy.host')}</Label>
-                  <Input
-                    id="ai-proxy-host"
-                    maxLength={AI_CONFIG_LIMITS.proxyHost}
-                    value={form.proxyHost}
-                    onChange={(event) => updateForm('proxyHost', event.target.value)}
-                    placeholder="127.0.0.1"
+            {/* 右侧紧凑表单区 */}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {/* 窄屏显示服务商下拉（桌面端已在左侧目录常驻展示） */}
+                <div className="space-y-1 sm:col-span-2 lg:hidden">
+                  <Label className="text-xs">{t('aiConfig.field.provider')}</Label>
+                  <WorkspaceSelect
+                    label={t('aiConfig.field.provider')}
+                    value={form.providerType}
+                    options={providerOptions.map((provider) => ({
+                      value: provider.value,
+                      label: provider.label,
+                      description: provider.description,
+                    }))}
+                    onChange={(val) => selectProvider(String(val))}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="ai-proxy-port">{t('aiConfig.proxy.port')}</Label>
+
+                <div className="space-y-1">
+                  <Label htmlFor="ai-config-name" className="text-xs">{t('aiConfig.field.name')}</Label>
                   <Input
-                    id="ai-proxy-port"
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={form.proxyPort}
-                    onChange={(event) => updateForm('proxyPort', event.target.value)}
-                    placeholder="7890"
+                    id="ai-config-name"
+                    maxLength={AI_CONFIG_LIMITS.name}
+                    value={form.name}
+                    onChange={(event) => updateForm('name', event.target.value)}
+                    className="h-8.5 text-[13px]"
+                  />
+                  {fieldErrors.name && <p className="text-[11px] text-danger">{fieldErrors.name}</p>}
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs">{t('aiConfig.modelType')}</Label>
+                  <WorkspaceSelect
+                    label={t('aiConfig.modelType')}
+                    value={form.modelType}
+                    options={currentCapabilities.map((type) => ({
+                      value: type,
+                      label: MODEL_TYPE_LABEL[type],
+                    }))}
+                    onChange={(val) => selectModelType(val as AiCapability)}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="ai-proxy-user">{t('aiConfig.proxy.username')}</Label>
+
+                <div className="space-y-1 sm:col-span-2">
+                  <Label htmlFor="ai-config-base-url" className="text-xs">{t('aiConfig.field.baseUrl')}</Label>
                   <Input
-                    id="ai-proxy-user"
-                    maxLength={AI_CONFIG_LIMITS.proxyUsername}
-                    value={form.proxyUsername}
-                    onChange={(event) => updateForm('proxyUsername', event.target.value)}
-                    placeholder={t('aiConfig.proxy.optional')}
+                    id="ai-config-base-url"
+                    type="url"
+                    maxLength={AI_CONFIG_LIMITS.baseUrl}
+                    value={form.baseUrl}
+                    onChange={(event) => updateForm('baseUrl', event.target.value)}
+                    placeholder="https://api.example.com"
+                    className="h-8.5 text-[13px]"
                   />
+                  {fieldErrors.baseUrl && <p className="text-[11px] text-danger">{fieldErrors.baseUrl}</p>}
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="ai-proxy-pass">{t('aiConfig.proxy.password')}</Label>
+
+                <div className="space-y-1">
+                  <div className="flex h-5 items-center justify-between gap-2">
+                    <Label htmlFor="ai-config-api-key" className="text-xs">{t('aiConfig.field.apiKey')}</Label>
+                    {savedKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          keyGeneration.current += 1
+                          setRevealedKey('')
+                          setShowApiKey(false)
+                          setReplacingKey(true)
+                        }}
+                        className="cursor-pointer text-[11px] font-medium text-zinc-300 hover:text-white hover:underline"
+                      >
+                        更换密钥
+                      </button>
+                    )}
+                  </div>
                   <div className="relative flex items-center">
                     <Input
-                      id="ai-proxy-pass"
-                      type={showProxyPassword ? 'text' : 'password'}
+                      id="ai-config-api-key"
+                      type={savedKey || showApiKey ? 'text' : 'password'}
                       autoComplete="new-password"
-                      maxLength={AI_CONFIG_LIMITS.proxyPassword}
-                      value={form.proxyPassword}
-                      disabled={form.removeProxyPassword}
-                      onChange={(event) => updateForm('proxyPassword', event.target.value)}
-                      placeholder={
-                        editingConfig?.hasProxyPassword
-                          ? t('aiConfig.proxy.keepExistingPassword')
-                          : t('aiConfig.proxy.optional')
-                      }
-                      className="pr-10"
+                      maxLength={AI_CONFIG_LIMITS.apiKey}
+                      value={savedKey ? (showApiKey ? revealedKey : (editingConfig?.apiKeyHint ?? '')) : form.apiKey}
+                      readOnly={savedKey}
+                      onChange={(event) => updateForm('apiKey', event.target.value)}
+                      placeholder={editingConfig?.hasApiKey ? (editingConfig.apiKeyHint ?? 'sk-...') : 'sk-...'}
+                      className="h-8.5 pr-9 text-[13px]"
                     />
                     <button
                       type="button"
-                      aria-label={t(showProxyPassword ? 'aiConfig.proxy.hidePassword' : 'aiConfig.proxy.showPassword')}
-                      title={t(showProxyPassword ? 'aiConfig.proxy.hidePassword' : 'aiConfig.proxy.showPassword')}
-                      disabled={form.removeProxyPassword}
-                      onClick={() => setShowProxyPassword((visible) => !visible)}
-                      className="absolute right-2 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-white/[0.06] hover:text-foreground disabled:opacity-50"
+                      aria-label={t(showApiKey ? 'aiConfig.hideApiKey' : 'aiConfig.showApiKey')}
+                      title={t(showApiKey ? 'aiConfig.hideApiKey' : 'aiConfig.showApiKey')}
+                      disabled={revealingKey}
+                      onClick={toggleApiKey}
+                      className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground disabled:opacity-50"
                     >
-                      {showProxyPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {revealingKey
+                        ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                        : showApiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                     </button>
                   </div>
                 </div>
-                {editingConfig?.hasProxyPassword && (
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground sm:col-span-2">
-                    <input
-                      type="checkbox"
-                      checked={form.removeProxyPassword}
-                      onChange={(event) =>
-                        setForm((current) => ({
-                          ...current,
-                          removeProxyPassword: event.target.checked,
-                          proxyPassword: '',
-                        }))
-                      }
+
+                {/* 模型选择 + 自由手动输入组合框 */}
+                <div ref={modelBoxRef} className="space-y-1">
+                  <div className="flex h-5 items-center justify-between gap-1.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Label htmlFor="ai-config-model" className="text-xs">{t('aiConfig.field.model')}</Label>
+                      {fetchedModels && fetchedModels.length > 0 && (
+                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-zinc-400">
+                          {t('aiConfig.modelCount', { count: fetchedModels.length })}
+                        </span>
+                      )}
+                    </div>
+                    {modelListSupported && (
+                      <button
+                        type="button"
+                        disabled={!canFetchModels}
+                        onClick={() => { void fetchModelList(form, editingConfig?.id, { silent: false, openMenu: true }) }}
+                        className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 text-[10px] font-medium text-zinc-200 transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {fetchingModels
+                          ? <LoaderCircle className="h-2.5 w-2.5 animate-spin" />
+                          : <RefreshCw className="h-2.5 w-2.5" />}
+                        <span>{t(fetchingModels ? 'aiConfig.fetchingModels' : 'aiConfig.fetchModels')}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="relative">
+                    <Input
+                      id="ai-config-model"
+                      role="combobox"
+                      aria-expanded={modelDropdownOpen}
+                      aria-controls="ai-model-options-listbox"
+                      aria-autocomplete="list"
+                      autoComplete="off"
+                      maxLength={AI_CONFIG_LIMITS.model}
+                      value={form.defaultModel}
+                      onFocus={() => {
+                        if (fetchedModels && fetchedModels.length > 0) {
+                          setIsTypingFilter(false)
+                          setModelDropdownOpen(true)
+                        }
+                      }}
+                      onChange={(event) => {
+                        updateForm('defaultModel', event.target.value)
+                        if (fetchedModels && fetchedModels.length > 0) {
+                          setIsTypingFilter(true)
+                          setModelDropdownOpen(true)
+                          setHighlightedIndex(-1)
+                        }
+                      }}
+                      onKeyDown={handleModelKeyDown}
+                      placeholder={t('aiConfig.modelPlaceholder')}
+                      className={cn('h-8.5 text-[13px]', fetchedModels && fetchedModels.length > 0 && 'pr-8')}
                     />
-                    <span>{t('aiConfig.proxy.removePassword')}</span>
-                  </label>
+
+                    {fetchedModels && fetchedModels.length > 0 && (
+                      <button
+                        type="button"
+                        aria-label={t('aiConfig.field.model')}
+                        onClick={() => {
+                          setIsTypingFilter(false)
+                          setModelDropdownOpen((openState) => !openState)
+                        }}
+                        className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+                      >
+                        <ChevronDown
+                          size={13}
+                          className={cn('transition-transform duration-150', modelDropdownOpen && 'rotate-180')}
+                        />
+                      </button>
+                    )}
+
+                    {modelDropdownOpen && fetchedModels && (
+                      <div
+                        id="ai-model-options-listbox"
+                        role="listbox"
+                        aria-label={t('aiConfig.field.model')}
+                        className="absolute left-0 right-0 top-[calc(100%+5px)] z-50 max-h-52 overflow-y-auto rounded-xl border border-white/[0.12] bg-[#141418] p-1 shadow-[0_18px_48px_rgba(0,0,0,0.85)] animate-studio-popover"
+                      >
+                        {filteredModels.length > 0 ? (
+                          filteredModels.map((model, index) => {
+                            const selected = form.defaultModel === model.id
+                            const highlighted = index === highlightedIndex
+                            const showSecondaryName = model.name && model.name !== model.id
+                            return (
+                              <button
+                                key={model.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onMouseDown={(event) => {
+                                  event.preventDefault()
+                                  selectModelOption(model)
+                                }}
+                                onMouseEnter={() => setHighlightedIndex(index)}
+                                className={cn(
+                                  'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                                  selected
+                                    ? 'bg-white/[0.12] text-white'
+                                    : highlighted
+                                      ? 'bg-white/[0.07] text-zinc-100'
+                                      : 'text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-100',
+                                )}
+                              >
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate font-mono text-[11px] font-medium">
+                                    {model.id}
+                                  </span>
+                                  {showSecondaryName && (
+                                    <span className="block truncate text-[10px] text-zinc-500">
+                                      {model.name}
+                                    </span>
+                                  )}
+                                </span>
+                                {selected && <Check size={12} className="shrink-0 text-white" />}
+                              </button>
+                            )
+                          })
+                        ) : (
+                          <p className="px-2.5 py-2.5 text-center text-[11px] text-zinc-400">
+                            {t('aiConfig.modelSearchEmpty')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {!modelListSupported && (
+                    <p className="text-[10px] leading-tight text-muted-foreground">
+                      {t('aiConfig.modelListUnsupported')}
+                    </p>
+                  )}
+                </div>
+
+                {form.modelType === 'TEXT' && (
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t('aiConfig.callTimeout')}</Label>
+                    <WorkspaceSelect
+                      label={t('aiConfig.callTimeout')}
+                      value={form.callTimeout}
+                      options={MODEL_CALL_TIMEOUTS.map(([value, key]) => ({
+                        value,
+                        label: ['2h', 'unlimited'].includes(key)
+                          ? t(`aiConfig.callTimeout.${key}`)
+                          : t('aiConfig.callTimeout.minutes', { count: key }),
+                      }))}
+                      onChange={(value) => updateForm('callTimeout', value as AiCallTimeout)}
+                    />
+                    {form.callTimeout === 'UNLIMITED' && (
+                      <p className="text-[10px] leading-tight text-muted-foreground">{t('aiConfig.callTimeout.hint')}</p>
+                    )}
+                  </div>
                 )}
-                {proxyInvalid && (
-                  <p className="text-xs text-danger sm:col-span-2">{t('aiConfig.proxy.invalid')}</p>
+
+                <div className={cn('space-y-1', form.modelType !== 'TEXT' && 'sm:col-span-2')}>
+                  <Label className="inline-flex items-center gap-1.5 text-xs">
+                    <Network className="h-3 w-3 text-muted-foreground" />
+                    {t('aiConfig.proxy.title')}
+                  </Label>
+                  <WorkspaceSelect
+                    label={t('aiConfig.proxy.title')}
+                    value={form.proxyType}
+                    options={AI_PROXY_OPTIONS.map((option) => ({
+                      value: option.value,
+                      label: t(option.labelKey),
+                    }))}
+                    onChange={(proxyType) =>
+                      setForm((current) => ({ ...current, ...proxyDefaults(proxyType as AiProxyType) }))
+                    }
+                  />
+                </div>
+
+                {proxyEnabled && (
+                  <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#151519] p-2.5 sm:col-span-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.25fr_82px_1fr_1fr]">
+                      <div className="space-y-1">
+                        <Label htmlFor="ai-proxy-host" className="text-[11px]">{t('aiConfig.proxy.host')}</Label>
+                        <Input
+                          id="ai-proxy-host"
+                          maxLength={AI_CONFIG_LIMITS.proxyHost}
+                          value={form.proxyHost}
+                          onChange={(event) => updateForm('proxyHost', event.target.value)}
+                          placeholder="127.0.0.1"
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="ai-proxy-port" className="text-[11px]">{t('aiConfig.proxy.port')}</Label>
+                        <Input
+                          id="ai-proxy-port"
+                          type="number"
+                          min={1}
+                          max={65535}
+                          value={form.proxyPort}
+                          onChange={(event) => updateForm('proxyPort', event.target.value)}
+                          placeholder="7890"
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="ai-proxy-user" className="text-[11px]">{t('aiConfig.proxy.username')}</Label>
+                        <Input
+                          id="ai-proxy-user"
+                          maxLength={AI_CONFIG_LIMITS.proxyUsername}
+                          value={form.proxyUsername}
+                          onChange={(event) => updateForm('proxyUsername', event.target.value)}
+                          placeholder={t('aiConfig.proxy.optional')}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="ai-proxy-pass" className="text-[11px]">{t('aiConfig.proxy.password')}</Label>
+                        <div className="relative flex items-center">
+                          <Input
+                            id="ai-proxy-pass"
+                            type={showProxyPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            maxLength={AI_CONFIG_LIMITS.proxyPassword}
+                            value={form.proxyPassword}
+                            disabled={form.removeProxyPassword}
+                            onChange={(event) => updateForm('proxyPassword', event.target.value)}
+                            placeholder={
+                              editingConfig?.hasProxyPassword
+                                ? t('aiConfig.proxy.keepExistingPassword')
+                                : t('aiConfig.proxy.optional')
+                            }
+                            className="h-8 pr-8 text-xs"
+                          />
+                          <button
+                            type="button"
+                            aria-label={t(showProxyPassword ? 'aiConfig.proxy.hidePassword' : 'aiConfig.proxy.showPassword')}
+                            title={t(showProxyPassword ? 'aiConfig.proxy.hidePassword' : 'aiConfig.proxy.showPassword')}
+                            disabled={form.removeProxyPassword}
+                            onClick={() => setShowProxyPassword((visible) => !visible)}
+                            className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-white/[0.06] hover:text-foreground disabled:opacity-50"
+                          >
+                            {showProxyPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    {editingConfig?.hasProxyPassword && (
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={form.removeProxyPassword}
+                          onChange={(event) =>
+                            setForm((current) => ({
+                              ...current,
+                              removeProxyPassword: event.target.checked,
+                              proxyPassword: '',
+                            }))
+                          }
+                        />
+                        <span>{t('aiConfig.proxy.removePassword')}</span>
+                      </label>
+                    )}
+                    {proxyInvalid && (
+                      <p className="text-[11px] text-danger">{t('aiConfig.proxy.invalid')}</p>
+                    )}
+                  </div>
                 )}
-              </>
-            )}
 
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="ai-config-remark">{t('aiConfig.field.remark')}</Label>
-              <Textarea
-                id="ai-config-remark"
-                maxLength={AI_CONFIG_LIMITS.remark}
-                rows={3}
-                value={form.remark}
-                onChange={(event) => updateForm('remark', event.target.value)}
-              />
-            </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <Label htmlFor="ai-config-remark" className="text-xs">{t('aiConfig.field.remark')}</Label>
+                  <Textarea
+                    id="ai-config-remark"
+                    maxLength={AI_CONFIG_LIMITS.remark}
+                    rows={2}
+                    value={form.remark}
+                    onChange={(event) => updateForm('remark', event.target.value)}
+                    className="min-h-[54px] text-xs leading-relaxed"
+                  />
+                </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/60 px-3.5 py-2.5">
-              <div>
-                <strong className="block text-xs font-medium text-foreground">{t('aiConfig.enabled')}</strong>
-                <small className="text-[11px] text-muted-foreground">{t('aiConfig.enabledHint')}</small>
+                <div className="flex items-center justify-between gap-2.5 rounded-xl border border-border/80 bg-muted/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <strong className="block text-xs font-medium text-foreground">{t('aiConfig.enabled')}</strong>
+                    <small className="block truncate text-[10px] text-muted-foreground">{t('aiConfig.enabledHint')}</small>
+                  </div>
+                  <Switch
+                    checked={form.enabled}
+                    onCheckedChange={(checked) => updateForm('enabled', checked)}
+                    aria-label={t('aiConfig.enabled')}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2.5 rounded-xl border border-border/80 bg-muted/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <strong className="block text-xs font-medium text-foreground">{t('aiConfig.default')}</strong>
+                    <small className="block truncate text-[10px] text-muted-foreground">{t('aiConfig.defaultHint')}</small>
+                  </div>
+                  <Switch
+                    checked={form.defaultConfig}
+                    onCheckedChange={(checked) =>
+                      setForm((current) => ({
+                        ...current,
+                        defaultConfig: checked,
+                        enabled: checked || current.enabled,
+                      }))
+                    }
+                    aria-label={t('aiConfig.default')}
+                  />
+                </div>
               </div>
-              <Switch
-                checked={form.enabled}
-                onCheckedChange={(checked) => updateForm('enabled', checked)}
-                aria-label={t('aiConfig.enabled')}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/60 px-3.5 py-2.5">
-              <div>
-                <strong className="block text-xs font-medium text-foreground">{t('aiConfig.default')}</strong>
-                <small className="text-[11px] text-muted-foreground">{t('aiConfig.defaultHint')}</small>
-              </div>
-              <Switch
-                checked={form.defaultConfig}
-                onCheckedChange={(checked) =>
-                  setForm((current) => ({
-                    ...current,
-                    defaultConfig: checked,
-                    enabled: checked || current.enabled,
-                  }))
-                }
-                aria-label={t('aiConfig.default')}
-              />
             </div>
           </div>
 
-          {connectionResult && (
-            <div
-              data-full-message={connectionResult.message}
-              className={cn(
-                'flex items-center gap-2.5 rounded-lg border px-3 py-2 text-xs',
-                connectionResult.reachable
-                  ? 'border-success/35 bg-success/10 text-success'
-                  : 'border-danger/35 bg-danger/10 text-danger',
+          {/* 底部固定操作栏（检测结果直接内联在左侧，不增加弹窗高度） */}
+          <DialogFooter className="shrink-0 items-center justify-between gap-2 border-t border-white/[0.08] bg-[#101013] px-5 py-3">
+            <div className="min-w-0 flex-1">
+              {connectionResult && (
+                <div
+                  data-full-message={connectionResult.message}
+                  className={cn(
+                    'inline-flex max-w-full items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px]',
+                    connectionResult.reachable
+                      ? 'border-success/35 bg-success/10 text-success'
+                      : 'border-danger/35 bg-danger/10 text-danger',
+                  )}
+                >
+                  {connectionResult.reachable
+                    ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    : <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="min-w-0 truncate" title={connectionResult.message}>
+                    {connectionResult.message}
+                  </span>
+                  <small className="shrink-0 opacity-80">
+                    {connectionResult.httpStatus
+                      ? `HTTP ${connectionResult.httpStatus}`
+                      : `${connectionResult.durationMillis ?? 0}ms`}
+                  </small>
+                </div>
               )}
-            >
-              {connectionResult.reachable
-                ? <CheckCircle2 className="h-4 w-4 shrink-0" />
-                : <AlertTriangle className="h-4 w-4 shrink-0" />}
-              <span className="min-w-0 flex-1 truncate" title={connectionResult.message}>
-                {connectionResult.message}
-              </span>
-              <small className="shrink-0 opacity-85">
-                {connectionResult.httpStatus
-                  ? `HTTP ${connectionResult.httpStatus}`
-                  : `${connectionResult.durationMillis ?? 0}ms`}
-              </small>
             </div>
-          )}
 
-          {displayError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-danger/35 bg-danger/10 px-3.5 py-2.5 text-xs text-danger"
-            >
-              {displayError}
+            <div className="flex shrink-0 items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={onClose}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={draftTestMutation.isPending || saving || !form.baseUrl || proxyInvalid}
+                onClick={() => draftTestMutation.mutate()}
+              >
+                {draftTestMutation.isPending
+                  ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                  : <PlugZap className="h-3.5 w-3.5" />}
+                <span>{t(draftTestMutation.isPending ? 'aiConfig.testing' : 'aiConfig.testConnection')}</span>
+              </Button>
+              <Button type="submit" size="sm" disabled={saving || proxyInvalid}>
+                {saving && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
+                <span>{t(saving ? 'common.saving' : 'common.save')}</span>
+              </Button>
             </div>
-          )}
-
-          <DialogFooter className="border-t border-border/70 pt-4">
-            <Button variant="secondary" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={draftTestMutation.isPending || saving || !form.baseUrl || proxyInvalid}
-              onClick={() => draftTestMutation.mutate()}
-            >
-              {draftTestMutation.isPending
-                ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                : <PlugZap className="h-3.5 w-3.5" />}
-              <span>{t(draftTestMutation.isPending ? 'aiConfig.testing' : 'aiConfig.testConnection')}</span>
-            </Button>
-            <Button type="submit" disabled={saving || proxyInvalid}>
-              {saving && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
-              <span>{t(saving ? 'common.saving' : 'common.save')}</span>
-            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

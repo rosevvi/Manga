@@ -19,7 +19,21 @@ public enum AiProviderConfigResponseCode implements ResponseCode {
     /** 切换供应商时不可沿用另一供应商的密钥。 */
     AGNES_KEY_REQUIRED("AI_AGNES_KEY_REQUIRED", "更换 Agnes 服务商配置时请填写当前供应商的 API Key"),
     /** AI 出站代理配置无效。 */
-    PROXY_CONFIG_INVALID("AI_PROXY_CONFIG_INVALID", "代理配置不正确");
+    PROXY_CONFIG_INVALID("AI_PROXY_CONFIG_INVALID", "代理配置不正确"),
+    /** 当前供应商没有已接入的模型目录协议。 */
+    MODEL_LIST_UNSUPPORTED("AI_MODEL_LIST_UNSUPPORTED", "该服务商暂不支持获取模型列表，请手动填写模型编码"),
+    /** 上游模型目录要求提供密钥。 */
+    MODEL_LIST_KEY_REQUIRED("AI_MODEL_LIST_KEY_REQUIRED", "请填写当前服务地址的 API Key"),
+    /** 上游拒绝访问模型目录。 */
+    MODEL_LIST_AUTH_FAILED("AI_MODEL_LIST_AUTH_FAILED", "服务商拒绝访问模型列表，请检查 API Key 和权限"),
+    /** 上游限制模型目录查询频率。 */
+    MODEL_LIST_RATE_LIMITED("AI_MODEL_LIST_RATE_LIMITED", "服务商限制了模型列表查询频率，请稍后重试"),
+    /** 上游模型目录无法访问。 */
+    MODEL_LIST_REQUEST_FAILED("AI_MODEL_LIST_REQUEST_FAILED", "获取模型列表失败，请检查服务地址、网络或代理配置"),
+    /** 上游模型目录请求超时。 */
+    MODEL_LIST_TIMEOUT("AI_MODEL_LIST_TIMEOUT", "获取模型列表超时，请稍后重试"),
+    /** 上游响应不符合模型目录协议。 */
+    MODEL_LIST_INVALID_RESPONSE("AI_MODEL_LIST_INVALID_RESPONSE", "服务商返回的模型列表格式无效或超出大小限制");
 
     /** 稳定业务编码。 */
     private final String code;

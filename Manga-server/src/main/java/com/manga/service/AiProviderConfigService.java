@@ -19,6 +19,7 @@ import com.manga.dto.AiProviderConnectionTestResponse;
 import com.manga.dto.AiProviderConfigCreateRequest;
 import com.manga.dto.AiProviderConfigResponse;
 import com.manga.dto.AiProviderConfigUpdateRequest;
+import com.manga.dto.AiProviderModelOptionResponse;
 import com.manga.dto.AiProviderOptionResponse;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.AiProviderConfig;
@@ -81,7 +82,7 @@ public class AiProviderConfigService {
     public List<AiProviderOptionResponse> findProviderOptions() {
         return Arrays.stream(AiProviderType.values())
                 .map(provider -> new AiProviderOptionResponse(
-                        provider, provider.label(), provider.defaultBaseUrl(), provider.recommendedModel(),
+                        provider, provider.label(), provider.defaultBaseUrl(),
                         provider.apiKeyRequired(), provider.capabilities(), provider.description()))
                 .toList();
     }
@@ -297,6 +298,38 @@ public class AiProviderConfigService {
         return testConnection(config, apiKey, proxyPassword);
     }
 
+    /** 查询草稿供应商的模型目录，仅对匹配的连接复用已保存凭据。 */
+    public List<AiProviderModelOptionResponse> listModels(AiProviderConnectionTestRequest request) {
+        long ownerUserId = SecurityUtils.requireCurrentUserId();
+        AiProviderConfig savedConfig = request.configId() == null ? null : requireOwned(request.configId(), ownerUserId);
+        AiProviderType provider = request.providerType();
+        String baseUrl = normalizeBaseUrl(request.baseUrl());
+        URI serviceUri = URI.create(baseUrl);
+        if (serviceUri.getRawUserInfo() != null || serviceUri.getRawQuery() != null || serviceUri.getRawFragment() != null
+                || (provider == AiProviderType.AGNES && !AgnesEndpoint.supports(baseUrl))) {
+            throw new BusinessException(AiProviderConfigResponseCode.BASE_URL_INVALID);
+        }
+        String apiKey = normalize(request.apiKey());
+        if (apiKey == null && savedConfig != null && savedConfig.getProviderType() == provider
+                && baseUrl.equals(savedConfig.getBaseUrl()) && savedConfig.getApiKeyCiphertext() != null) {
+            apiKey = secretCipher.decrypt(savedConfig.getApiKeyCiphertext());
+        }
+        AiProxyType proxyType = AiProxyType.normalize(request.proxyType());
+        boolean reuseProxyPassword = savedConfig != null && proxyType.enabled()
+                && proxyType == savedConfig.getProxyType()
+                && Objects.equals(normalize(request.proxyHost()), savedConfig.getProxyHost())
+                && Objects.equals(request.proxyPort(), savedConfig.getProxyPort())
+                && Objects.equals(normalize(request.proxyUsername()), savedConfig.getProxyUsername());
+        String proxyPassword = resolveDraftProxyPassword(request, reuseProxyPassword ? savedConfig : null);
+        AiProviderProxySettings proxy = proxyRuntimeSettings(proxyType, request.proxyHost(), request.proxyPort(),
+                request.proxyUsername(), proxyPassword);
+        List<AiProviderModelOptionResponse> models = aiProviderHttpClient.listModels(provider, serviceUri, apiKey, proxy);
+        if (provider != AiProviderType.AGNES) {
+            return models;
+        }
+        return models.stream().filter(model -> isAgnesModel(request.modelType(), model.id())).toList();
+    }
+
     /** 检测 AI 服务连接并生成安全结果摘要。 */
     private AiProviderConnectionTestResponse testConnection(AiProviderConfig config, String apiKey, String proxyPassword) {
         Instant startedAt = Instant.now();
@@ -486,7 +519,7 @@ public class AiProviderConfigService {
                 config.getDefaultModel(), config.getModelType(), ModelCallTimeout.resolve(config.getCallTimeout()),
                 config.getApiKeyCiphertext() != null, config.getApiKeyHint(),
                 config.getProviderType().label(), config.getProviderType().description(),
-                config.getProviderType().recommendedModel(), config.getProviderType().apiKeyRequired(),
+                config.getProviderType().apiKeyRequired(),
                 config.getProviderType().capabilities(),
                 AiProxyType.normalize(config.getProxyType()), config.getProxyHost(), config.getProxyPort(),
                 config.getProxyUsername(), config.getProxyPasswordCiphertext() != null, config.getProxyPasswordHint(),
@@ -500,12 +533,16 @@ public class AiProviderConfigService {
         if (!AgnesEndpoint.supports(normalizeBaseUrl(baseUrl))) {
             throw new BusinessException(AiProviderConfigResponseCode.BASE_URL_INVALID);
         }
-        String modelId = normalize(model);
-        boolean image = (Objects.isNull(type) || type == AiModelType.IMAGE) && AgnesImageModel.find(modelId).isPresent();
-        boolean video = (Objects.isNull(type) || type == AiModelType.VIDEO) && AgnesVideoModel.find(modelId).isPresent();
-        if (!image && !video) {
+        if (!isAgnesModel(type, normalize(model))) {
             throw new BusinessException(AiProviderConfigResponseCode.MODEL_TYPE_INVALID);
         }
+    }
+
+    /** 判断模型是否属于平台支持的 Agnes 图片或视频系列。 */
+    private boolean isAgnesModel(AiModelType type, String modelId) {
+        boolean image = (Objects.isNull(type) || type == AiModelType.IMAGE) && AgnesImageModel.find(modelId).isPresent();
+        boolean video = (Objects.isNull(type) || type == AiModelType.VIDEO) && AgnesVideoModel.find(modelId).isPresent();
+        return image || video;
     }
 
     /** 切换到或离开 Agnes 必须显式提交当前供应商的凭据。 */

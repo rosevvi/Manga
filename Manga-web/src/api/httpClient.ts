@@ -17,12 +17,18 @@ export function configureHttpAuth(handlers: {
   onUnauthorized = handlers.onUnauthorized ?? null
 }
 
-/** 共享 Axios 实例：统一 REST 基准地址、请求超时与 JSON 信封解包。 */
+/** 共享 Axios 实例：统一 REST 基准地址与响应信封解包（不写死全局 Content-Type，避免覆盖 FormData 的 multipart 边界）。 */
 export const httpClient = axios.create({
   baseURL: AUTH_CONFIG.apiBaseUrl,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+})
+
+httpClient.interceptors.request.use((config) => {
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+    // 使用 Axios 的 false 标记彻底禁止发送 Content-Type（防止被 transformRequest 转 JSON 或被 dispatchRequest 补成 x-www-form-urlencoded），
+    // 让浏览器自动生成携带 boundary 的 multipart/form-data。
+    config.headers.set('Content-Type', false)
+  }
+  return config
 })
 
 export interface ApiRequestOptions extends AxiosRequestConfig {
@@ -49,7 +55,7 @@ export async function apiRequest<T>(options: ApiRequestOptions): Promise<T> {
   } = options
 
   const resolvedToken = skipAuth ? null : (accessToken !== undefined ? accessToken : getToken())
-  const requestHeaders: Record<string, string> = {}
+  const requestHeaders: Record<string, string | false> = {}
 
   if (headers && typeof headers === 'object') {
     for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
@@ -63,9 +69,18 @@ export async function apiRequest<T>(options: ApiRequestOptions): Promise<T> {
     requestHeaders.Authorization = `${AUTH_CONFIG.bearerType} ${resolvedToken}`
   }
 
-  if (typeof FormData !== 'undefined' && axiosConfig.data instanceof FormData) {
-    // 交由浏览器自动生成包含 boundary 的 multipart/form-data 请求头。
-    delete requestHeaders['Content-Type']
+  const isFormData = typeof FormData !== 'undefined' && axiosConfig.data instanceof FormData
+  if (isFormData) {
+    // 禁止附加 Content-Type，交由浏览器自动生成包含 boundary 的 multipart/form-data 请求头。
+    for (const key of Object.keys(requestHeaders)) {
+      if (key.toLowerCase() === 'content-type') delete requestHeaders[key]
+    }
+    requestHeaders['Content-Type'] = false
+  } else {
+    const hasContentType = Object.keys(requestHeaders).some((key) => key.toLowerCase() === 'content-type')
+    if (!hasContentType) {
+      requestHeaders['Content-Type'] = 'application/json'
+    }
   }
 
   try {

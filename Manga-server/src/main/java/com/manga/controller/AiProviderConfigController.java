@@ -7,6 +7,7 @@ import com.manga.dto.AiProviderConnectionTestResponse;
 import com.manga.dto.AiProviderConfigCreateRequest;
 import com.manga.dto.AiProviderConfigResponse;
 import com.manga.dto.AiProviderConfigUpdateRequest;
+import com.manga.dto.AiProviderModelOptionResponse;
 import com.manga.dto.AiProviderOptionResponse;
 import com.manga.service.AiProviderConfigService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -57,6 +58,19 @@ public class AiProviderConfigController {
                 SecurityUtils.getCurrentUsername());
         List<AiProviderOptionResponse> result = configService.findProviderOptions();
         log.info("[AiProviderConfigController#findProviderOptions] response count={}", result.size());
+        return ApiResponse.success(result);
+    }
+
+    /** 查询正在编辑的 AI 服务可选模型，支持尚未保存的配置。 */
+    @PostMapping("/models")
+    @Operation(summary = "获取 AI 服务模型列表", description = "使用配置草稿的地址与凭据查询，结果中的 id 可填入 defaultModel。")
+    public ApiResponse<List<AiProviderModelOptionResponse>> listModels(
+            @Valid @RequestBody AiProviderConnectionTestRequest request) {
+        log.info("[AiProviderConfigController#listModels] request subject={} configId={} provider={}",
+                SecurityUtils.getCurrentUsername(), request.configId(), request.providerType());
+        List<AiProviderModelOptionResponse> result = configService.listModels(request);
+        log.info("[AiProviderConfigController#listModels] response configId={} provider={} count={}",
+                request.configId(), request.providerType(), result.size());
         return ApiResponse.success(result);
     }
 

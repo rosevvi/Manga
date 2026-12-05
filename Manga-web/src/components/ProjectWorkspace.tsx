@@ -21,6 +21,7 @@ import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import { REVISION_CONFLICT_CODE } from '@/constants/changeSet'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { PROJECT_LIMITS } from '@/constants/project'
+import { toast } from '@/stores/toastStore'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -167,7 +168,9 @@ export default function ProjectWorkspace({
       await action()
     } catch (failure: any) {
       if (failure?.code === REVISION_CONFLICT_CODE) setConflict(true)
-      setError(failure?.message || String(failure))
+      const message = failure?.message || String(failure)
+      setError(message)
+      toast.error(message)
     } finally {
       setBusy(false)
     }

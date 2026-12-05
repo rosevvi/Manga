@@ -21,6 +21,7 @@ import {
   PROJECT_TYPES,
   PROJECT_VISIBILITY_SCOPE,
 } from '@/constants/project'
+import { toast } from '@/stores/toastStore'
 import ImageInput from '@/components/ImageInput'
 import MediaImage from '@/components/MediaImage'
 import { useWorkspaceConfirm } from '@/components/WorkspaceConfirmDialog'
@@ -81,7 +82,7 @@ interface ProjectModuleProps {
   onOpenProject: (project: any) => void
 }
 
-/** 项目列表与创建/编辑弹窗（TS + Tailwind + shadcn Dialog + TanStack Query）。 */
+/** 项目列表与单屏双栏创建/编辑弹窗（TS + Tailwind + shadcn Dialog + TanStack Query + 悬浮 Toast）。 */
 export default function ProjectModule({
   accessToken,
   projects,
@@ -96,7 +97,7 @@ export default function ProjectModule({
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<any>(null)
   const [form, setForm] = useState<ProjectFormState>(EMPTY_PROJECT)
-  const [formError, setFormError] = useState('')
+  const [actionError, setActionError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<'name', string>>>({})
   const [artStyleMode, setArtStyleMode] = useState<'preset' | 'custom'>('preset')
 
@@ -117,24 +118,32 @@ export default function ProjectModule({
       await onProjectsChanged()
       const wasCreate = !editingProject
       closeEditor()
+      toast.success(wasCreate ? '项目已创建' : '项目设置已保存')
       if (wasCreate && savedProject?.id) onOpenProject(savedProject)
     },
-    onError: (err: Error) => setFormError(err.message),
+    onError: (err: Error) => {
+      toast.error(err.message, editingProject ? '保存项目失败' : '创建项目失败')
+    },
   })
 
   const deleteMutation = useMutation({
     mutationFn: (projectId: number) => deleteProject(token, projectId),
     onSuccess: async () => {
       await onProjectsChanged()
+      setActionError('')
+      toast.success('项目已删除')
     },
-    onError: (err: Error) => setFormError(err.message),
+    onError: (err: Error) => {
+      setActionError(err.message)
+      toast.error(err.message, '删除项目失败')
+    },
   })
 
   const openCreate = () => {
     setEditingProject(null)
     setArtStyleMode('preset')
     setForm(EMPTY_PROJECT)
-    setFormError('')
+    setActionError('')
     setFieldErrors({})
     setEditorOpen(true)
   }
@@ -155,7 +164,7 @@ export default function ProjectModule({
       artStyleImagePrompt: project.artStyleImagePrompt ?? '',
       artStyleImageUrl: project.artStyleImageUrl ?? '',
     })
-    setFormError('')
+    setActionError('')
     setFieldErrors({})
     setEditorOpen(true)
   }
@@ -163,7 +172,6 @@ export default function ProjectModule({
   const closeEditor = () => {
     setEditorOpen(false)
     setEditingProject(null)
-    setFormError('')
     setFieldErrors({})
   }
 
@@ -199,9 +207,9 @@ export default function ProjectModule({
     event.preventDefault()
     if (!form.name.trim()) {
       setFieldErrors({ name: t('common.fieldRequired') })
+      toast.warning(t('common.fieldRequired'), t('projects.field.name'))
       return
     }
-    setFormError('')
     saveMutation.mutate({
       ...form,
       artStyle: artStyleMode === 'custom' ? CUSTOM_ART_STYLE : form.artStyle,
@@ -230,7 +238,7 @@ export default function ProjectModule({
         projects={projects}
         loading={loading}
         error={error}
-        actionError={!editorOpen ? formError : ''}
+        actionError={!editorOpen ? actionError : ''}
         onOpen={onOpenProject}
         onCreate={openCreate}
         onEdit={openEdit}
@@ -238,283 +246,306 @@ export default function ProjectModule({
       />
 
       <Dialog open={editorOpen} onOpenChange={(open) => { if (!open) closeEditor() }}>
-        <DialogContent closeLabel={t('common.close')} className="max-w-[780px] p-6">
-          <form onSubmit={submitProject} noValidate className="space-y-5">
-            <DialogHeader className="border-b border-white/[0.08] pb-3.5">
-              <span className="text-[11px] font-medium tracking-[0.16em] text-zinc-500 uppercase">
-                {t('projects.editorEyebrow')}
-              </span>
-              <DialogTitle>
-                {editingProject ? form.name || t('projects.editTitle') : t('projects.createTitle')}
-              </DialogTitle>
+        <DialogContent
+          closeLabel={t('common.close')}
+          className="flex max-h-[92dvh] max-w-[960px] flex-col gap-0 overflow-hidden p-0"
+        >
+          <form onSubmit={submitProject} noValidate className="flex min-h-0 flex-1 flex-col">
+            <DialogHeader className="shrink-0 border-b border-white/[0.08] px-5 py-3 pr-12">
+              <div className="flex items-center gap-2.5">
+                <span className="text-[10px] font-medium tracking-[0.16em] text-zinc-500 uppercase">
+                  {t('projects.editorEyebrow')}
+                </span>
+                <span className="h-3 w-px bg-white/[0.12]" aria-hidden="true" />
+                <DialogTitle className="truncate text-base">
+                  {editingProject ? form.name || t('projects.editTitle') : t('projects.createTitle')}
+                </DialogTitle>
+              </div>
             </DialogHeader>
 
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="project-name">{t('projects.field.name')}</Label>
-                <Input
-                  id="project-name"
-                  maxLength={PROJECT_LIMITS.name}
-                  value={form.name}
-                  onChange={(event) => updateForm('name', event.target.value)}
-                />
-                {fieldErrors.name && <p className="text-xs text-red-400">{fieldErrors.name}</p>}
-              </div>
-
-              <section aria-label={t('projects.field.genre')} className="space-y-2">
-                <Label className="inline-flex items-center gap-1.5">
-                  <Type size={13} className="text-zinc-400" />
-                  {t('projects.field.genre')}
-                </Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {PROJECT_TYPES.map((type) => {
-                    const active = form.genre === type
-                    return (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => updateForm('genre', type)}
-                        className={cn(
-                          'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-all duration-150',
-                          active
-                            ? 'border-white/40 bg-white text-zinc-950'
-                            : 'border-white/[0.08] bg-[#16161a] text-zinc-300 hover:border-white/[0.18] hover:text-white',
-                        )}
-                      >
-                        {active && <Check size={12} />}
-                        <span>{type}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </section>
-
-              <section aria-label={t('projects.field.aspectRatio')} className="space-y-2">
-                <Label className="inline-flex items-center gap-1.5">
-                  <Monitor size={13} className="text-zinc-400" />
-                  {t('projects.field.aspectRatio')}
-                </Label>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {PROJECT_ASPECT_RATIOS.map((ratio) => {
-                    const active = form.aspectRatio === ratio.value
-                    return (
-                      <button
-                        key={ratio.value}
-                        type="button"
-                        onClick={() => updateForm('aspectRatio', ratio.value)}
-                        className={cn(
-                          'flex cursor-pointer flex-col items-start rounded-xl border px-3 py-2 text-left transition-all duration-150',
-                          active
-                            ? 'border-white/40 bg-white/[0.1] text-white'
-                            : 'border-white/[0.08] bg-[#16161a] text-zinc-300 hover:border-white/[0.18]',
-                        )}
-                      >
-                        <strong className="text-xs font-semibold">{t(ratio.labelKey)}</strong>
-                        <span className="mt-0.5 text-[11px] text-zinc-500">{t(ratio.descriptionKey)}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </section>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <section className="space-y-2">
-                  <Label className="inline-flex items-center gap-1.5">
-                    <Sparkles size={13} className="text-zinc-400" />
-                    {t('projects.field.status')}
-                  </Label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {Object.values(PROJECT_STATUS).map((status) => {
-                      const active = form.status === status
-                      return (
-                        <button
-                          key={status}
-                          type="button"
-                          onClick={() => updateForm('status', status)}
-                          className={cn(
-                            'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
-                            active
-                              ? 'border-white/40 bg-white text-zinc-950'
-                              : 'border-white/[0.08] bg-[#16161a] text-zinc-300 hover:border-white/[0.18]',
-                          )}
-                        >
-                          {active && <Check size={12} />}
-                          <span>{t(`projectStatus.${status}`)}</span>
-                        </button>
-                      )
-                    })}
+            {/* 桌面双栏单屏布局：左栏基础配置与简介，右栏封面与画风 */}
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3.5">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
+                {/* 左栏：基础属性 */}
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="project-name" className="text-xs">{t('projects.field.name')}</Label>
+                    <Input
+                      id="project-name"
+                      maxLength={PROJECT_LIMITS.name}
+                      value={form.name}
+                      onChange={(event) => updateForm('name', event.target.value)}
+                      className="h-8.5 text-[13px]"
+                    />
+                    {fieldErrors.name && <p className="text-[11px] text-red-400">{fieldErrors.name}</p>}
                   </div>
-                </section>
 
-                <section className="space-y-2">
-                  <Label className="inline-flex items-center gap-1.5">
-                    <Shield size={13} className="text-zinc-400" />
-                    {t('projects.field.visibility')}
-                  </Label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {VISIBILITY_OPTIONS.map(({ value, labelKey, icon: Icon }) => {
-                      const active = form.visibilityScope === value
-                      return (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => updateForm('visibilityScope', value)}
-                          className={cn(
-                            'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
-                            active
-                              ? 'border-white/40 bg-white text-zinc-950'
-                              : 'border-white/[0.08] bg-[#16161a] text-zinc-300 hover:border-white/[0.18]',
-                          )}
-                        >
-                          <Icon size={12} />
-                          <span>{t(labelKey)}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </section>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label>{t('projects.field.cover')}</Label>
-                <ImageInput
-                  accessToken={token}
-                  value={form.coverUrl}
-                  previewUrl={form.coverUrl === editingProject?.coverUrl ? editingProject?.coverPreviewUrl : undefined}
-                  maxLength={PROJECT_LIMITS.coverUrl}
-                  uploadSubDir="project-covers"
-                  onChange={(value: string) => updateForm('coverUrl', value)}
-                  onError={setFormError}
-                  placeholder={t('projects.uploadUrlPlaceholder')}
-                />
-              </div>
-
-              <section aria-label={t('projects.field.artStyle')} className="space-y-3 rounded-xl border border-white/[0.08] bg-[#141418] p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Label className="inline-flex items-center gap-1.5">
-                    <Palette size={13} className="text-zinc-400" />
-                    {t('projects.field.artStyle')}
-                  </Label>
-                  <div role="group" aria-label={t('projects.field.artStyle')} className="inline-flex gap-1 rounded-lg border border-white/[0.08] bg-[#0b0b0d] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => switchArtStyleMode('preset')}
-                      className={cn(
-                        'h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors',
-                        artStyleMode === 'preset' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
-                      )}
-                    >
-                      {t('projects.artStylePreset')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => switchArtStyleMode('custom')}
-                      className={cn(
-                        'h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors',
-                        artStyleMode === 'custom' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
-                      )}
-                    >
-                      {t('projects.artStyleCustom')}
-                    </button>
-                  </div>
-                </div>
-
-                {artStyleMode === 'preset' ? (
-                  presetsQuery.isLoading ? (
-                    <div className="py-6 text-center text-xs text-zinc-500">{t('common.loading')}</div>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                      {artStylePresets.map((preset) => {
-                        const active = form.artStyle === preset.key
+                  <section aria-label={t('projects.field.genre')} className="space-y-1.5">
+                    <Label className="inline-flex items-center gap-1.5 text-xs">
+                      <Type size={12} className="text-zinc-400" />
+                      {t('projects.field.genre')}
+                    </Label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PROJECT_TYPES.map((type) => {
+                        const active = form.genre === type
                         return (
                           <button
-                            key={preset.key}
+                            key={type}
                             type="button"
-                            onClick={() => selectPreset(preset)}
+                            onClick={() => updateForm('genre', type)}
                             className={cn(
-                              'flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-[#111113] text-left transition-all',
+                              'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-all duration-150',
                               active
-                                ? 'border-white/60 ring-1 ring-white/40'
-                                : 'border-white/[0.08] hover:border-white/[0.2]',
+                                ? 'border-white/40 bg-white text-zinc-950'
+                                : 'border-white/[0.08] bg-[#16161a] text-zinc-300 hover:border-white/[0.18] hover:text-white',
                             )}
                           >
-                            <span className="relative grid aspect-[16/10] w-full place-items-center overflow-hidden bg-[#19191d]">
-                              <MediaImage
-                                src={preset.referenceImagePath}
-                                fallback={<div className="flex h-full w-full items-center justify-center text-zinc-600"><ImageOff size={16} /></div>}
-                                className="absolute inset-0 h-full w-full object-cover"
-                              />
-                            </span>
-                            <strong className="truncate px-2.5 py-1.5 text-xs font-medium text-zinc-200">
-                              {preset.name}
-                            </strong>
+                            {active && <Check size={11} />}
+                            <span>{type}</span>
                           </button>
                         )
                       })}
                     </div>
-                  )
-                ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <Label>{t('projects.field.artStyleImageUrl')}</Label>
-                      <ImageInput
-                        accessToken={token}
-                        value={form.artStyleImageUrl}
-                        previewUrl={
-                          form.artStyleImageUrl === editingProject?.artStyleImageUrl
-                            ? editingProject?.artStyleImagePreviewUrl
-                            : undefined
-                        }
-                        maxLength={PROJECT_LIMITS.artStyleImageUrl}
-                        uploadSubDir="art-style-references"
-                        onChange={(value: string) => updateForm('artStyleImageUrl', value)}
-                        onError={setFormError}
-                        placeholder={t('projects.uploadUrlPlaceholder')}
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label>{t('projects.field.artStyleImagePrompt')}</Label>
-                      <Textarea
-                        maxLength={PROJECT_LIMITS.artStyleImagePrompt}
-                        rows={3}
-                        value={form.artStyleImagePrompt}
-                        onChange={(event) => updateForm('artStyleImagePrompt', event.target.value)}
-                      />
-                    </div>
-                    <div className="space-y-1.5 sm:col-span-2">
-                      <Label>{t('projects.field.artStyleDescription')}</Label>
-                      <Textarea
-                        maxLength={PROJECT_LIMITS.artStyleDescription}
-                        rows={3}
-                        value={form.artStyleDescription}
-                        onChange={(event) => updateForm('artStyleDescription', event.target.value)}
-                      />
-                    </div>
-                  </div>
-                )}
-              </section>
+                  </section>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="project-desc">{t('projects.field.description')}</Label>
-                <Textarea
-                  id="project-desc"
-                  maxLength={PROJECT_LIMITS.description}
-                  rows={4}
-                  value={form.description}
-                  onChange={(event) => updateForm('description', event.target.value)}
-                />
+                  <section aria-label={t('projects.field.aspectRatio')} className="space-y-1.5">
+                    <Label className="inline-flex items-center gap-1.5 text-xs">
+                      <Monitor size={12} className="text-zinc-400" />
+                      {t('projects.field.aspectRatio')}
+                    </Label>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {PROJECT_ASPECT_RATIOS.map((ratio) => {
+                        const active = form.aspectRatio === ratio.value
+                        return (
+                          <button
+                            key={ratio.value}
+                            type="button"
+                            onClick={() => updateForm('aspectRatio', ratio.value)}
+                            className={cn(
+                              'flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-all duration-150',
+                              active
+                                ? 'border-white/40 bg-white/[0.1] text-white'
+                                : 'border-white/[0.08] bg-[#16161a] text-zinc-300 hover:border-white/[0.18]',
+                            )}
+                          >
+                            <strong className="text-xs font-semibold">{t(ratio.labelKey)}</strong>
+                            <span className="text-[10px] leading-tight text-zinc-500">{t(ratio.descriptionKey)}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <section className="space-y-1.5">
+                      <Label className="inline-flex items-center gap-1.5 text-xs">
+                        <Sparkles size={12} className="text-zinc-400" />
+                        {t('projects.field.status')}
+                      </Label>
+                      <div className="flex flex-wrap gap-1">
+                        {Object.values(PROJECT_STATUS).map((status) => {
+                          const active = form.status === status
+                          return (
+                            <button
+                              key={status}
+                              type="button"
+                              onClick={() => updateForm('status', status)}
+                              className={cn(
+                                'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all',
+                                active
+                                  ? 'border-white/40 bg-white text-zinc-950'
+                                  : 'border-white/[0.08] bg-[#16161a] text-zinc-300 hover:border-white/[0.18]',
+                              )}
+                            >
+                              {active && <Check size={11} />}
+                              <span>{t(`projectStatus.${status}`)}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </section>
+
+                    <section className="space-y-1.5">
+                      <Label className="inline-flex items-center gap-1.5 text-xs">
+                        <Shield size={12} className="text-zinc-400" />
+                        {t('projects.field.visibility')}
+                      </Label>
+                      <div className="flex flex-wrap gap-1">
+                        {VISIBILITY_OPTIONS.map(({ value, labelKey, icon: Icon }) => {
+                          const active = form.visibilityScope === value
+                          return (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() => updateForm('visibilityScope', value)}
+                              className={cn(
+                                'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all',
+                                active
+                                  ? 'border-white/40 bg-white text-zinc-950'
+                                  : 'border-white/[0.08] bg-[#16161a] text-zinc-300 hover:border-white/[0.18]',
+                              )}
+                            >
+                              <Icon size={11} />
+                              <span>{t(labelKey)}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label htmlFor="project-desc" className="text-xs">{t('projects.field.description')}</Label>
+                    <Textarea
+                      id="project-desc"
+                      maxLength={PROJECT_LIMITS.description}
+                      rows={3}
+                      value={form.description}
+                      onChange={(event) => updateForm('description', event.target.value)}
+                      className="min-h-[76px] text-xs leading-relaxed"
+                    />
+                  </div>
+                </div>
+
+                {/* 右栏：项目封面与画风 */}
+                <div className="space-y-3">
+                  <ImageInput
+                    compact
+                    label={<Label className="text-xs">{t('projects.field.cover')}</Label>}
+                    accessToken={token}
+                    value={form.coverUrl}
+                    previewUrl={form.coverUrl === editingProject?.coverUrl ? editingProject?.coverPreviewUrl : undefined}
+                    maxLength={PROJECT_LIMITS.coverUrl}
+                    uploadSubDir="project-covers"
+                    onChange={(value: string) => updateForm('coverUrl', value)}
+                    placeholder={t('projects.uploadUrlPlaceholder')}
+                  />
+
+                  <section
+                    aria-label={t('projects.field.artStyle')}
+                    className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#141418] p-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label className="inline-flex items-center gap-1.5 text-xs">
+                        <Palette size={12} className="text-zinc-400" />
+                        {t('projects.field.artStyle')}
+                      </Label>
+                      <div
+                        role="group"
+                        aria-label={t('projects.field.artStyle')}
+                        className="inline-flex gap-1 rounded-lg border border-white/[0.08] bg-[#0b0b0d] p-0.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => switchArtStyleMode('preset')}
+                          className={cn(
+                            'h-6 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors',
+                            artStyleMode === 'preset' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
+                          )}
+                        >
+                          {t('projects.artStylePreset')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => switchArtStyleMode('custom')}
+                          className={cn(
+                            'h-6 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors',
+                            artStyleMode === 'custom' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
+                          )}
+                        >
+                          {t('projects.artStyleCustom')}
+                        </button>
+                      </div>
+                    </div>
+
+                    {artStyleMode === 'preset' ? (
+                      presetsQuery.isLoading ? (
+                        <div className="py-6 text-center text-xs text-zinc-500">{t('common.loading')}</div>
+                      ) : (
+                        <div className="grid max-h-[244px] grid-cols-3 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-4">
+                          {artStylePresets.map((preset) => {
+                            const active = form.artStyle === preset.key
+                            return (
+                              <button
+                                key={preset.key}
+                                type="button"
+                                onClick={() => selectPreset(preset)}
+                                className={cn(
+                                  'flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-[#111113] text-left transition-all',
+                                  active
+                                    ? 'border-white/60 ring-1 ring-white/40'
+                                    : 'border-white/[0.08] hover:border-white/[0.2]',
+                                )}
+                              >
+                                <span className="relative grid aspect-[16/10] w-full place-items-center overflow-hidden bg-[#19191d]">
+                                  <MediaImage
+                                    src={preset.referenceImagePath}
+                                    fallback={
+                                      <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                                        <ImageOff size={15} />
+                                      </div>
+                                    }
+                                    className="absolute inset-0 h-full w-full object-cover"
+                                  />
+                                </span>
+                                <strong className="truncate px-2 py-1 text-[11px] font-medium text-zinc-200">
+                                  {preset.name}
+                                </strong>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )
+                    ) : (
+                      <div className="space-y-2.5">
+                        <ImageInput
+                          compact
+                          label={<Label className="text-[11px]">{t('projects.field.artStyleImageUrl')}</Label>}
+                          accessToken={token}
+                          value={form.artStyleImageUrl}
+                          previewUrl={
+                            form.artStyleImageUrl === editingProject?.artStyleImageUrl
+                              ? editingProject?.artStyleImagePreviewUrl
+                              : undefined
+                          }
+                          maxLength={PROJECT_LIMITS.artStyleImageUrl}
+                          uploadSubDir="art-style-references"
+                          previewClassName="h-20"
+                          onChange={(value: string) => updateForm('artStyleImageUrl', value)}
+                          placeholder={t('projects.uploadUrlPlaceholder')}
+                        />
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <Label className="text-[11px]">{t('projects.field.artStyleImagePrompt')}</Label>
+                            <Textarea
+                              maxLength={PROJECT_LIMITS.artStyleImagePrompt}
+                              rows={2}
+                              value={form.artStyleImagePrompt}
+                              onChange={(event) => updateForm('artStyleImagePrompt', event.target.value)}
+                              className="min-h-[60px] text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-[11px]">{t('projects.field.artStyleDescription')}</Label>
+                            <Textarea
+                              maxLength={PROJECT_LIMITS.artStyleDescription}
+                              rows={2}
+                              value={form.artStyleDescription}
+                              onChange={(event) => updateForm('artStyleDescription', event.target.value)}
+                              className="min-h-[60px] text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                </div>
               </div>
             </div>
 
-            {formError && (
-              <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
-                {formError}
-              </div>
-            )}
-
-            <DialogFooter className="border-t border-white/[0.08] pt-4">
-              <Button variant="secondary" onClick={closeEditor}>{t('common.cancel')}</Button>
-              <Button type="submit" disabled={saveMutation.isPending}>
+            <DialogFooter className="shrink-0 border-t border-white/[0.08] bg-[#101013] px-5 py-3">
+              <Button variant="secondary" size="sm" onClick={closeEditor}>{t('common.cancel')}</Button>
+              <Button type="submit" size="sm" disabled={saveMutation.isPending}>
                 {saveMutation.isPending && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
                 <span>{t(saveMutation.isPending ? 'common.saving' : 'common.save')}</span>
               </Button>

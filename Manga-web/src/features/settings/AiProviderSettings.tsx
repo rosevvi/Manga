@@ -35,6 +35,7 @@ import type {
   AiProviderOption,
 } from '@/types/aiProvider'
 import { useWorkspaceConfirm } from '@/components/WorkspaceConfirmDialog'
+import { toast } from '@/stores/toastStore'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
@@ -108,7 +109,10 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
       setEditorState({ open: false, config: null })
       await invalidateConfigs()
     },
-    onError: (err: Error) => setActionError(err.message),
+    onError: (err: Error) => {
+      setActionError(err.message)
+      toast.error(err.message, '保存配置失败')
+    },
   })
 
   const deleteMutation = useMutation({
@@ -117,7 +121,10 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
       setActionError('')
       await invalidateConfigs()
     },
-    onError: (err: Error) => setActionError(err.message),
+    onError: (err: Error) => {
+      setActionError(err.message)
+      toast.error(err.message, '删除配置失败')
+    },
   })
 
   const defaultMutation = useMutation({
@@ -126,7 +133,10 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
       setActionError('')
       await invalidateConfigs()
     },
-    onError: (err: Error) => setActionError(err.message),
+    onError: (err: Error) => {
+      setActionError(err.message)
+      toast.error(err.message, '设置默认配置失败')
+    },
   })
 
   const toggleMutation = useMutation({
@@ -153,7 +163,10 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
       setActionError('')
       await invalidateConfigs()
     },
-    onError: (err: Error) => setActionError(err.message),
+    onError: (err: Error) => {
+      setActionError(err.message)
+      toast.error(err.message, '切换启用状态失败')
+    },
   })
 
   const testMutation = useMutation({
@@ -165,7 +178,10 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
     onSuccess: (result, configId) => {
       setConnectionResults((current) => ({ ...current, [configId]: result }))
     },
-    onError: (err: Error) => setActionError(err.message),
+    onError: (err: Error) => {
+      setActionError(err.message)
+      toast.error(err.message, '连接测试失败')
+    },
     onSettled: () => setTestingConfigId(null),
   })
 
@@ -331,7 +347,7 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
                   <InfoRow
                     icon={Bot}
                     label={(config.modelType && MODEL_TYPE_LABEL[config.modelType]) || t('aiConfig.model')}
-                    value={config.defaultModel || config.recommendedModel || provider.model || t('aiConfig.modelUnset')}
+                    value={config.defaultModel || t('aiConfig.modelUnset')}
                   />
                   <InfoRow
                     icon={KeyRound}

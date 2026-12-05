@@ -30,6 +30,7 @@ import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { PROJECT_LIMITS, STORYBOARD_SHOT_STATUS } from '@/constants/project'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { DEFAULT_VIDEO_SETTINGS, VIDEO_SECONDS_RANGE } from '@/constants/generation'
+import { toast } from '@/stores/toastStore'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
 import { openCreativeTask } from './creativeTaskEvents'
 import useUnsavedChanges, { useConfirmCreativeNavigation } from './useUnsavedChanges'
@@ -371,7 +372,11 @@ export default function StoryboardModule({
       replaceWorkspaceHistory(`${window.location.pathname}?${query}`)
       await load()
     } catch (failure) {
-      if (version === editContext.current) setError(failure instanceof Error ? failure.message : String(failure))
+      if (version === editContext.current) {
+        const message = failure instanceof Error ? failure.message : String(failure)
+        setError(message)
+        toast.error(message, '保存镜头失败')
+      }
     } finally {
       setSaving(false)
     }
@@ -390,7 +395,9 @@ export default function StoryboardModule({
       setForm(EMPTY_SHOT); setBaseline(JSON.stringify(EMPTY_SHOT))
       await load()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(message)
+      toast.error(message, '删除镜头失败')
     } finally {
       setSaving(false)
     }
@@ -411,7 +418,9 @@ export default function StoryboardModule({
         return updatedShots.map((shot: any) => ({ ...shot, videoPreview: previews.get(shot.id) }))
       })
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(message)
+      toast.error(message, '调整镜头顺序失败')
     } finally {
       setSaving(false)
     }
@@ -432,7 +441,9 @@ export default function StoryboardModule({
       })
       openCreativeTask(run.runId, projectId)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(message)
+      toast.error(message, '生成分镜失败')
     } finally {
       setSaving(false)
     }

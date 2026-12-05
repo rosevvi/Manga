@@ -32,6 +32,7 @@ import {
 } from '@/constants/agentProfile'
 import { APPROVAL_POLL_MS } from '@/constants/changeSet'
 import { compareAgentDefinitions } from '@/components/agentProfileComparison'
+import { toast } from '@/stores/toastStore'
 import CreativeRunGraph from '@/components/CreativeRunGraph'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -201,7 +202,11 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
       await action()
       if (scope.current === expected) setNotice(message)
     } catch (failure) {
-      if (scope.current === expected) setError(failure instanceof Error ? failure.message : String(failure))
+      if (scope.current === expected) {
+        const msg = failure instanceof Error ? failure.message : String(failure)
+        setError(msg)
+        toast.error(msg)
+      }
     } finally {
       if (scope.current === expected) setBusy(false)
     }

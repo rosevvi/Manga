@@ -39,4 +39,56 @@ describe('httpClient apiRequest', () => {
     })
     expect(onUnauthorized).toHaveBeenCalledWith('expired-token', expect.any(ApiError))
   })
+
+  it('omits Content-Type for FormData uploads so the browser sets multipart boundary', async () => {
+    const captured: { headerJson?: Record<string, unknown>; data?: unknown } = {}
+    const formData = new FormData()
+    formData.append('subDir', 'project-covers')
+
+    const result = await apiRequest<{ url: string }>({
+      url: '/uploads/images',
+      method: 'POST',
+      data: formData,
+      accessToken: 'upload-token',
+      adapter: async (config) => {
+        captured.headerJson = config.headers.toJSON() as Record<string, unknown>
+        captured.data = config.data
+        return {
+          data: { success: true, data: { url: '/uploads/project-covers/demo.png' } },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+      },
+    })
+
+    expect(result).toEqual({ url: '/uploads/project-covers/demo.png' })
+    expect(captured.headerJson?.['Content-Type']).toBeUndefined()
+    expect(captured.headerJson?.Authorization).toBe('Bearer upload-token')
+    expect(captured.data).toBeInstanceOf(FormData)
+  })
+
+  it('sets application/json Content-Type for serialized JSON payloads', async () => {
+    let capturedContentType: unknown
+
+    await apiRequest({
+      url: '/projects',
+      method: 'POST',
+      data: JSON.stringify({ name: 'Demo' }),
+      accessToken: 'token',
+      adapter: async (config) => {
+        capturedContentType = config.headers.get('Content-Type')
+        return {
+          data: { success: true, data: { id: 1 } },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+      },
+    })
+
+    expect(capturedContentType).toBe('application/json')
+  })
 })

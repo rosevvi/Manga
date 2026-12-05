@@ -13,6 +13,7 @@ import i18n from '@/lib/i18n'
 import { queryClient } from '@/lib/queryClient'
 import { router } from '@/router'
 import { WorkspaceConfirmProvider } from '@/components/WorkspaceConfirmDialog'
+import { ToastViewport } from '@/components/ui/toast-viewport'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -20,6 +21,7 @@ createRoot(document.getElementById('root')!).render(
       <QueryClientProvider client={queryClient}>
         <WorkspaceConfirmProvider>
           <RouterProvider router={router} />
+          <ToastViewport />
         </WorkspaceConfirmProvider>
       </QueryClientProvider>
     </I18nextProvider>

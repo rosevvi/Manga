@@ -15,6 +15,8 @@ public final class AiProviderConstants {
     public static final String BEARER_PREFIX = "Bearer ";
     /** API Key 查询参数名称。 */
     public static final String API_KEY_QUERY_PARAMETER = "key";
+    /** Gemini API Key 请求头名称。 */
+    public static final String GEMINI_API_KEY_HEADER = "x-goog-api-key";
     /** Anthropic API Key 请求头名称。 */
     public static final String ANTHROPIC_API_KEY_HEADER = "x-api-key";
     /** Anthropic API 版本请求头名称。 */

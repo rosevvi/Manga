@@ -54,7 +54,7 @@ export const EMPTY_AI_FORM: AiProviderFormState = {
   name: '',
   providerType: DEFAULT_PROVIDER.value,
   baseUrl: DEFAULT_PROVIDER.baseUrl,
-  defaultModel: DEFAULT_PROVIDER.model,
+  defaultModel: '',
   modelType: 'TEXT',
   callTimeout: DEFAULT_MODEL_CALL_TIMEOUT,
   apiKey: '',
@@ -70,31 +70,20 @@ export const EMPTY_AI_FORM: AiProviderFormState = {
 }
 
 export function normalizeProviderOption(
-  provider: Omit<Partial<AiProviderOption>, 'defaultBaseUrl' | 'recommendedModel'> & {
+  provider: Omit<Partial<AiProviderOption>, 'defaultBaseUrl'> & {
     providerType?: string
     defaultBaseUrl?: string | null
-    recommendedModel?: string | null
   },
 ): AiProviderOption {
   const value = provider.value ?? provider.providerType ?? 'CUSTOM'
-  const builtIn = (AI_PROVIDER_OPTIONS as unknown as AiProviderOption[]).find((option) => option.value === value)
   return {
     value,
     label: provider.label ?? provider.providerType ?? value,
     baseUrl: provider.baseUrl ?? provider.defaultBaseUrl ?? '',
-    model: provider.model ?? provider.recommendedModel ?? '',
-    modelsByType: builtIn?.modelsByType,
     apiKeyRequired: Boolean(provider.apiKeyRequired),
     capabilities: (provider.capabilities ?? []) as AiCapability[],
     description: provider.description ?? '',
   }
-}
-
-export function suggestedModel(
-  provider: AiProviderOption | undefined,
-  modelType: AiCapability,
-): string {
-  return provider?.modelsByType?.[modelType] ?? provider?.model ?? ''
 }
 
 export function proxyPortValue(value: string | number | null | undefined): number | null {

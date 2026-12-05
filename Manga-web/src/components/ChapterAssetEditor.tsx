@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { toast } from '@/stores/toastStore'
 import { ASSET_DETAILS, type ChapterAssetView } from './scriptChapterAssetImages'
 import WorkspaceSelect, { type WorkspaceSelectOption } from './WorkspaceSelect'
 import {
@@ -51,7 +52,9 @@ export default function ChapterAssetEditor({
     try {
       setAvailable(await loadAvailable())
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(message)
+      toast.error(message)
       setAvailable([])
     }
   }
@@ -66,7 +69,9 @@ export default function ChapterAssetEditor({
       else await onSave(fields)
       onClose()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(message)
+      toast.error(message, '保存资产失败')
     } finally {
       setBusy(false)
     }

@@ -32,8 +32,6 @@ public record AiProviderConfigResponse(
         String providerLabel,
         /** 服务商能力说明。 */
         String providerDescription,
-        /** 服务商推荐模型编码。 */
-        String recommendedModel,
         /** 服务商是否要求 API Key。 */
         boolean apiKeyRequired,
         /** 服务商支持的生成能力列表。 */

@@ -78,7 +78,7 @@ public class ExternalHttpClientFactory {
     /** 创建同步服务接口代理。 */
     private <T> T createRestServiceInternal(Class<T> serviceType, String baseUrl, ExternalProxySettings proxySettings) {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(createJdkClient(proxySettings));
-        requestFactory.setReadTimeout(normalizeRequestTimeout());
+        requestFactory.setReadTimeout(requestTimeout());
         RestClient restClient = RestClient.builder()
                 .baseUrl(baseUrl)
                 .requestFactory(new BufferingClientHttpRequestFactory(requestFactory))
@@ -118,7 +118,7 @@ public class ExternalHttpClientFactory {
         HttpClient client = HttpClient.create()
                 .followRedirect(true)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(normalizeConnectTimeout().toMillis()))
-                .responseTimeout(normalizeRequestTimeout());
+                .responseTimeout(requestTimeout());
         if (proxySettings != null && proxySettings.enabled()) {
             client = client.proxy(proxy -> {
                 ProxyProvider.Builder proxyBuilder = proxy.type(proxySettings.proxyType() == ExternalProxyType.SOCKS5
@@ -186,7 +186,7 @@ public class ExternalHttpClientFactory {
     }
 
     /** 规范化请求超时时间。 */
-    private Duration normalizeRequestTimeout() {
+    public Duration requestTimeout() {
         Duration requestTimeout = properties.requestTimeout();
         return requestTimeout == null ? Duration.ofSeconds(30) : requestTimeout;
     }

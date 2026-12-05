@@ -10,6 +10,7 @@ import type {
   AiProviderConfig,
   AiProviderConfigPayload,
   AiProviderDraftTestPayload,
+  AiProviderModelOption,
   AiProviderOption,
   RevealAiProviderKeyResponse,
 } from '@/types/aiProvider'
@@ -101,6 +102,19 @@ export function testAiProviderDraftConnection(
 ): Promise<AiConnectionTestResult> {
   return apiRequest<AiConnectionTestResult>({
     url: AI_PROVIDER_ENDPOINTS.testConnection,
+    method: 'POST',
+    data: config,
+    accessToken,
+  })
+}
+
+/** 按当前编辑草稿拉取上游可用模型列表（支持未保存配置）。 */
+export function listAiProviderModels(
+  accessToken: string,
+  config: AiProviderDraftTestPayload,
+): Promise<AiProviderModelOption[]> {
+  return apiRequest<AiProviderModelOption[]>({
+    url: AI_PROVIDER_ENDPOINTS.models,
     method: 'POST',
     data: config,
     accessToken,

@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Copy, Image as ImageIcon, Plus, RotateCw, Star, UserRound, X } from 'lucide-react'
 import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
+import { toast } from '@/stores/toastStore'
 import ChapterAssetImage from './ChapterAssetImage'
 import PromptDraftControl from './PromptDraftControl'
 import ScriptAssetReferencePicker from './ScriptAssetReferencePicker'
@@ -160,7 +161,9 @@ export default function ScriptAssetDrawer({
       const run = generate && onGenerate ? await onGenerate(result.id) : null
       onClose?.(owner.id, run)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(message)
+      toast.error(message, generate ? '发起生图失败' : '保存图片设定失败')
     } finally {
       setBusy(false)
     }
@@ -174,7 +177,9 @@ export default function ScriptAssetDrawer({
       await onBaseline(owner.id, savedId)
       setStatus('已设为基准图')
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(message)
+      toast.error(message, '设置基准图失败')
     } finally {
       setBusy(false)
     }
@@ -185,7 +190,9 @@ export default function ScriptAssetDrawer({
       await navigator.clipboard.writeText(draft.prompt)
       setStatus('提示词已复制')
     } catch {
-      setError('复制失败，请手动选择提示词')
+      const message = '复制失败，请手动选择提示词'
+      setError(message)
+      toast.error(message)
     }
   }
 
