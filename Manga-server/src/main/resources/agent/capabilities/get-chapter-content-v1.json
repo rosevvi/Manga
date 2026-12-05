@@ -3,6 +3,7 @@
     "properties": {
         "chapterId": {
             "type": "integer",
+            "description": "从当前项目剧本结构取得的章节标识。",
             "minimum": 1
         }
     },

@@ -7,6 +7,7 @@
     "properties": {
         "action": {
             "type": "string",
+            "description": "要提交的项目编辑操作，决定本次需要附带的参数。",
             "enum": [
                 "UPDATE_PROJECT_METADATA",
                 "SET_WORKFLOW_STAGE",
@@ -19,23 +20,29 @@
         },
         "metadata": {
             "type": "object",
+            "description": "修改项目资料时提供的字段集合，只包含实际改动。",
             "additionalProperties": false,
             "minProperties": 1,
             "properties": {
                 "name": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "项目在工作台中显示的名称。"
                 },
                 "description": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "项目简介，用于概述故事或创作背景。"
                 },
                 "genre": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "项目题材或内容类型。"
                 },
                 "aspectRatio": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "项目画幅的宽高比例，例如 16:9 或 9:16。"
                 },
                 "visibilityScope": {
                     "type": "string",
+                    "description": "项目可见范围，控制公开、私有或团队可见。",
                     "enum": [
                         "PUBLIC",
                         "PRIVATE",
@@ -44,6 +51,7 @@
                 },
                 "status": {
                     "type": "string",
+                    "description": "项目状态，例如草稿、制作中或已完成。",
                     "enum": [
                         "DRAFT",
                         "IN_PROGRESS",
@@ -52,18 +60,22 @@
                     ]
                 },
                 "artStyle": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "项目采用的画风名称或标识。"
                 },
                 "artStyleDescription": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "项目整体视觉风格的文字说明。"
                 },
                 "artStyleImagePrompt": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "生成画面时用作项目统一画风的提示词。"
                 }
             }
         },
         "workflowStage": {
             "type": "string",
+            "description": "切换项目创作流程时要进入的阶段。",
             "enum": [
                 "SCRIPT",
                 "STORYBOARD",
@@ -74,55 +86,70 @@
         },
         "chapterId": {
             "type": "integer",
+            "description": "删除剧本章节时使用的目标章节标识。",
             "minimum": 1
         },
         "shotId": {
             "type": "integer",
+            "description": "更新或删除分镜时使用的目标镜头标识。",
             "minimum": 1
         },
         "shot": {
             "type": "object",
+            "description": "更新分镜时提供的字段集合，只包含实际改动。",
             "additionalProperties": false,
             "minProperties": 1,
             "properties": {
                 "chapterId": {
                     "type": "integer",
+                    "description": "将镜头移动到指定剧本章节时使用的目标章节标识。",
                     "minimum": 1
                 },
                 "detachChapter": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "传 true 时解除镜头与当前章节的关联。"
                 },
                 "title": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "镜头标题，用于在分镜列表中识别。"
                 },
                 "sceneName": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "镜头所属场景的名称。"
                 },
                 "shotType": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "镜头景别或取景类型，例如特写、近景或全景。"
                 },
                 "cameraMovement": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "该镜头的运镜方式，例如推近、平移或固定机位。"
                 },
                 "durationSeconds": {
                     "type": "integer",
+                    "description": "镜头计划时长，以秒为单位。",
                     "minimum": 0,
                     "maximum": 3600
                 },
                 "content": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "画面中应该呈现的主体、动作和场景内容。"
                 },
                 "dialogue": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "该镜头内的台词或旁白。"
                 },
                 "soundEffect": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "镜头所需的音效或环境声。"
                 },
                 "notes": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "留给分镜制作或后续生成的备注。"
                 },
                 "status": {
                     "type": "string",
+                    "description": "镜头制作状态，例如草稿、就绪或已完成。",
                     "enum": [
                         "DRAFT",
                         "READY",
@@ -130,15 +157,18 @@
                     ]
                 },
                 "videoPrompt": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "用于生成该镜头视频的提示词原稿。"
                 },
                 "videoPromptZh": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "该镜头视频提示词的中文译文，用于查看和编辑。"
                 }
             }
         },
         "shotIds": {
             "type": "array",
+            "description": "重排分镜时提交的完整项目镜头标识列表，数组顺序就是目标顺序。",
             "minItems": 1,
             "maxItems": 2000,
             "items": {
@@ -148,6 +178,7 @@
         },
         "jobId": {
             "type": "string",
+            "description": "采用生成图片时使用的已成功镜头生图作业标识。",
             "minLength": 1,
             "maxLength": 36
         }

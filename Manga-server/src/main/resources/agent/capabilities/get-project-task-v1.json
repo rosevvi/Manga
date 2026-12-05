@@ -7,6 +7,7 @@
     "properties": {
         "runId": {
             "type": "string",
+            "description": "专用任务受理结果或任务列表返回的运行标识，用于查询状态和产出。",
             "minLength": 1,
             "maxLength": 36
         }

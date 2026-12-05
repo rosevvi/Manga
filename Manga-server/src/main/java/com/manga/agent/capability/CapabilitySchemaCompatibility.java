@@ -12,7 +12,7 @@ final class CapabilitySchemaCompatibility {
 
     private static final Map<String, String> BOUNDS = Map.of(
             "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties");
-    private static final Set<String> ANNOTATIONS = Set.of("title", "description", "examples");
+    private static final Set<String> ANNOTATIONS = Set.of("title", "examples");
     private static final Set<String> NESTED_SCHEMA_KEYWORDS = Set.of("enum", "properties", "items");
 
     private CapabilitySchemaCompatibility() {

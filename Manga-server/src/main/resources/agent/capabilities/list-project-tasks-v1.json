@@ -4,6 +4,7 @@
     "properties": {
         "beforeId": {
             "type": "integer",
+            "description": "查询更早的项目任务时使用的分页游标，取上一页返回的 nextBeforeId。",
             "minimum": 1
         }
     }

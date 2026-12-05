@@ -4,10 +4,12 @@
     "properties": {
         "chapterId": {
             "type": "integer",
+            "description": "要追加分镜草稿的目标剧本章节标识。",
             "minimum": 1
         },
         "shots": {
             "type": "array",
+            "description": "要追加的多个镜头草稿，按期望的分镜顺序填写。",
             "minItems": 1,
             "maxItems": 100,
             "items": {
@@ -16,40 +18,49 @@
                 "properties": {
                     "title": {
                         "type": "string",
+                        "description": "镜头标题，用于在分镜列表中识别。",
                         "minLength": 1,
                         "maxLength": 120
                     },
                     "sceneName": {
                         "type": "string",
+                        "description": "镜头所属场景的名称。",
                         "maxLength": 120
                     },
                     "shotType": {
                         "type": "string",
+                        "description": "镜头景别或取景类型，例如特写、近景或全景。",
                         "maxLength": 32
                     },
                     "cameraMovement": {
                         "type": "string",
+                        "description": "该镜头的运镜方式，例如推近、平移或固定机位。",
                         "maxLength": 64
                     },
                     "durationSeconds": {
                         "type": "integer",
+                        "description": "镜头计划时长，以秒为单位。",
                         "minimum": 0,
                         "maximum": 3600
                     },
                     "content": {
                         "type": "string",
+                        "description": "画面中应该呈现的主体、动作和场景内容。",
                         "maxLength": 2000
                     },
                     "dialogue": {
                         "type": "string",
+                        "description": "该镜头内的台词或旁白。",
                         "maxLength": 2000
                     },
                     "soundEffect": {
                         "type": "string",
+                        "description": "镜头所需的音效或环境声。",
                         "maxLength": 500
                     },
                     "notes": {
                         "type": "string",
+                        "description": "留给分镜制作或后续生成的备注。",
                         "maxLength": 2000
                     }
                 },

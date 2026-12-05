@@ -7,10 +7,12 @@
                 "integer",
                 "null"
             ],
+            "description": "已有目标章节的标识。传 null 或省略时新建章节。",
             "minimum": 1
         },
         "title": {
             "type": "string",
+            "description": "本次新建或重写的剧本章节标题。",
             "minLength": 1,
             "maxLength": 120
         },
@@ -19,55 +21,67 @@
                 "string",
                 "null"
             ],
+            "description": "章节的剧情摘要。",
             "maxLength": 2000
         },
         "rawContent": {
             "type": "string",
+            "description": "要保存到章节的完整剧本正文。",
             "minLength": 1,
             "maxLength": 200000
         },
         "scenes": {
             "type": "array",
+            "description": "从本章剧本整理出的场景列表，按剧情顺序填写。",
             "maxItems": 200,
             "items": {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
                     "sceneNumber": {
-                        "type": "integer"
+                        "type": "integer",
+                        "description": "场景在当前章节中的顺序编号。"
                     },
                     "location": {
                         "type": "string",
+                        "description": "该场戏发生的地点。",
                         "maxLength": 120
                     },
                     "time": {
                         "type": "string",
+                        "description": "该场戏发生的时间或时段。",
                         "maxLength": 120
                     },
                     "summary": {
                         "type": "string",
+                        "description": "该场戏的剧情摘要。",
                         "maxLength": 2000
                     },
                     "content": {
                         "type": "string",
+                        "description": "该场戏的正文、动作或叙事内容。",
                         "maxLength": 5000
                     },
                     "dialogues": {
                         "type": "array",
+                        "description": "场景内台词或旁白，按出现顺序填写。",
                         "items": {
                             "type": "object",
                             "additionalProperties": false,
                             "properties": {
                                 "speaker": {
                                     "type": "string",
+                                    "description": "发言角色或旁白的名称。",
                                     "maxLength": 120
                                 },
                                 "text": {
                                     "type": "string",
+                                    "description": "台词或旁白的具体内容。",
                                     "maxLength": 5000
                                 },
                                 "type": {
                                     "type": "string",
+                                    "description": "台词条目的类型，用于区分对白、旁白等。",
                                     "maxLength": 20
                                 }
                             }

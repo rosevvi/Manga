@@ -6,6 +6,7 @@
                 "integer",
                 "null"
             ],
+            "description": "用于筛选分镜的章节标识。省略或传 null 时读取项目全部分镜。",
             "minimum": 1
         }
     },

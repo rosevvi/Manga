@@ -4,14 +4,17 @@
     "properties": {
         "chapterId": {
             "type": "integer",
+            "description": "用于筛选章节关联资产的章节标识。省略时读取项目资产目录。",
             "minimum": 1
         },
         "offset": {
             "type": "integer",
+            "description": "资产列表的起始偏移量，从 0 开始。",
             "minimum": 0
         },
         "limit": {
             "type": "integer",
+            "description": "本次最多返回的资产数量。",
             "minimum": 1,
             "maximum": 30
         }

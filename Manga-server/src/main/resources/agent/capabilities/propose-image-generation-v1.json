@@ -4,10 +4,12 @@
     "properties": {
         "shotId": {
             "type": "integer",
+            "description": "本次生成单张图片的目标镜头标识。",
             "minimum": 1
         },
         "provider": {
             "type": "string",
+            "description": "项目当前可用的图片生成服务商。",
             "enum": [
                 "FAKE",
                 "OPENAI",
@@ -19,25 +21,30 @@
                 "integer",
                 "null"
             ],
+            "description": "用户选定的图片生成配置标识，从生成选项中取得。",
             "minimum": 1
         },
         "model": {
             "type": "string",
+            "description": "用户选定的图片模型名称，须和配置对应。",
             "minLength": 1,
             "maxLength": 100
         },
         "prompt": {
             "type": "string",
+            "description": "发送给图片模型的正向生成提示词。",
             "minLength": 1,
             "maxLength": 4000
         },
         "width": {
             "type": "integer",
+            "description": "目标图片宽度，以像素为单位，使用配置支持的尺寸。",
             "minimum": 512,
             "maximum": 2048
         },
         "height": {
             "type": "integer",
+            "description": "目标图片高度，以像素为单位，使用配置支持的尺寸。",
             "minimum": 512,
             "maximum": 2048
         }

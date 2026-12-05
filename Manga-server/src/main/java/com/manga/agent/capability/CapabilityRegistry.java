@@ -87,9 +87,10 @@ public class CapabilityRegistry {
             throw missing(manifest.name());
         }
         JsonNode schema = CapabilityContractSupport.parseSchema(mapper, json);
-        CapabilityDescriptor resolved = new CapabilityDescriptor(manifest.name(), implementation.description(), schema,
+        JsonNode described = CapabilitySchemaDescriptions.describe(schema, implementation.fieldDescriptions());
+        CapabilityDescriptor resolved = new CapabilityDescriptor(manifest.name(), implementation.description(), () -> described,
                 manifest.schemaSha256(), manifest.readOnly(), manifest.concurrencySafe(), manifest.requiredPermission(),
-                manifest.implementationVersion());
+                manifest.implementationVersion(), implementation.fieldDescriptions());
         if (implementation.schemaSha256().equals(manifest.schemaSha256())) {
             return new VersionedAgentCapability(resolved, capability::execute);
         }
@@ -139,6 +140,11 @@ public class CapabilityRegistry {
     /** 读取随 Java 实现发布的参数约束，用于审查热更新。 */
     JsonNode bundledSchema(CapabilityName name) {
         return currentImplementation(name).descriptor().inputSchema();
+    }
+
+    /** 补齐当前 Java 实现的字段说明，发布响应无需再次读取 Redis。 */
+    JsonNode describeSchema(CapabilityName name, JsonNode contract) {
+        return CapabilitySchemaDescriptions.describe(contract, currentImplementation(name).descriptor().fieldDescriptions());
     }
 
     private MangaAgentCapability currentImplementation(CapabilityName name) {

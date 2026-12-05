@@ -1,6 +1,7 @@
 package com.manga.agent.capability;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.manga.agent.application.DirectorProjectTaskService;
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
@@ -254,6 +255,33 @@ class CapabilityRegistryTests {
                 .isInstanceOf(ToolInputValidationException.class);
         var chapterTwo = new CapabilityCommand(objectMapper.createObjectNode().put("chapterId", 2), "read-chapter");
         assertThat(registry.require(updated.manifest()).execute(chapterTwo, null)).isEqualTo(result);
+    }
+
+    @Test
+    void bundledFieldDescriptionsAreVisibleWithoutChangingTheFrozenContract() throws Exception {
+        CapabilityName name = CapabilityName.PROPOSE_PROJECT_EDIT;
+        var tool = new ProposeProjectEditCapability(mock(ChangeSetProposalService.class), objectMapper);
+        var store = new InMemoryCapabilitySchemaStore();
+        var registry = new CapabilityRegistry(List.of(tool), store, objectMapper);
+        var management = new CapabilitySchemaManagementService(registry);
+        var original = management.current(name.code());
+        String field = "/properties/metadata/properties/description";
+        String note = original.inputSchema().at(field).path("description").asText();
+
+        assertThat(original.manifest().schemaSha256())
+                .isEqualTo("9e1dfe5f4206dfcad04c2bfdcbba3022cd0bebaa9b31b172584d6dfb139f783f");
+        assertThat(note).contains("项目简介");
+        var stored = objectMapper.readTree(store.read(original.manifest()));
+        assertThat(stored.at(field).path("type").asText()).isEqualTo("string");
+        assertThat(stored.at(field).has("description")).isFalse();
+
+        var proposed = original.inputSchema().deepCopy();
+        ((ObjectNode) proposed.at(field)).put("description", "临时提交的文字");
+        var updated = management.publish(name.code(), proposed, etag(original.manifest()));
+        assertThat(updated.manifest()).isEqualTo(original.manifest());
+        assertThat(updated.inputSchema().at(field).path("description").asText()).isEqualTo(note);
+        assertThat(registry.require(original.manifest()).descriptor().inputSchema().at(field).path("description").asText())
+                .isEqualTo(note);
     }
 
     private String etag(CapabilityManifest manifest) {

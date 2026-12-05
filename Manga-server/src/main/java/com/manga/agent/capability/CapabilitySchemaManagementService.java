@@ -46,17 +46,18 @@ public class CapabilitySchemaManagementService {
             throw new BusinessException(CommonResponseCode.VALIDATION_ERROR,
                     CreativeRuntimeMessages.CAPABILITY_SCHEMA_INVALID, HttpStatus.BAD_REQUEST);
         }
-        if (!CapabilitySchemaCompatibility.supports(registry.bundledSchema(name), schema)) {
+        JsonNode contract = CapabilitySchemaDescriptions.contract(schema);
+        if (!CapabilitySchemaCompatibility.supports(registry.bundledSchema(name), contract)) {
             throw new BusinessException(CommonResponseCode.VALIDATION_ERROR,
                     CreativeRuntimeMessages.CAPABILITY_SCHEMA_INCOMPATIBLE, HttpStatus.BAD_REQUEST);
         }
         try {
-            CapabilityManifest published = registry.publishSchema(name, schema, expectedFingerprint);
+            CapabilityManifest published = registry.publishSchema(name, contract, expectedFingerprint);
             if (published == null) {
                 throw new BusinessException(CommonResponseCode.VALIDATION_ERROR,
                         CreativeRuntimeMessages.CAPABILITY_SCHEMA_VERSION_CHANGED, HttpStatus.PRECONDITION_FAILED);
             }
-            return new CapabilitySchemaResponse(published, schema);
+            return new CapabilitySchemaResponse(published, registry.describeSchema(name, contract));
         } catch (DataAccessException failure) {
             throw unavailable();
         }

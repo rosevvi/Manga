@@ -1,4 +1,41 @@
-{"type":"object","additionalProperties":false,"required":["field"],"properties":{
-  "field":{"type":"string","enum":["IMAGE_PROMPT","IMAGE_NEGATIVE_PROMPT","SHOT_CONTENT","SHOT_DIALOGUE","SHOT_SOUND_EFFECT","VIDEO_PROMPT"]},"chapterId":{"type":"integer","minimum":1},
-  "assetId":{"type":"integer","minimum":1},"visualId":{"type":"integer","minimum":1},
-  "shotId":{"type":"integer","minimum":1}}}
+{
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "field"
+    ],
+    "properties": {
+        "field": {
+            "type": "string",
+            "description": "要生成的单个字段，例如图片提示词、镜头台词或视频提示词。",
+            "enum": [
+                "IMAGE_PROMPT",
+                "IMAGE_NEGATIVE_PROMPT",
+                "SHOT_CONTENT",
+                "SHOT_DIALOGUE",
+                "SHOT_SOUND_EFFECT",
+                "VIDEO_PROMPT"
+            ]
+        },
+        "chapterId": {
+            "type": "integer",
+            "description": "用作生成上下文的剧本章节标识。",
+            "minimum": 1
+        },
+        "assetId": {
+            "type": "integer",
+            "description": "生成资产图片字段时使用的目标资产标识。",
+            "minimum": 1
+        },
+        "visualId": {
+            "type": "integer",
+            "description": "为已有资产图片项生成草稿时使用的图片项标识。",
+            "minimum": 1
+        },
+        "shotId": {
+            "type": "integer",
+            "description": "生成镜头字段时使用的目标镜头标识。",
+            "minimum": 1
+        }
+    }
+}

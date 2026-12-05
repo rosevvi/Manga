@@ -7,6 +7,7 @@
     "properties": {
         "runId": {
             "type": "string",
+            "description": "从任务列表取得的项目任务运行标识，指定要取消的任务。",
             "minLength": 1,
             "maxLength": 36
         }

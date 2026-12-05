@@ -8,6 +8,7 @@
     "properties": {
         "operationType": {
             "type": "string",
+            "description": "本次专用创作任务的业务类型，决定资源标识指向章节、镜头或资产图片项。",
             "enum": [
                 "PARSE_SCRIPT",
                 "EXTRACT_CHAPTER_ASSETS",
@@ -20,14 +21,17 @@
         },
         "resourceId": {
             "type": "integer",
+            "description": "操作对应的现有资源标识，从当前项目的读取工具获取。",
             "minimum": 1
         },
         "instruction": {
             "type": "string",
+            "description": "随任务交给执行者的补充创作要求。",
             "maxLength": 12000
         },
         "video": {
             "type": "object",
+            "description": "启动镜头视频生成时所需的参数。",
             "additionalProperties": false,
             "required": [
                 "prompt",
@@ -37,18 +41,22 @@
             "properties": {
                 "configId": {
                     "type": "integer",
+                    "description": "用户选定的视频生成配置标识。",
                     "minimum": 1
                 },
                 "prompt": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "发送给视频模型的生成提示词。"
                 },
                 "seconds": {
                     "type": "integer",
+                    "description": "生成视频的目标时长，以秒为单位。",
                     "minimum": 4,
                     "maximum": 12
                 },
                 "aspectRatio": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "生成视频的目标宽高比例。"
                 }
             }
         }

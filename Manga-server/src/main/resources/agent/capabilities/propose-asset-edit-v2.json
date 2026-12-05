@@ -7,6 +7,7 @@
     "properties": {
         "action": {
             "type": "string",
+            "description": "要提交的资产变更操作，例如创建资产、更新资料、关联章节、保存图片项或采用参考图。",
             "enum": [
                 "CREATE_ASSET",
                 "UPDATE_ASSET",
@@ -19,14 +20,17 @@
         },
         "assetId": {
             "type": "integer",
+            "description": "从当前项目资产目录取得的目标资产标识。",
             "minimum": 1
         },
         "chapterId": {
             "type": "integer",
+            "description": "创建时可关联的章节，或者添加、解除章节关联时的目标章节。",
             "minimum": 1
         },
         "assetKind": {
             "type": "string",
+            "description": "创建资产时选择角色、场景或道具类别。",
             "enum": [
                 "CHARACTER",
                 "SCENE",
@@ -35,60 +39,74 @@
         },
         "fields": {
             "type": "object",
+            "description": "创建或更新的资产资料。更新时只提交有变化的字段。",
             "additionalProperties": false,
             "properties": {
                 "displayName": {
                     "type": "string",
+                    "description": "资产在项目目录中显示的名称。",
                     "maxLength": 120
                 },
                 "overview": {
                     "type": "string",
+                    "description": "用于识别和复用资产的简要描述。",
                     "maxLength": 2000
                 },
                 "roleLabel": {
                     "type": "string",
+                    "description": "角色的身份标签或在故事中的定位。",
                     "maxLength": 40
                 },
                 "identityDescription": {
                     "type": "string",
+                    "description": "角色的背景、身份和人物设定。",
                     "maxLength": 300
                 },
                 "ageGroup": {
                     "type": "string",
+                    "description": "角色所处的年龄段。",
                     "maxLength": 40
                 },
                 "appearanceDescription": {
                     "type": "string",
+                    "description": "角色的外貌、体型等可见特征。",
                     "maxLength": 800
                 },
                 "costumeDescription": {
                     "type": "string",
+                    "description": "角色的服装与配饰特征。",
                     "maxLength": 800
                 },
                 "locationDescription": {
                     "type": "string",
+                    "description": "场景所在地点及其空间布局。",
                     "maxLength": 300
                 },
                 "environmentDescription": {
                     "type": "string",
+                    "description": "场景的环境、陈设和氛围。",
                     "maxLength": 800
                 },
                 "lightingDescription": {
                     "type": "string",
+                    "description": "场景的主要光源、明暗和色调。",
                     "maxLength": 300
                 },
                 "materialDescription": {
                     "type": "string",
+                    "description": "道具的材质和表面特征。",
                     "maxLength": 300
                 }
             }
         },
         "visualId": {
             "type": "integer",
+            "description": "已有资产图片项的标识，用于更新、设为主图或采用图片。",
             "minimum": 1
         },
         "visual": {
             "type": "object",
+            "description": "要保存的资产图片项设置。更新已有图片项时一起提交需要保留的设置。",
             "additionalProperties": false,
             "required": [
                 "visualKind"
@@ -96,6 +114,7 @@
             "properties": {
                 "visualKind": {
                     "type": "string",
+                    "description": "图片项的用途或形态，例如基础设定图或变体，使用工具支持的类型。",
                     "enum": [
                         "FRONT",
                         "SIDE",
@@ -110,34 +129,42 @@
                 },
                 "displayName": {
                     "type": "string",
+                    "description": "该图片项在资产详情中显示的名称。",
                     "maxLength": 120
                 },
                 "prompt": {
                     "type": "string",
+                    "description": "用于生成图片的正向提示词原稿。",
                     "maxLength": 4000
                 },
                 "promptZh": {
                     "type": "string",
+                    "description": "正向提示词的中文译文，用于查看和编辑。",
                     "maxLength": 4000
                 },
                 "negativePrompt": {
                     "type": "string",
+                    "description": "用于生图的负面提示词，描述画面需要排除的元素或问题。",
                     "maxLength": 1000
                 },
                 "negativePromptZh": {
                     "type": "string",
+                    "description": "负面提示词的中文译文，用于查看和编辑。",
                     "maxLength": 1000
                 },
                 "imageWidth": {
                     "type": "integer",
+                    "description": "生成图片的宽度，以像素为单位。",
                     "minimum": 1
                 },
                 "imageHeight": {
                     "type": "integer",
+                    "description": "生成图片的高度，以像素为单位。",
                     "minimum": 1
                 },
                 "provider": {
                     "type": "string",
+                    "description": "所选图片生成配置使用的服务商。",
                     "enum": [
                         "FAKE",
                         "OPENAI",
@@ -146,14 +173,17 @@
                 },
                 "modelConfigId": {
                     "type": "integer",
+                    "description": "所选图片生成配置的标识，从当前用户的可用配置中取得。",
                     "minimum": 1
                 },
                 "modelName": {
                     "type": "string",
+                    "description": "该配置下选定的实际图片模型名称。",
                     "maxLength": 100
                 },
                 "referenceVisualIds": {
                     "type": "array",
+                    "description": "用于生图参考的已有资产图片项标识列表。",
                     "maxItems": 16,
                     "uniqueItems": true,
                     "items": {
@@ -165,10 +195,12 @@
         },
         "shotId": {
             "type": "integer",
+            "description": "采用资产图片作为镜头参考图时的目标镜头标识。",
             "minimum": 1
         },
         "artifactId": {
             "type": "integer",
+            "description": "要采用的资产图片项当前生成产物标识，须与该图片项当前产物一致。",
             "minimum": 1
         }
     }

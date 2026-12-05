@@ -9,15 +9,18 @@
     "properties": {
         "revision": {
             "type": "integer",
+            "description": "读取章节资产上下文时返回的章节修订号，用于避免用旧版本识别结果覆盖新正文。",
             "minimum": 1
         },
         "synopsis": {
             "type": "string",
+            "description": "本次识别得到的完整章节摘要。",
             "minLength": 1,
             "maxLength": 2000
         },
         "assets": {
             "type": "array",
+            "description": "本章识别出的角色、场景和道具列表。无资产时可传空数组。",
             "maxItems": 200,
             "items": {
                 "type": "object",
@@ -29,6 +32,7 @@
                 "properties": {
                     "assetKind": {
                         "type": "string",
+                        "description": "该识别条目所属的资产类别。",
                         "enum": [
                             "CHARACTER",
                             "SCENE",
@@ -37,10 +41,12 @@
                     },
                     "existingAssetId": {
                         "type": "integer",
+                        "description": "明确对应已有项目资产时填写其标识，以便关联和复用。",
                         "minimum": 1
                     },
                     "fields": {
                         "type": "object",
+                        "description": "新识别资产的资料，选择与该资产类别对应的字段。",
                         "additionalProperties": false,
                         "required": [
                             "displayName"
@@ -48,47 +54,58 @@
                         "properties": {
                             "displayName": {
                                 "type": "string",
+                                "description": "资产在项目目录中显示的名称。",
                                 "minLength": 1,
                                 "maxLength": 120
                             },
                             "overview": {
                                 "type": "string",
+                                "description": "用于识别和复用资产的简要描述。",
                                 "maxLength": 2000
                             },
                             "roleLabel": {
                                 "type": "string",
+                                "description": "角色的身份标签或在故事中的定位。",
                                 "maxLength": 40
                             },
                             "identityDescription": {
                                 "type": "string",
+                                "description": "角色的背景、身份和人物设定。",
                                 "maxLength": 300
                             },
                             "ageGroup": {
                                 "type": "string",
+                                "description": "角色所处的年龄段。",
                                 "maxLength": 40
                             },
                             "appearanceDescription": {
                                 "type": "string",
+                                "description": "角色的外貌、体型等可见特征。",
                                 "maxLength": 800
                             },
                             "costumeDescription": {
                                 "type": "string",
+                                "description": "角色的服装与配饰特征。",
                                 "maxLength": 800
                             },
                             "locationDescription": {
                                 "type": "string",
+                                "description": "场景所在地点及其空间布局。",
                                 "maxLength": 300
                             },
                             "environmentDescription": {
                                 "type": "string",
+                                "description": "场景的环境、陈设和氛围。",
                                 "maxLength": 800
                             },
                             "lightingDescription": {
                                 "type": "string",
+                                "description": "场景的主要光源、明暗和色调。",
                                 "maxLength": 300
                             },
                             "materialDescription": {
                                 "type": "string",
+                                "description": "道具的材质和表面特征。",
                                 "maxLength": 300
                             }
                         }

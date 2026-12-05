@@ -4,10 +4,12 @@
     "properties": {
         "title": {
             "type": "string",
+            "description": "本次委派计划的简要标题。",
             "maxLength": 120
         },
         "nodes": {
             "type": "array",
+            "description": "本次委派的任务节点及其依赖关系。",
             "minItems": 1,
             "maxItems": 16,
             "items": {
@@ -16,26 +18,32 @@
                 "properties": {
                     "key": {
                         "type": "string",
+                        "description": "节点在当前计划中的唯一键，供 dependsOn 引用。",
                         "pattern": "^[a-z][a-z0-9_]{0,47}$"
                     },
                     "profile": {
                         "type": "string",
+                        "description": "已发布的 Worker 配置标识，与 dynamicAgent 二选一。",
                         "pattern": "^[a-z][a-z0-9_]{2,63}$"
                     },
                     "dynamicAgent": {
                         "type": "object",
+                        "description": "当前节点使用的临时只读 Worker 规格，与 profile 二选一。",
                         "additionalProperties": false,
                         "properties": {
                             "name": {
                                 "type": "string",
+                                "description": "临时 Worker 的显示名称。",
                                 "maxLength": 120
                             },
                             "reason": {
                                 "type": "string",
+                                "description": "本节点需要临时 Worker 的业务原因。",
                                 "maxLength": 1000
                             },
                             "role": {
                                 "type": "string",
+                                "description": "临时 Worker 承担的剧本解析、剧本改写、分镜制作或连续性评审角色。",
                                 "enum": [
                                     "script_parser",
                                     "script_writer",
@@ -45,10 +53,12 @@
                             },
                             "systemPrompt": {
                                 "type": "string",
+                                "description": "临时 Worker 的系统指令，说明其职责和产出格式。",
                                 "maxLength": 6000
                             },
                             "capabilities": {
                                 "type": "array",
+                                "description": "从父级授权的只读工具中选择的工具编码。",
                                 "maxItems": 4,
                                 "uniqueItems": true,
                                 "items": {
@@ -63,6 +73,7 @@
                             },
                             "maxTurns": {
                                 "type": "integer",
+                                "description": "临时 Worker 可用的最大推理轮数，仍受父任务预算限制。",
                                 "minimum": 1,
                                 "maximum": 8
                             }
@@ -78,10 +89,12 @@
                     },
                     "instruction": {
                         "type": "string",
+                        "description": "交给此节点执行的具体任务和交付要求。",
                         "maxLength": 12000
                     },
                     "dependsOn": {
                         "type": "array",
+                        "description": "该节点启动前必须完成的前置节点键，无依赖时传空数组。",
                         "items": {
                             "type": "string"
                         }

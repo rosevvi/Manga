@@ -3,6 +3,7 @@
     "properties": {
         "stepId": {
             "type": "string",
+            "description": "同一运行下已完成的委派步骤标识。Worker 只能读取自己的前置步骤。",
             "maxLength": 36
         }
     },

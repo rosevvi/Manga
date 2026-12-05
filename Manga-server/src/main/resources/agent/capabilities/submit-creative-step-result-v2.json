@@ -3,6 +3,7 @@
     "properties": {
         "kind": {
             "type": "string",
+            "description": "Worker 提交的产出类型，决定如何解释 candidate、verdict 等字段。",
             "enum": [
                 "ANALYSIS",
                 "SCRIPT_DRAFT",
@@ -12,19 +13,22 @@
         },
         "content": {
             "type": "string",
+            "description": "对步骤产出的文本概述，供父任务读取。",
             "maxLength": 2000
         },
         "candidate": {
             "type": [
                 "object",
                 "null"
-            ]
+            ],
+            "description": "剧本或分镜草稿的结构化候选内容；无需候选稿时传 null。"
         },
         "verdict": {
             "type": [
                 "string",
                 "null"
             ],
+            "description": "评审结论。通过用 PASS，需要修订用 NEEDS_REPAIR；其他产出类型传 null。",
             "enum": [
                 "PASS",
                 "NEEDS_REPAIR",
@@ -33,6 +37,7 @@
         },
         "issues": {
             "type": "array",
+            "description": "评审发现的具体问题列表，没有问题时传空数组。",
             "maxItems": 20,
             "items": {
                 "type": "string",
@@ -41,6 +46,7 @@
         },
         "artifactIds": {
             "type": "array",
+            "description": "该步骤关联的已有产物标识列表，没有产物时传空数组。",
             "maxItems": 16,
             "items": {
                 "type": "integer"

@@ -3,6 +3,7 @@
     "properties": {
         "role": {
             "type": "string",
+            "description": "按 Worker 角色筛选已发布且启用的配置。",
             "enum": [
                 "script_parser",
                 "script_writer",
@@ -12,6 +13,7 @@
         },
         "afterProfileId": {
             "type": "string",
+            "description": "续页游标，取上一页返回的 nextAfterProfileId。首页省略。",
             "maxLength": 64
         }
     },

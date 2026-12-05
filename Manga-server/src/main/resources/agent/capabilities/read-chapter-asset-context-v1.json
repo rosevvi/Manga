@@ -3,6 +3,7 @@
     "properties": {
         "offset": {
             "type": "integer",
+            "description": "可复用资产目录的读取偏移量。首次从 0 开始，续页使用 nextOffset。",
             "minimum": 0
         }
     },

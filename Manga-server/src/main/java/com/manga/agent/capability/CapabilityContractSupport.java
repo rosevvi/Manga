@@ -36,13 +36,16 @@ public final class CapabilityContractSupport {
         }
     }
 
-    /** 计算随包 Schema 的指纹，工具 Bean 只保留资源引用。 */
+    /** 计算约束的指纹，工具 Bean 只保留资源引用和字段说明。 */
     public static CapabilityDescriptor readOnlyResourceDescriptor(
             ObjectMapper mapper, CapabilityName name, String description, long implementationVersion) {
         String resource = name.code().replace('_', '-') + "-v" + implementationVersion + ".json";
-        String fingerprint = sha256(schemaJson(mapper, parseSchema(mapper, readResource(resource))));
-        return new CapabilityDescriptor(name, description, () -> parseSchema(mapper, readResource(resource)),
-                fingerprint, true, true, AgentPermissionPolicy.READ_ONLY, implementationVersion);
+        JsonNode schema = parseSchema(mapper, readResource(resource));
+        String fingerprint = sha256(schemaJson(mapper, CapabilitySchemaDescriptions.contract(schema)));
+        return new CapabilityDescriptor(name, description,
+                () -> CapabilitySchemaDescriptions.contract(parseSchema(mapper, readResource(resource))),
+                fingerprint, true, true, AgentPermissionPolicy.READ_ONLY, implementationVersion,
+                CapabilitySchemaDescriptions.extract(schema));
     }
 
     /** 从 JSON Schema 构建只读能力描述并计算稳定指纹。 */

@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -42,7 +43,8 @@ public class AdminAgentCapabilitySchemaController {
 
     /** 使用请求体中的 JSON Schema 发布新快照。 */
     @PutMapping("/{name}/schema")
-    @Operation(summary = "发布工具 Schema", description = "If-Match 使用查询接口返回的 ETag，已有任务按原指纹继续执行。")
+    @Operation(summary = "发布工具 Schema",
+            description = "If-Match 使用查询接口返回的 ETag。参数约束可热发布，字段说明随应用发布。")
     public ResponseEntity<ApiResponse<CapabilitySchemaResponse>> publish(@PathVariable String name,
             @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch, @RequestBody JsonNode schema) {
         long adminId = SecurityUtils.requireCurrentUserId();
@@ -53,6 +55,7 @@ public class AdminAgentCapabilitySchemaController {
     }
 
     private ResponseEntity<ApiResponse<CapabilitySchemaResponse>> schemaResponse(CapabilitySchemaResponse schema) {
-        return ResponseEntity.ok().eTag(schema.manifest().schemaSha256()).body(ApiResponse.success(schema));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).eTag(schema.manifest().schemaSha256())
+                .body(ApiResponse.success(schema));
     }
 }

@@ -4,19 +4,23 @@
     "properties": {
         "jobId": {
             "type": "string",
+            "description": "具体生成作业的标识，查询单个作业时使用。",
             "minLength": 1,
             "maxLength": 36
         },
         "beforeId": {
             "type": "integer",
+            "description": "查询更早记录时使用的分页游标，取上一页返回的 nextBeforeId。",
             "minimum": 1
         },
         "shotId": {
             "type": "integer",
+            "description": "按镜头标识筛选该镜头的生成作业。",
             "minimum": 1
         },
         "mediaType": {
             "type": "string",
+            "description": "按生成媒体类型筛选，例如镜头图片或镜头视频。",
             "enum": [
                 "IMAGE",
                 "VIDEO"
