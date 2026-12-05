@@ -191,24 +191,24 @@ export default function ConsoleLayout({
     setSidebarOpen(false)
   }
 
-  const navigateProject = async (project: { id: number }, stage = 'OVERVIEW') => {
+  const navigateProject = async (project: { id: number }, stage = 'OVERVIEW', search = '') => {
     if (!(await confirmCreativeNavigation())) return false
-    const keepSelection = storyboardOpen && ['STORYBOARD', 'GENERATION'].includes(stage) && project.id === selectedProjectId
-    navigate(consoleProjectPath(project.id, stage, keepSelection ? location.search : ''))
+    const keepSelection = !search && storyboardOpen && ['STORYBOARD', 'GENERATION'].includes(stage) && project.id === selectedProjectId
+    navigate(consoleProjectPath(project.id, stage, search || (keepSelection ? location.search : '')))
     setSidebarOpen(false)
     return true
   }
 
   const openProject = (project: { id: number }) => navigateProject(project)
 
-  const openChapter = async (chapterId: number) => {
+  const openChapter = async (chapterId: number, search = '') => {
     if (!selectedProjectId || !(await confirmCreativeNavigation())) return false
-    navigate(consoleChapterPath(selectedProjectId, chapterId))
+    navigate(consoleChapterPath(selectedProjectId, chapterId, search))
     return true
   }
 
-  const navigateProjectStage = (stage: string) =>
-    selectedProjectId ? navigateProject({ id: selectedProjectId }, stage) : false
+  const navigateProjectStage = (stage: string, search = '') =>
+    selectedProjectId ? navigateProject({ id: selectedProjectId }, stage, search) : false
 
   const isStudioFullBleed = activeNav === 'project'
 

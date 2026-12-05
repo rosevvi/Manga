@@ -22,7 +22,8 @@ public interface GenerationJobMapper extends BaseMapper<GenerationJob> {
     List<GenerationJob> findVisible(@Param("userId") long userId, @Param("projectId") long projectId,
             @Param("runId") String runId, @Param("conversationId") String conversationId,
             @Param("beforeId") Long beforeId, @Param("limit") int limit,
-            @Param("shotId") Long shotId, @Param("mediaKind") String mediaKind);
+            @Param("shotId") Long shotId, @Param("mediaKind") String mediaKind,
+            @Param("publishedOnly") boolean publishedOnly);
     /** 一次取回每个镜头最近成功发布的视频。 */
     List<StoryboardVideoArtifact> findLatestStoryboardVideos(@Param("userId") long userId,
             @Param("projectId") long projectId, @Param("chapterId") Long chapterId,

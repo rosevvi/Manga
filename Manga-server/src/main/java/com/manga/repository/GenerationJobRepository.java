@@ -58,7 +58,11 @@ public class GenerationJobRepository {
     /** 镜头与媒体类型筛选在分页前完成，避免客户端过滤丢失历史。 */
     public List<GenerationJob> visible(long userId, long projectId, String runId, String conversationId,
             Long beforeId, int limit, Long shotId, String mediaKind) {
-        return mapper.findVisible(userId, projectId, runId, conversationId, beforeId, limit, shotId, mediaKind);
+        return mapper.findVisible(userId, projectId, runId, conversationId, beforeId, limit, shotId, mediaKind, false);
+    }
+    /** 查询已发布产物的作业，按作业创建顺序倒序取最近一批。 */
+    public List<GenerationJob> findRecentOutputs(long userId, long projectId, int limit) {
+        return mapper.findVisible(userId, projectId, null, null, null, limit, null, null, true);
     }
     /** 仅返回用户拥有的成功视频，跳过失败作业、待转存结果和图片。 */
     public List<StoryboardVideoArtifact> latestStoryboardVideos(long userId, long projectId, Long chapterId) {

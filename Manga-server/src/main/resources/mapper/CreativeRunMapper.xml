@@ -40,6 +40,12 @@
         <result property="createdBy" column="created_by"/>
         <result property="updatedBy" column="updated_by"/>
     </resultMap>
+    <resultMap id="projectOverviewRunCounts" type="com.manga.dto.ProjectOverviewRunCounts">
+        <constructor>
+            <arg column="active_count" javaType="_int"/>
+            <arg column="waiting_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
 
     <select id="findByRunId" resultMap="creativeRunResultMap">
         SELECT id, run_id, request_id, request_fingerprint, conversation_id, user_id, project_id,
@@ -170,5 +176,25 @@
           AND trigger_source = 'MANUAL' AND operation_type = #{operationType}
         <if test="status != null">AND status = #{status}</if>
         ORDER BY id DESC LIMIT 1
+    </select>
+    <select id="findProjectAttentionRuns" resultMap="creativeRunResultMap">
+        SELECT id, run_id, conversation_id, project_id, operation_type, target_id, status,
+               error_message, created_at, updated_at
+        FROM manga_creative_run
+        WHERE user_id = #{userId}
+          AND project_id = #{projectId}
+          AND (
+              status IN ('QUEUED', 'ACTIVE', 'WAITING', 'CANCEL_REQUESTED')
+              OR (status = 'FAILED' AND updated_at &gt;= #{failedSince})
+          )
+        ORDER BY CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END ASC, id DESC
+        LIMIT #{limit}
+    </select>
+    <select id="countProjectLiveRuns" resultMap="projectOverviewRunCounts">
+        SELECT COUNT(CASE WHEN status IN ('QUEUED', 'ACTIVE', 'CANCEL_REQUESTED') THEN 1 END) AS active_count,
+               COUNT(CASE WHEN status = 'WAITING' THEN 1 END) AS waiting_count
+        FROM manga_creative_run
+        WHERE user_id = #{userId} AND project_id = #{projectId}
+          AND status IN ('QUEUED', 'ACTIVE', 'WAITING', 'CANCEL_REQUESTED')
     </select>
 </mapper>

@@ -74,6 +74,14 @@ export function projectWorkspaceEndpoint(projectId: string | number): string {
   return `${projectEndpoint(projectId)}/workspace`
 }
 
+export function projectOverviewEndpoint(projectId: string | number): string {
+  return `${projectEndpoint(projectId)}/overview`
+}
+
+export function projectScriptAnalysisEndpoint(projectId: string | number): string {
+  return `${projectScriptEndpoint(projectId)}/analysis`
+}
+
 export function projectWorkflowStageEndpoint(projectId: string | number): string {
   return `${projectEndpoint(projectId)}/workflow-stage`
 }

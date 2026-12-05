@@ -35,6 +35,10 @@ export function consoleProjectPath(
   return `${APP_ROUTE.CONSOLE_PROJECTS}/${encodedId}${suffix}${search}`
 }
 
-export function consoleChapterPath(projectId: string | number, chapterId: string | number): string {
-  return `${APP_ROUTE.CONSOLE_PROJECTS}/${encodeURIComponent(String(projectId))}/script/chapters/${encodeURIComponent(String(chapterId))}`
+export function consoleChapterPath(
+  projectId: string | number,
+  chapterId: string | number,
+  search = '',
+): string {
+  return `${APP_ROUTE.CONSOLE_PROJECTS}/${encodeURIComponent(String(projectId))}/script/chapters/${encodeURIComponent(String(chapterId))}${search}`
 }

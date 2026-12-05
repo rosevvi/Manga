@@ -1,15 +1,15 @@
 package com.manga.mapper;
 
-import java.time.LocalDateTime;
-
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.manga.agent.api.CreativeConversationHistory;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.dto.ProjectOverviewRunCounts;
 import com.manga.entity.CreativeRun;
 import org.apache.ibatis.annotations.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
-import com.manga.agent.api.CreativeConversationHistory;
 
 /**
  * 提供 Creative Run 的所有权、幂等和加锁查询。
@@ -31,6 +31,11 @@ public interface CreativeRunMapper extends BaseMapper<CreativeRun> {
     CreativeRun findLatestManualForTarget(@Param("userId") long userId, @Param("projectId") long projectId,
             @Param("targetId") long targetId, @Param("operationType") CreativeOperationType operationType,
             @Param("status") CreativeRunStatus status);
+    /** 查询当前用户在指定项目中需要关注的任务（进行中、等待审批/作业及近期失败）。 */
+    List<CreativeRun> findProjectAttentionRuns(@Param("userId") long userId, @Param("projectId") long projectId,
+            @Param("failedSince") LocalDateTime failedSince, @Param("limit") int limit);
+    /** 统计项目内用户的全部在途运行数。 */
+    ProjectOverviewRunCounts countProjectLiveRuns(@Param("userId") long userId, @Param("projectId") long projectId);
     /** 查询尚有事件未投影的 Run，支持限定会话。 */
     List<String> findUnprojected(@Param("conversationId") String conversationId, @Param("limit") int limit);
     /** 查询会话的当前活动 Run。 */

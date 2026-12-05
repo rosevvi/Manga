@@ -133,6 +133,18 @@ public class ScriptTaskService {
                 .stream().map(this::toResponse).toList();
     }
 
+    /** 返回项目概览使用的最近导入待办。 */
+    public List<TaskResponse> listProjectAttention(long ownerUserId, long projectId, int limit) {
+        return taskRepository.findProjectAttention(ownerUserId, projectId, limit).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    /** 返回项目内用户的全部在途导入任务数。 */
+    public int countActiveInProject(long ownerUserId, long projectId) {
+        return taskRepository.countActiveInProject(ownerUserId, projectId);
+    }
+
     /** 执行可恢复导入任务。 */
     public void execute(long taskId, long ownerUserId, String actor) {
         MangaTask task = requireOwned(taskId, ownerUserId);

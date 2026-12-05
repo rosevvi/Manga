@@ -29,6 +29,10 @@ public class CreativeChangeSetRepository {
     public List<String> findReadyProjectTaskApprovals(String taskRunId, int limit) {
         return mapper.findReadyProjectTaskApprovals(taskRunId, limit);
     }
+    /** 查询当前用户在项目内仍处于待审批状态的提案所属 Run 标识。 */
+    public List<String> findPendingRunIds(long userId, long projectId) {
+        return mapper.findPendingRunIds(userId, projectId);
+    }
     /** 首次保存不可变提案。 */
     public void create(CreativeChangeSet value) { mapper.insert(value); }
     /** 在持有 Run 锁时推进聚合状态。 */

@@ -40,4 +40,11 @@
         <if test="taskRunId != null">AND task.run_id = #{taskRunId}</if>
         ORDER BY c.id LIMIT #{limit}
     </select>
+    <select id="findPendingRunIds" resultType="java.lang.String">
+        SELECT run_id
+        FROM manga_creative_change_set
+        WHERE user_id = #{userId}
+          AND project_id = #{projectId}
+          AND status = 'PENDING'
+    </select>
 </mapper>

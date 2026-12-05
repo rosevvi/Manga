@@ -3,6 +3,8 @@ import { streamSseNamedEvents, type SseNamedEvent } from './sseClient'
 import {
   PROJECT_ENDPOINTS,
   projectEndpoint,
+  projectOverviewEndpoint,
+  projectScriptAnalysisEndpoint,
   projectScriptEndpoint,
   projectScriptChapterEndpoint,
   projectScriptChapterImportEndpoint,
@@ -50,6 +52,14 @@ export function updateProject(
 
 export function getProjectWorkspace(accessToken: string, projectId: string | number) {
   return authorizedRequest(accessToken, projectWorkspaceEndpoint(projectId))
+}
+
+export function getProjectOverview(accessToken: string, projectId: string | number) {
+  return authorizedRequest(accessToken, projectOverviewEndpoint(projectId))
+}
+
+export function getProjectScriptAnalysis(accessToken: string, projectId: string | number) {
+  return authorizedRequest(accessToken, projectScriptAnalysisEndpoint(projectId))
 }
 
 export function getProjectScript(accessToken: string, projectId: string | number) {

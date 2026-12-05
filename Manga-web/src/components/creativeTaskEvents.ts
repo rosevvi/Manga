@@ -26,7 +26,9 @@ export const RUN_STATUS_LABEL: Readonly<Record<string, string>> = Object.freeze(
   DENIED: '已拒绝',
 })
 
-export function creativeTaskName(run?: { operationType?: string; targetId?: string | number } | null): string {
+export function creativeTaskName(
+  run?: { operationType?: string | null; targetId?: string | number | null } | null,
+): string {
   const names: Record<string, string> = {
     ASSISTANT_CHAT: '漫剧创作对话',
     PARSE_SCRIPT: '剧本解析',

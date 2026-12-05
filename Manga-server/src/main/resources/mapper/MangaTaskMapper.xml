@@ -31,6 +31,16 @@
           AND status IN ('QUEUED','RUNNING')
         ORDER BY created_at DESC
     </select>
+    <select id="findProjectAttention" resultMap="taskResultMap">
+        SELECT id, project_id, task_type, status, title, total_units, completed_units, failed_units,
+               current_unit, last_error, created_at, started_at, finished_at
+        FROM manga_task
+        WHERE owner_user_id = #{ownerUserId}
+          AND project_id = #{projectId}
+          AND status IN ('QUEUED', 'RUNNING', 'FAILED', 'PARTIAL_FAILED')
+        ORDER BY CASE WHEN status IN ('QUEUED', 'RUNNING') THEN 0 ELSE 1 END, created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
     <select id="findRecoverable" resultMap="taskResultMap">
         SELECT id, owner_user_id, project_id, task_type, status, title, source_reference, source_sha256,
                source_size, source_content_type, after_chapter_id, total_units, completed_units, failed_units,

@@ -17,4 +17,6 @@ public interface CreativeChangeSetMapper extends BaseMapper<CreativeChangeSet> {
             @Param("conversationId") String conversationId, @Param("beforeId") Long beforeId, @Param("limit") int limit);
     /** 查询已得出任务结果且仍等待恢复的提案，空 taskRunId 用于补偿扫描。 */
     List<String> findReadyProjectTaskApprovals(@Param("taskRunId") String taskRunId, @Param("limit") int limit);
+    /** 查询当前用户在指定项目中待审批的提案所属 Run 标识列表。 */
+    List<String> findPendingRunIds(@Param("userId") long userId, @Param("projectId") long projectId);
 }

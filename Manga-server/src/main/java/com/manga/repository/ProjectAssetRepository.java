@@ -53,6 +53,13 @@ public class ProjectAssetRepository {
                 .stream().map(ScriptChapterAssetRef::getProjectAssetId).toList();
     }
 
+    /** 批量读取项目内多个章节的资产引用，用于项目概览聚合。 */
+    public List<ScriptChapterAssetRef> findChapterLinks(Collection<Long> chapterIds) {
+        return chapterIds.isEmpty() ? List.of() : chapters.selectList(Wrappers.<ScriptChapterAssetRef>lambdaQuery()
+                .select(ScriptChapterAssetRef::getChapterId, ScriptChapterAssetRef::getProjectAssetId)
+                .in(ScriptChapterAssetRef::getChapterId, chapterIds));
+    }
+
     public void linkAll(List<ScriptChapterAssetRef> links) {
         if (!links.isEmpty()) chapters.insert(links);
     }

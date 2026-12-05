@@ -62,6 +62,11 @@ public class ProjectScriptService {
     /** 按显式用户范围查询剧本摘要，供异步助手工具调用。 */
     public ProjectScriptResponse findForUser(long projectId, long userId) {
         projectService.requireAccessibleProject(projectId, userId);
+        return findProjectSummary(projectId);
+    }
+
+    /** 读取剧本摘要，调用方须已校验项目访问权限。 */
+    ProjectScriptResponse findProjectSummary(long projectId) {
         ProjectScript script = scriptRepository.findByProjectId(projectId).orElse(null);
         if (script == null) return null;
         List<ProjectScriptChapter> chapters = chapterRepository.findSummariesWithSceneCount(script.getId());

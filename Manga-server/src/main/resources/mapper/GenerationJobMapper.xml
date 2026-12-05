@@ -74,6 +74,9 @@
         LEFT JOIN manga_creative_change_set s ON s.change_set_id = j.change_set_id
         LEFT JOIN manga_creative_artifact a ON a.job_id = j.job_id
         WHERE j.user_id = #{userId} AND j.project_id = #{projectId}
+        <if test="publishedOnly">
+            AND a.user_id = j.user_id AND a.project_id = j.project_id AND TRIM(a.url) != ''
+        </if>
         <if test="runId != null">AND j.run_id = #{runId}</if>
         <if test="shotId != null">AND j.shot_id = #{shotId}</if>
         <if test="mediaKind != null">AND s.kind = #{mediaKind}</if>

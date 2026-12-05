@@ -38,16 +38,25 @@ export interface ChapterAssetCatalogState {
   setError: (message: string) => void
 }
 
+function initialAssetSelection(): { category: string; assetId: number | null } {
+  if (typeof window === 'undefined') return { category: CHARACTER, assetId: null }
+  const query = new URLSearchParams(window.location.search)
+  const rawCategory = query.get('assetCategory')
+  const validCategory = CHAPTER_ASSET_CATEGORIES.some((item) => item.value === rawCategory)
+    ? rawCategory!
+    : CHARACTER
+  const rawAssetId = query.get('assetId')
+  const parsedId = rawAssetId && /^\d+$/.test(rawAssetId) ? Number(rawAssetId) : null
+  return { category: validCategory, assetId: parsedId }
+}
+
 /** 剧本和分镜共用章节资产的读取、选择和待生成图片刷新。 */
 export function useChapterAssetCatalog(
   accessToken: string,
   projectId: number | string,
   chapterId: number | string,
 ): ChapterAssetCatalogState {
-  const [selection, setSelection] = useState<{ category: string; assetId: number | null }>({
-    category: CHARACTER,
-    assetId: null,
-  })
+  const [selection, setSelection] = useState<{ category: string; assetId: number | null }>(initialAssetSelection)
   const [chapterAssets, setChapterAssets] = useState<any[] | null>(null)
   const [error, setError] = useState('')
   const request = useRef(0)

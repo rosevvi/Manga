@@ -10,6 +10,9 @@ import java.util.List;
 public interface MangaTaskMapper extends BaseMapper<MangaTask> {
     List<MangaTask> findByOwner(@Param("ownerUserId") long ownerUserId);
     List<MangaTask> findActive(@Param("ownerUserId") long ownerUserId);
+    /** 有界读取项目内的导入待办，执行中的任务优先返回。 */
+    List<MangaTask> findProjectAttention(@Param("ownerUserId") long ownerUserId, @Param("projectId") long projectId,
+            @Param("limit") int limit);
     List<MangaTask> findRecoverable();
     int updateProgress(@Param("task") MangaTask task);
 }

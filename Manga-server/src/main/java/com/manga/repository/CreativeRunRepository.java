@@ -1,17 +1,17 @@
 package com.manga.repository;
 
-import java.time.LocalDateTime;
-
+import com.manga.agent.api.CreativeConversationHistory;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.dto.ProjectOverviewRunCounts;
 import com.manga.entity.CreativeRun;
 import com.manga.mapper.CreativeRunMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
-import com.manga.agent.api.CreativeConversationHistory;
 
 /**
  * 封装 Creative Run 的持久化访问。
@@ -45,6 +45,16 @@ public class CreativeRunRepository {
     public Optional<CreativeRun> findLatestManualForTarget(long userId, long projectId, long targetId,
             CreativeOperationType operationType, CreativeRunStatus status) {
         return Optional.ofNullable(mapper.findLatestManualForTarget(userId, projectId, targetId, operationType, status));
+    }
+
+    /** 查询项目概览待关注任务：进行中、等待审批/作业以及近期失败的 Run。 */
+    public List<CreativeRun> findProjectAttentionRuns(long userId, long projectId, LocalDateTime failedSince, int limit) {
+        return mapper.findProjectAttentionRuns(userId, projectId, failedSince, limit);
+    }
+
+    /** 统计全部在途运行，计数独立于待办展示上限。 */
+    public ProjectOverviewRunCounts countProjectLiveRuns(long userId, long projectId) {
+        return mapper.countProjectLiveRuns(userId, projectId);
     }
     /** 查找需要推进消息投影的会话 Run。 */
     public List<String> findUnprojected(String conversationId, int limit) {

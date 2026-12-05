@@ -6,6 +6,7 @@ import com.manga.common.api.ApiResponse;
 import com.manga.common.security.SecurityUtils;
 import com.manga.dto.ArtStylePresetResponse;
 import com.manga.dto.ProjectMemberResponse;
+import com.manga.dto.ProjectOverviewResponse;
 import com.manga.dto.ProjectCreateRequest;
 import com.manga.dto.ProjectResponse;
 import com.manga.dto.ProjectScriptImportRequest;
@@ -17,6 +18,7 @@ import com.manga.dto.ProjectWorkflowStageUpdateRequest;
 import com.manga.dto.ProjectWorkspaceResponse;
 import com.manga.dto.ProjectUpdateRequest;
 import com.manga.entity.ProjectWorkflow;
+import com.manga.service.ProjectOverviewService;
 import com.manga.service.ProjectScriptService;
 import com.manga.service.ScriptTaskService;
 import com.manga.service.ProjectWorkflowService;
@@ -48,6 +50,7 @@ public class ProjectController {
     private static final String SCRIPT_ANALYSIS_PATH = "/{projectId}/script/analysis";
 
     private final ProjectService projectService;
+    private final ProjectOverviewService projectOverviewService;
     private final ProjectScriptService scriptService;
     private final ProjectWorkflowService workflowService;
     private final ScriptTaskService scriptTaskService;
@@ -98,6 +101,17 @@ public class ProjectController {
                         .filter(task -> task.projectId().equals(projectId)).limit(20).toList());
         log.info("[ProjectController#findWorkspace] response projectId={} stage={} scriptPresent={} shotCount={}",
                 projectId, result.workflowStage(), result.script() != null, result.storyboardShotCount());
+        return ApiResponse.success(result);
+    }
+
+    /** 查询项目的制片进度、资产、待办与最近产物。 */
+    @GetMapping("/{projectId}/overview")
+    public ApiResponse<ProjectOverviewResponse> findOverview(@PathVariable @Positive long projectId) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        log.info("[ProjectController#findOverview] request projectId={} userId={}", projectId, userId);
+        ProjectOverviewResponse result = projectOverviewService.getOverview(projectId);
+        log.info("[ProjectController#findOverview] response projectId={} chapters={} assets={} shots={}",
+                projectId, result.pipeline().chapterCount(), result.pipeline().totalAssetCount(), result.pipeline().shotCount());
         return ApiResponse.success(result);
     }
 
