@@ -2,6 +2,8 @@ package com.manga.agent.prompt;
 
 import java.time.Duration;
 
+import static com.manga.common.constant.ValidationConstants.GENERATION_PROMPT_MAX_LENGTH;
+
 /**
  * 集中维护提示词草稿生成、上下文提取、双语互译与主助手同步等待相关的常量与限制。
  */
@@ -26,7 +28,7 @@ public final class PromptDraftConstants {
     public static final int USER_INSTRUCTION_MAX_LENGTH = 1_000;
 
     /** 待翻译源文本最大字符数。 */
-    public static final int TRANSLATION_TEXT_MAX_LENGTH = 4_000;
+    public static final int TRANSLATION_TEXT_MAX_LENGTH = GENERATION_PROMPT_MAX_LENGTH;
 
     /** 镜头视频默认时长（秒）。 */
     public static final int DEFAULT_VIDEO_SECONDS = 5;

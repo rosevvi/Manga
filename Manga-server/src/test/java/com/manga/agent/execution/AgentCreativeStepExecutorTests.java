@@ -122,7 +122,8 @@ class AgentCreativeStepExecutorTests {
                 scheduler,
                 Schedulers.immediate(), streamTimer,
                 objectMapper, new ChangeSetCodec(objectMapper, mock(Validator.class)), approvals, mock(CreativeDelegationService.class), graph,
-                mock(CreativeStepResultService.class), budgets, mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class));
+                mock(CreativeStepResultService.class), budgets, mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
+                mock(PromptTranslationPersistenceService.class));
 
         executor.execute(claimed);
 
@@ -171,7 +172,8 @@ class AgentCreativeStepExecutorTests {
                 mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
                 new ChangeSetCodec(objectMapper, mock(Validator.class)), mock(ChangeSetApprovalService.class),
                 mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
-                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class));
+                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
+                mock(PromptTranslationPersistenceService.class));
 
         executor.execute(claim);
 

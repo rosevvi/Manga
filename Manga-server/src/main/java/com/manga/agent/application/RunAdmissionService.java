@@ -28,6 +28,8 @@ import com.manga.agent.event.RunAcceptedEventPayload;
 import com.manga.agent.event.StepCompletedEventPayload;
 import com.manga.agent.event.StepCreatedEventPayload;
 import com.manga.agent.execution.CreativeStepDispatcher;
+import com.manga.agent.generation.ImageGenerationChange;
+import com.manga.agent.generation.ShotImageGenerationInput;
 import com.manga.agent.profile.AgentOperationBinding;
 import com.manga.agent.profile.AgentProfileResponseCode;
 import com.manga.agent.state.AgentStateSessionService;
@@ -111,7 +113,7 @@ public class RunAdmissionService {
     @Transactional(readOnly = true)
     public Optional<CreativeRunStartResult> replayIfAdmitted(StartCreativeRunCommand command) {
         return runRepository.findByRequestId(command.userId(), command.requestId()).map(existing -> {
-            requireSameRequest(existing, requestFingerprint(command));
+            requireSameRequest(existing, command, requestFingerprint(command));
             return toResult(existing);
         });
     }
@@ -147,7 +149,7 @@ public class RunAdmissionService {
         String requestFingerprint = requestFingerprint(command);
         CreativeRun existing = runRepository.findByRequestId(command.userId(), command.requestId()).orElse(null);
         if (Objects.nonNull(existing)) {
-            requireSameRequest(existing, requestFingerprint);
+            requireSameRequest(existing, command, requestFingerprint);
             return toResult(existing);
         }
         projectService.requireAccessibleProject(command.projectId(), command.userId());
@@ -201,7 +203,7 @@ public class RunAdmissionService {
         String requestFingerprint = requestFingerprint(command);
         CreativeRun existing = runRepository.findByRequestId(command.userId(), command.requestId()).orElse(null);
         if (Objects.nonNull(existing)) {
-            requireSameRequest(existing, requestFingerprint);
+            requireSameRequest(existing, command, requestFingerprint);
             return toResult(existing);
         }
         if (Objects.nonNull(command.projectId())) {
@@ -212,8 +214,9 @@ public class RunAdmissionService {
         if (Objects.nonNull(projectId) && !projectId.equals(command.projectId())) {
             projectService.requireAccessibleProject(projectId, command.userId());
         }
-        boolean video = command.operationType() == CreativeOperationType.GENERATE_SHOT_VIDEO;
-        if (video && (command.target().resourceType() != CreativeResourceType.STORYBOARD_SHOT
+        ShotImageGenerationInput shotImage = command.shotImage();
+        boolean directShotMedia = command.operationType() == CreativeOperationType.GENERATE_SHOT_VIDEO || shotImage != null;
+        if (directShotMedia && (command.target().resourceType() != CreativeResourceType.STORYBOARD_SHOT
                 || !command.permissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES)
                 || shots.findByProjectAndId(projectId, command.target().resourceId()).isEmpty())) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
@@ -225,10 +228,16 @@ public class RunAdmissionService {
             }
             assets.admitGeneration(projectId, command.target().resourceId(), command.userId());
         }
-        AgentStepConfiguration agentStep = Objects.isNull(sandbox) ? resolveAgentStep(command, projectId)
-                : new AgentStepConfiguration(sandbox, identifierGenerator.nextStateSessionId());
+        AgentStepConfiguration agentStep = null;
+        if (sandbox != null) {
+            agentStep = new AgentStepConfiguration(sandbox, identifierGenerator.nextStateSessionId());
+        } else if (shotImage == null) {
+            agentStep = resolveAgentStep(command, projectId);
+        }
         CreativeRun run = createRun(command, conversation, projectId, requestFingerprint);
-        String executionInstruction = conversationMemory.compose(conversation, command.instruction());
+        String executionInstruction = shotImage == null ? conversationMemory.compose(conversation, command.instruction())
+                : write(new ImageGenerationChange(command.target().resourceId(), shotImage.provider(), shotImage.configId(),
+                        shotImage.model(), shotImage.prompt(), shotImage.width(), shotImage.height(), null));
         try {
             runRepository.create(run);
         } catch (DuplicateKeyException exception) {
@@ -278,6 +287,7 @@ public class RunAdmissionService {
                     case EXTRACT_CHAPTER_ASSETS -> CreativeStepType.AGENT_INVOCATION;
                     case GENERATE_SHOT_VIDEO -> CreativeStepType.VIDEO_PROPOSAL;
                     case GENERATE_ASSET_IMAGE -> CreativeStepType.ASSET_IMAGE_PROPOSAL;
+                    case GENERATE_SHOT_IMAGE -> CreativeStepType.SHOT_IMAGE_PROPOSAL;
                     default -> CreativeStepType.ROOT_WORKFLOW;
                 } : CreativeStepType.AGENT_INVOCATION)
                 .status(CreativeStepStatus.READY)
@@ -476,20 +486,30 @@ public class RunAdmissionService {
                 .build();
     }
 
-    /** 同一幂等键只能重放语义完全相同的创建请求。 */
-    private void requireSameRequest(CreativeRun existing, String requestFingerprint) {
-        if (!requestFingerprint.equals(existing.getRequestFingerprint())) {
+    /** 手动媒体任务可按原受理策略重放，实际输入仍须与原指纹一致。 */
+    private void requireSameRequest(CreativeRun existing, StartCreativeRunCommand command, String requestFingerprint) {
+        if (requestFingerprint.equals(existing.getRequestFingerprint())) {
+            return;
+        }
+        boolean sameMediaRequest = command.triggerSource() == CreativeRunTriggerSource.MANUAL
+                && command.operationType().isMediaGeneration()
+                && requestFingerprint(command, Boolean.TRUE.equals(existing.getAutoApplyChanges()),
+                        Boolean.TRUE.equals(existing.getAutoApproveRiskyChanges())).equals(existing.getRequestFingerprint());
+        if (!sameMediaRequest) {
             throw new BusinessException(CreativeRuntimeResponseCode.IDEMPOTENCY_KEY_CONFLICT, HttpStatus.CONFLICT);
         }
     }
 
     /** 将类型化请求材料序列化并计算稳定 SHA-256 指纹。 */
     private String requestFingerprint(StartCreativeRunCommand command) {
+        return requestFingerprint(command, command.autoApplyChanges(), command.autoApproveRiskyChanges());
+    }
+
+    private String requestFingerprint(StartCreativeRunCommand command, boolean autoApply, boolean autoApproveRisky) {
         CreativeRunRequestFingerprintMaterial material = new CreativeRunRequestFingerprintMaterial(
                 command.triggerSource(), command.operationType(), command.conversationId(), command.projectId(),
                 command.target(), command.permissionPolicy(), command.instruction(), command.agentSelection(),
-                command.autoApplyChanges() ? Boolean.TRUE : null,
-                command.autoApproveRiskyChanges() ? Boolean.TRUE : null);
+                autoApply ? Boolean.TRUE : null, autoApproveRisky ? Boolean.TRUE : null, command.shotImage());
         try {
             byte[] json = objectMapper.writeValueAsBytes(material);
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json));

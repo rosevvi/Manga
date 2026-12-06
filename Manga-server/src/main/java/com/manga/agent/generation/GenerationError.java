@@ -17,6 +17,7 @@ public enum GenerationError implements ResponseCode {
     /** 平台数据库锁冲突时重试当前阶段。 */ DATABASE_BUSY("GENERATION_DATABASE_BUSY", "任务状态暂时无法写入，正在等待重试"),
     /** 供应商终态失败。 */ FAILED("GENERATION_FAILED", "供应商生成失败，未保存媒体产物"),
     /** 结果格式错误。 */ PROTOCOL("GENERATION_PROTOCOL", "供应商返回的任务或媒体结果不符合协议"),
+    /** 产物下载链接已失效，无法继续转存。 */ RESULT_EXPIRED("GENERATION_RESULT_EXPIRED", "供应商返回的媒体链接已失效，无法完成下载，请重新发起生成"),
     /** 保存失败允许仅重试转存。 */ STORAGE("GENERATION_STORAGE", "媒体转存未完成，将重试转存，不会重新提交生成"),
     /** 超过治理期限，不假定供应商已停止。 */ TIMEOUT("GENERATION_TIMEOUT", "作业超过监测期限，请核对供应商状态"),
     /** 回调验证失败。 */ CALLBACK("GENERATION_CALLBACK_INVALID", "生成回调签名、时间戳或内容无效");

@@ -3,6 +3,7 @@ import { decideCreativeChangeSet, getCreativeChangeSet, listCreativeChangeSets }
 import {
   APPROVAL_DECISION,
   APPROVAL_POLL_MS,
+  APPROVAL_SOURCE,
   APPROVAL_STATUS,
   CHANGE_SET_KIND,
   CHANGE_SET_STATUS,
@@ -198,6 +199,8 @@ function ProposalCard({
 
   const video = proposal.kind === CHANGE_SET_KIND.VIDEO_GENERATION
   const media = video || proposal.kind === CHANGE_SET_KIND.IMAGE_GENERATION
+  const directMedia = media && proposal.status === CHANGE_SET_STATUS.APPLIED
+    && proposal.approvalSource === APPROVAL_SOURCE.DIRECT_MEDIA
   const projectTask = proposal.kind === CHANGE_SET_KIND.PROJECT_TASK
   const projectEdit = proposal.kind === CHANGE_SET_KIND.PROJECT_EDIT || proposal.kind === CHANGE_SET_KIND.ASSET_EDIT
   const assetExtraction = projectTask && proposal.proposed.operationType === CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS
@@ -206,15 +209,18 @@ function ProposalCard({
     ? `${taskName}提案`
     : projectEdit
       ? `${projectEditTitle(proposal.proposed.action)}提案`
-      : media
-        ? (video ? '视频生成提案' : '图片生成提案')
-        : proposal.kind === CHANGE_SET_KIND.SCRIPT
-          ? (proposal.chapterId ? '章节改写提案' : '新章节提案')
-          : '分镜草稿提案'
+      : directMedia
+        ? (video ? '视频生成参数' : '图片生成参数')
+        : media
+          ? (video ? '视频生成提案' : '图片生成提案')
+          : proposal.kind === CHANGE_SET_KIND.SCRIPT
+            ? (proposal.chapterId ? '章节改写提案' : '新章节提案')
+            : '分镜草稿提案'
 
   let status = (CHANGE_SET_STATUS_LABEL as Record<string, string>)[proposal.status] || proposal.status
   if (proposal.status === CHANGE_SET_STATUS.APPLIED) {
     if (projectTask) status = '已批准'
+    else if (directMedia) status = '已提交生成'
     else if (media) status = '已批准，请查看生成作业'
   }
 
@@ -385,8 +391,8 @@ function ProposalCard({
           基于最新内容重新生成
         </Button>
       )}
-      {proposal.comment && <p className="text-zinc-400">审批评论：{proposal.comment}</p>}
-      {proposal.decidedBy && (
+      {!directMedia && proposal.comment && <p className="text-zinc-400">审批评论：{proposal.comment}</p>}
+      {!directMedia && proposal.decidedBy && (
         <small className="block text-[11px] text-zinc-500">
           审批人 #{proposal.decidedBy} · {proposal.decidedAt?.replace('T', ' ')}
         </small>

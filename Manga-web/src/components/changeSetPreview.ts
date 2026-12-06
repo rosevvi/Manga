@@ -14,7 +14,7 @@ export interface ImageProposalParams {
   height?: number
 }
 
-/** 用用户选择的参数创建图片提案指令，凭据和端点由服务端解析。 */
+/** 将图片参数描述给会话助手，由对话审批权限控制执行。 */
 export function imageProposalInstruction({
   shotId,
   provider,
@@ -24,7 +24,7 @@ export function imageProposalInstruction({
   width,
   height,
 }: ImageProposalParams): string {
-  return `请读取目标镜头，按以下参数调用 propose_image_generation 提交单张图片提案，等待我批准。参数：${JSON.stringify({
+  return `请读取目标镜头，按以下参数调用 propose_image_generation 提交单张图片生成。参数：${JSON.stringify({
     shotId,
     provider,
     configId,
@@ -33,6 +33,23 @@ export function imageProposalInstruction({
     width,
     height,
   })}`
+}
+
+/** 页面直发的图片参数单独提交，由后端从任务目标绑定镜头。 */
+export function shotImageRunRequest(
+  projectId: string | number,
+  requestId: string,
+  { shotId, provider, configId, model, prompt, width, height }: ImageProposalParams,
+) {
+  return {
+    requestId,
+    projectId,
+    operationType: CREATIVE_OPERATION.GENERATE_SHOT_IMAGE,
+    target: { resourceType: CREATIVE_RESOURCE.STORYBOARD_SHOT, resourceId: shotId },
+    permissionPolicy: CREATIVE_PERMISSION.PROPOSE_CHANGES,
+    instruction: '生成镜头图片',
+    shotImage: { provider, configId, model, prompt: prompt.trim(), width, height },
+  }
 }
 
 /** 重生成绑定产物的原始镜头，并复用原提案的模型、配置和尺寸。 */
@@ -46,19 +63,13 @@ export function imageRegenerationRequest(
     proposal.kind !== CHANGE_SET_KIND.IMAGE_GENERATION ||
     proposal.changeSetId !== job.changeSetId ||
     String(proposal.projectId) !== String(job.projectId) ||
+    job.shotId == null ||
     String(proposal.proposed?.shotId) !== String(job.shotId) ||
     !prompt.trim()
   ) {
     throw new Error('无法恢复这张图片的生成参数')
   }
-  return {
-    requestId,
-    projectId: job.projectId,
-    operationType: CREATIVE_OPERATION.GENERATE_SHOT_IMAGE,
-    target: { resourceType: CREATIVE_RESOURCE.STORYBOARD_SHOT, resourceId: job.shotId },
-    permissionPolicy: CREATIVE_PERMISSION.PROPOSE_CHANGES,
-    instruction: imageProposalInstruction({ ...proposal.proposed, prompt: prompt.trim() }),
-  }
+  return shotImageRunRequest(job.projectId, requestId, { ...proposal.proposed, shotId: job.shotId, prompt })
 }
 
 export interface ScriptFieldDifference {

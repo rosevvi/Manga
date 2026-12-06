@@ -12,6 +12,8 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static com.manga.common.constant.ValidationConstants.GENERATION_PROMPT_MAX_LENGTH;
+
 /** 项目资产卡片、图片表单和章节资产列表的接口字段。 */
 public final class ProjectAssetContracts {
     private ProjectAssetContracts() {}
@@ -19,7 +21,7 @@ public final class ProjectAssetContracts {
     /** 单张资产图片项最多引用的同资产参考图数量。 */
     public static final int MAX_REFERENCES = 16;
     /** 资产图片正向提示词最大字符数。 */
-    public static final int IMAGE_PROMPT_MAX_LENGTH = 4000;
+    public static final int IMAGE_PROMPT_MAX_LENGTH = GENERATION_PROMPT_MAX_LENGTH;
     /** 资产图片负向约束提示词最大字符数。 */
     public static final int IMAGE_NEGATIVE_PROMPT_MAX_LENGTH = 1000;
     /** 生图合并正向与负向提示词时使用的英文分隔前缀。 */

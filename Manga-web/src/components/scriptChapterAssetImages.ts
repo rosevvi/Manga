@@ -1,6 +1,7 @@
+import { IMAGE_PROMPT_MAX_LENGTH } from '@/constants/generation'
 import { CHAPTER_ASSET_CATEGORY } from '@/constants/project'
 
-export const CHAPTER_IMAGE_LIMITS = Object.freeze({ prompt: 4000, negativePrompt: 1000, references: 16 })
+export const CHAPTER_IMAGE_LIMITS = Object.freeze({ prompt: IMAGE_PROMPT_MAX_LENGTH, negativePrompt: 1000, references: 16 })
 
 export interface ChapterImageTypeOption {
   value: string

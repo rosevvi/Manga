@@ -41,7 +41,6 @@ import io.agentscope.core.event.ExceedMaxItersEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultStartEvent;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
@@ -79,28 +78,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
     /** 提示词翻译完成后的业务表中文译文回填服务。 */
     private final PromptTranslationPersistenceService translationPersistence;
 
-    /** 兼容既有单元测试的构造入口。 */
-    public AgentCreativeStepExecutor(
-            AgentBlueprintCodec blueprintCodec,
-            MangaAgentInvoker agentInvoker,
-            CreativeStepLifecycleService lifecycleService,
-            CreativeExecutionProperties executionProperties,
-            CreativeJournalProperties journalProperties,
-            CreativeProgressMetrics metrics,
-            TaskScheduler taskScheduler,
-            Scheduler journalScheduler,
-            Scheduler streamTimer,
-            ObjectMapper objectMapper,
-            ChangeSetCodec changeSetCodec,
-            ChangeSetApprovalService approvals,
-            CreativeDelegationService delegation, CreativeGraphService graph, CreativeStepResultService results,
-            CreativeRunBudgetService budgets, CreativeReviewGate reviewGate, ChapterAssetBlueprintPreparation assetPreparation) {
-        this(blueprintCodec, agentInvoker, lifecycleService, executionProperties, journalProperties, metrics,
-                taskScheduler, journalScheduler, streamTimer, objectMapper, changeSetCodec, approvals, delegation,
-                graph, results, budgets, reviewGate, assetPreparation, null);
-    }
-
-    @Autowired
+    /** 注入 Agent 步骤执行、审批与提示词回填依赖。 */
     public AgentCreativeStepExecutor(
             AgentBlueprintCodec blueprintCodec,
             MangaAgentInvoker agentInvoker,
@@ -237,9 +215,9 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             lifecycleService.acknowledgeCancellation(step);
             return;
         }
-        PromptDraftOutput output = PromptDraftRuntime.parseOutput(snapshot, content.toString(), changeSetCodec);
+        PromptDraftOutput output = PromptDraftRuntime.parseOutput(snapshot, content.toString(), changeSetCodec, step.stepId());
         boolean completed = lifecycleService.complete(step, write(new AgentStepResult(output.value(), output.valueZh())));
-        if (completed && translationPersistence != null) {
+        if (completed) {
             translationPersistence.backfillIfApplicable(step.projectId(), snapshot, output.value());
         }
     }

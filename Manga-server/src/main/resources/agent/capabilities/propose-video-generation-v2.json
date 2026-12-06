@@ -1,0 +1,49 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "shotId": {
+            "type": "integer",
+            "description": "本次生成视频的目标镜头标识。",
+            "minimum": 1
+        },
+        "configId": {
+            "type": [
+                "integer",
+                "null"
+            ],
+            "description": "选定的视频生成配置标识，从视频生成选项中取得。",
+            "minimum": 1
+        },
+        "prompt": {
+            "type": "string",
+            "description": "发送给视频模型的画面、动作和运镜提示词。",
+            "minLength": 1,
+            "maxLength": 6000
+        },
+        "seconds": {
+            "type": "integer",
+            "description": "生成视频的目标时长，以秒为单位。",
+            "minimum": 4,
+            "maximum": 12
+        },
+        "aspectRatio": {
+            "type": "string",
+            "description": "生成视频的宽高比例，使用工具支持的比例。",
+            "enum": [
+                "16:9",
+                "9:16",
+                "1:1",
+                "4:3",
+                "3:4",
+                "21:9"
+            ]
+        }
+    },
+    "required": [
+        "shotId",
+        "prompt",
+        "seconds",
+        "aspectRatio"
+    ]
+}

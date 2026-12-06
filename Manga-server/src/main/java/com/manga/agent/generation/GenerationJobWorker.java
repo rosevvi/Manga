@@ -14,17 +14,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
-import javax.imageio.ImageIO;
-import javax.imageio.ImageReader;
-import javax.imageio.stream.ImageInputStream;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
-import java.util.Base64;
 import java.util.HexFormat;
-import java.util.Iterator;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -139,28 +132,9 @@ public class GenerationJobWorker {
                     job.getJobId(), job.getStatus(), error.code());
         }
     }
-    /** 在解码和图片读取前校验长度、PNG 格式及像素上限，防止异常大对象。 */
+    /** 委托共享图片校验器检查 Base64 长度、PNG 格式及像素上限，防止异常大对象。 */
     private byte[] decode(String base64) {
-        if (Objects.isNull(base64) || base64.length() > ((properties.maxMediaBytes() + 2L) / 3) * 4) throw new GenerationException(GenerationError.PROTOCOL);
-        byte[] data;
-        try { data = Base64.getDecoder().decode(base64); }
-        catch (IllegalArgumentException exception) { throw new GenerationException(GenerationError.PROTOCOL); }
-        if (data.length == 0 || data.length > properties.maxMediaBytes()) throw new GenerationException(GenerationError.PROTOCOL);
-        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
-            Iterator<ImageReader> candidates = ImageIO.getImageReaders(input);
-            if (!candidates.hasNext()) throw new GenerationException(GenerationError.PROTOCOL);
-            ImageReader reader = candidates.next();
-            try {
-                reader.setInput(input);
-                if (!GenerationConstants.FORMAT.equalsIgnoreCase(reader.getFormatName())
-                        || reader.getWidth(0) < 1 || reader.getHeight(0) < 1
-                        || reader.getWidth(0) > 4096 || reader.getHeight(0) > 4096) throw new GenerationException(GenerationError.PROTOCOL);
-                var image = reader.read(0);
-                if (Objects.isNull(image)) throw new GenerationException(GenerationError.PROTOCOL);
-                image.flush();
-            } finally { reader.dispose(); }
-        } catch (IOException exception) { throw new GenerationException(GenerationError.PROTOCOL); }
-        return data;
+        return GeneratedImageValidator.decodePngBase64(base64, properties.maxMediaBytes());
     }
     /** 平台产物按内容摘要追溯。 */
     private String digest(byte[] data) {

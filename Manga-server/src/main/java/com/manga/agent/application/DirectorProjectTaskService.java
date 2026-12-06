@@ -59,7 +59,10 @@ public class DirectorProjectTaskService {
         if (task.operationType().requiresLaunchApproval()) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID);
         }
-        return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task);
+        boolean autoApproveMedia = task.operationType().runtimeType().isMediaGeneration()
+                && Boolean.TRUE.equals(run.getAutoApplyChanges())
+                && Boolean.TRUE.equals(run.getAutoApproveRiskyChanges());
+        return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task, autoApproveMedia);
     }
 
     /** 恢复首版工具调用时保留已受理子任务的原幂等标识。 */
@@ -164,7 +167,7 @@ public class DirectorProjectTaskService {
                 .filter(run -> !run.getStatus().isTerminal())
                 .map(run -> new CreativeRunStartResult(run.getRunId(), run.getConversationId(), run.getProjectId(),
                         run.getStatus(), run.getStartedAt(), run.getFinishedAt(), run.getErrorCode(), run.getErrorMessage()))
-                .orElseGet(() -> admit(userId, projectId, changeSetId, task));
+                .orElseGet(() -> admit(userId, projectId, changeSetId, task, false));
     }
 
     /** 资产读取与写入任务的结果只对同项目、同用户公开。 */
@@ -231,7 +234,8 @@ public class DirectorProjectTaskService {
                 && parentStepId == null && run.getPermissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES);
     }
 
-    private CreativeRunStartResult admit(long userId, long projectId, String source, DirectorProjectTask task) {
+    private CreativeRunStartResult admit(long userId, long projectId, String source, DirectorProjectTask task,
+            boolean autoApproveMedia) {
         var operation = task.operationType();
         String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes((source + ":" + operation.name() + ":" + task.resourceId())
                 .getBytes(StandardCharsets.UTF_8));
@@ -242,6 +246,7 @@ public class DirectorProjectTaskService {
             default -> StringUtils.hasText(task.instruction()) ? task.instruction().strip() : operation.getLabel();
         };
         return admission.getObject().admit(StartCreativeRunCommand.manual(userId, requestId, projectId, operation.runtimeType(),
-                new CreativeResourceReference(operation.getTargetType(), task.resourceId()), operation.getPermission(), instruction));
+                new CreativeResourceReference(operation.getTargetType(), task.resourceId()), operation.getPermission(), instruction,
+                autoApproveMedia, autoApproveMedia));
     }
 }

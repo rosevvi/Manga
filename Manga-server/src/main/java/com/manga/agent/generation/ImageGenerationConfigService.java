@@ -58,13 +58,17 @@ public class ImageGenerationConfigService {
                 input.width(), input.height(), snapshot);
     }
 
-    /** 参考图在官方图片编辑端点发送，兼容网关继续按已支持的文生图能力运行。 */
+    /** 官方 OpenAI 编辑端点与官方 Agnes 网关均支持接收参考图，其余兼容网关继续按文生图能力运行。 */
     public boolean supportsReferences(GenerationProviderKey provider, GenerationConfigSnapshot snapshot) {
         return snapshot != null && supportsReferences(provider, snapshot.baseUrl());
     }
 
     private boolean supportsReferences(GenerationProviderKey provider, String address) {
-        if (provider != GenerationProviderKey.OPENAI || address == null) return false;
+        if (address == null) return false;
+        if (provider == GenerationProviderKey.AGNES) {
+            return AgnesEndpoint.supports(address);
+        }
+        if (provider != GenerationProviderKey.OPENAI) return false;
         URI endpoint = URI.create(address);
         return "api.openai.com".equalsIgnoreCase(endpoint.getHost())
                 && (endpoint.getPort() == -1 || endpoint.getPort() == 443)

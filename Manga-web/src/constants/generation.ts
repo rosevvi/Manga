@@ -8,7 +8,7 @@ export const IMAGE_MODEL = Object.freeze({ OPENAI: 'gpt-image-2', FAKE: 'fake-im
 export const IMAGE_SIZES = Object.freeze(['1024x1024', '1536x1024', '1024x1536'] as const)
 
 /** 图片提案允许的提示词长度，与后端提案约束一致。 */
-export const IMAGE_PROMPT_MAX_LENGTH = 4000
+export const IMAGE_PROMPT_MAX_LENGTH = 6000
 
 /** Default settings shared by storyboard video generation and its prompt drafts. */
 export const DEFAULT_VIDEO_SETTINGS = Object.freeze({ seconds: 5, aspectRatio: '16:9' } as const)

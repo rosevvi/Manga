@@ -319,8 +319,8 @@ class PromptDraftServiceTests {
                         project_asset_id BIGINT, visual_kind VARCHAR(32), display_name VARCHAR(120),
                         current_artifact_id BIGINT, image_width INT, image_height INT,
                         provider VARCHAR(32), model_config_id BIGINT, model_name VARCHAR(100),
-                        prompt VARCHAR_IGNORECASE(4000) NULL,
-                        prompt_zh VARCHAR(4000) NULL,
+                        prompt VARCHAR_IGNORECASE(6000) NULL,
+                        prompt_zh VARCHAR(6000) NULL,
                         negative_prompt VARCHAR_IGNORECASE(1000) NULL,
                         negative_prompt_zh VARCHAR(1000) NULL,
                         created_at TIMESTAMP, updated_at TIMESTAMP, created_by VARCHAR(128), updated_by VARCHAR(128)
@@ -329,7 +329,7 @@ class PromptDraftServiceTests {
                     CREATE TABLE manga_storyboard_shot (
                         id BIGINT PRIMARY KEY,
                         project_id BIGINT NOT NULL,
-                        video_prompt VARCHAR_IGNORECASE(4000) NULL,
+                        video_prompt VARCHAR_IGNORECASE(6000) NULL,
                         video_prompt_zh TEXT NULL,
                         updated_by VARCHAR(64)
                     )""");

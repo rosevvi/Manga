@@ -27,8 +27,8 @@ public enum CreativeOperationType {
     /** 为创作表单生成单个文本字段的候选内容。 */
     GENERATE_PROMPT_DRAFT;
 
-    /** 页面已经提供结构化参数的操作，无需创建 Agent 会话。 */
-    public boolean usesManualMediaProposal() {
-        return this == GENERATE_SHOT_VIDEO || this == GENERATE_ASSET_IMAGE;
+    /** 属于图片或视频生成类的媒体作业操作。 */
+    public boolean isMediaGeneration() {
+        return this == GENERATE_SHOT_IMAGE || this == GENERATE_SHOT_VIDEO || this == GENERATE_ASSET_IMAGE;
     }
 }

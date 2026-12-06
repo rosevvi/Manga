@@ -6,6 +6,7 @@ import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeRuntimeMessages;
 import com.manga.agent.domain.CreativeRunTriggerSource;
+import com.manga.agent.generation.ShotImageGenerationInput;
 
 import java.util.Objects;
 
@@ -35,7 +36,8 @@ public record StartCreativeRunCommand(
         String instruction,
         /** 可选专业 Agent 选择；管理员精确版本测试由服务端构造。 */ AgentProfileSelection agentSelection,
         /** 用户对本轮低风险内容提案的预授权。 */ boolean autoApplyChanges,
-        /** 用户对本轮覆盖章节及媒体生成的预授权。 */ boolean autoApproveRiskyChanges
+        /** 用户对本轮覆盖章节及媒体生成的预授权。 */ boolean autoApproveRiskyChanges,
+        /** 页面提交的镜头生图参数，作为无需推理的执行输入。 */ ShotImageGenerationInput shotImage
 ) {
 
     /** 默认按业务操作绑定内置 Agent。 */
@@ -59,6 +61,15 @@ public record StartCreativeRunCommand(
         this(userId, requestId, triggerSource, operationType, conversationId, projectId, target, permissionPolicy, instruction, agentSelection, autoApplyChanges, false);
     }
 
+    /** 兼容以指令作为执行输入的既有调用。 */
+    public StartCreativeRunCommand(long userId, String requestId, CreativeRunTriggerSource triggerSource,
+            CreativeOperationType operationType, String conversationId, Long projectId, CreativeResourceReference target,
+            AgentPermissionPolicy permissionPolicy, String instruction, AgentProfileSelection agentSelection,
+            boolean autoApplyChanges, boolean autoApproveRiskyChanges) {
+        this(userId, requestId, triggerSource, operationType, conversationId, projectId, target, permissionPolicy,
+                instruction, agentSelection, autoApplyChanges, autoApproveRiskyChanges, null);
+    }
+
     public StartCreativeRunCommand {
         if (userId <= 0) {
             throw new IllegalArgumentException(CreativeRuntimeMessages.USER_ID_MUST_BE_POSITIVE);
@@ -76,8 +87,14 @@ public record StartCreativeRunCommand(
             throw new IllegalArgumentException(CreativeRuntimeMessages.PROJECT_ID_MUST_BE_POSITIVE);
         }
         validateScope(triggerSource, operationType, conversationId, projectId, target);
+        boolean autoScopeAllowed = triggerSource == CreativeRunTriggerSource.CONVERSATION
+                || operationType.isMediaGeneration();
+        if (Objects.nonNull(shotImage) && (triggerSource != CreativeRunTriggerSource.MANUAL
+                || operationType != CreativeOperationType.GENERATE_SHOT_IMAGE)) {
+            throw new IllegalArgumentException(CreativeRuntimeMessages.REQUEST_SCOPE_INVALID);
+        }
         if (autoApproveRiskyChanges && !autoApplyChanges
-                || autoApplyChanges && (triggerSource != CreativeRunTriggerSource.CONVERSATION || Objects.isNull(projectId)
+                || autoApplyChanges && (!autoScopeAllowed || Objects.isNull(projectId)
                 || !permissionPolicy.allows(AgentPermissionPolicy.PROPOSE_CHANGES))) {
             throw new IllegalArgumentException(CreativeRuntimeMessages.REQUEST_SCOPE_INVALID);
         }
@@ -91,12 +108,33 @@ public record StartCreativeRunCommand(
                 AgentPermissionPolicy.READ_ONLY, instruction);
     }
 
-    /** 创建由用户页面操作触发的运行命令。 */
+    /** 创建没有独立镜头生图参数的页面手动任务。 */
     public static StartCreativeRunCommand manual(long userId, String requestId, Long projectId,
             CreativeOperationType operationType, CreativeResourceReference target,
             AgentPermissionPolicy permissionPolicy, String instruction) {
+        return manual(userId, requestId, null, projectId, operationType, target, permissionPolicy, instruction, null);
+    }
+
+    /** 页面媒体参数可直接执行，历史文本镜头生图请求沿用提案审批。 */
+    public static StartCreativeRunCommand manual(long userId, String requestId, String conversationId, Long projectId,
+            CreativeOperationType operationType, CreativeResourceReference target,
+            AgentPermissionPolicy permissionPolicy, String instruction, ShotImageGenerationInput shotImage) {
+        boolean autoMedia = (operationType == CreativeOperationType.GENERATE_SHOT_VIDEO
+                || operationType == CreativeOperationType.GENERATE_ASSET_IMAGE || shotImage != null)
+                && permissionPolicy != null && permissionPolicy.allows(AgentPermissionPolicy.PROPOSE_CHANGES);
         return new StartCreativeRunCommand(userId, requestId, CreativeRunTriggerSource.MANUAL,
-                operationType, null, projectId, target, permissionPolicy, instruction);
+                operationType, conversationId, projectId, target, permissionPolicy, instruction, null,
+                autoMedia, autoMedia, shotImage);
+    }
+
+    /** 创建显式指定审批授权的手动运行命令，供项目助手对话按用户本轮选择调度媒体任务。 */
+    public static StartCreativeRunCommand manual(long userId, String requestId, Long projectId,
+            CreativeOperationType operationType, CreativeResourceReference target,
+            AgentPermissionPolicy permissionPolicy, String instruction,
+            boolean autoApplyChanges, boolean autoApproveRiskyChanges) {
+        return new StartCreativeRunCommand(userId, requestId, CreativeRunTriggerSource.MANUAL,
+                operationType, null, projectId, target, permissionPolicy, instruction, null,
+                autoApplyChanges, autoApproveRiskyChanges);
     }
 
     /** 校验会话和手动入口之间不可混用的业务字段。 */

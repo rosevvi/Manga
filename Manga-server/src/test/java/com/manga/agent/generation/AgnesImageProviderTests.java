@@ -1,5 +1,8 @@
 package com.manga.agent.generation;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.manga.agent.changeset.ChangeSetCodec;
@@ -15,14 +18,24 @@ import com.manga.integration.ai.AgnesEndpoint;
 import com.manga.integration.http.ExternalHttpClientFactory;
 import com.manga.repository.AiProviderConfigRepository;
 import com.manga.service.AiProviderConfigService;
+import com.manga.service.MediaStorageService;
+import com.manga.service.ProjectAssetService;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -102,7 +115,8 @@ class AgnesImageProviderTests {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var mapper = new ObjectMapper();
             var codec = new ChangeSetCodec(mapper, factory.getValidator());
-            var image = new AgnesImageProvider(imageConfigs, clients, properties(), codec, mapper);
+            var image = new AgnesImageProvider(imageConfigs, clients, properties(), codec, mapper,
+                    mock(ProjectAssetService.class), mock(MediaStorageService.class));
             var video = new AgnesVideoProvider(null, clients, properties(), codec);
             var registry = new GenerationProviderRegistry(List.of(image, video));
             var input = input(MODEL, 1248, 832);
@@ -121,6 +135,136 @@ class AgnesImageProviderTests {
             assertThat(response.snapshot().imageBase64()).isEqualTo("aW1hZ2U=");
             job.setMediaKind(ChangeSetKind.VIDEO_GENERATION);
             assertThat(registry.require(job)).isSameAs(video);
+        }
+    }
+
+    @Test
+    void logsDownloadDiagnosticSummaryWithoutLeakingSignedUrlOrBody() throws Exception {
+        var imageConfigs = mock(ImageGenerationConfigService.class);
+        var clients = mock(ExternalHttpClientFactory.class);
+        var resolved = config(AgnesEndpoint.BASE_URL, MODEL);
+        when(imageConfigs.resolve(GenerationProviderKey.AGNES, CONFIG_ID, USER_ID)).thenReturn(resolved);
+
+        Logger logger = (Logger) LoggerFactory.getLogger(AgnesImageProvider.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var mapper = new ObjectMapper();
+            var codec = new ChangeSetCodec(mapper, factory.getValidator());
+            var provider = new AgnesImageProvider(imageConfigs, clients, properties(), codec, mapper,
+                    mock(ProjectAssetService.class), mock(MediaStorageService.class));
+            String signedUrl = "https://storage.googleapis.com/agnes-aigc/xxx.png?X-Goog-Signature=secret-sig-123";
+            var job = GenerationJob.builder()
+                    .jobId("job-diag-1")
+                    .provider(GenerationProviderKey.AGNES)
+                    .configId(CONFIG_ID)
+                    .userId(USER_ID)
+                    .resultUrl(signedUrl)
+                    .configSnapshotJson(codec.write(GenerationConfigSnapshot.from(resolved)))
+                    .build();
+
+            // 1. HTTP 503：记录 jobId、httpStatus=503 与错误码，不泄露签名 URL 或响应正文
+            var serverErrorClient = WebClient.builder().baseUrl(AgnesEndpoint.BASE_URL).exchangeFunction(request ->
+                    Mono.just(ClientResponse.create(HttpStatus.SERVICE_UNAVAILABLE)
+                            .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN_VALUE)
+                            .body("sensitive-upstream-body").build())).build();
+            when(clients.createBoundedWebClient(eq(AgnesEndpoint.BASE_URL), any(), any(), anyInt()))
+                    .thenReturn(serverErrorClient);
+            assertThatThrownBy(() -> provider.download(job))
+                    .isInstanceOf(GenerationException.class)
+                    .extracting(ex -> ((GenerationException) ex).error())
+                    .isEqualTo(GenerationError.STORAGE);
+
+            // 2. HTTP 404：记录 jobId、httpStatus=404 与 RESULT_EXPIRED
+            var expiredClient = WebClient.builder().baseUrl(AgnesEndpoint.BASE_URL).exchangeFunction(request ->
+                    Mono.just(ClientResponse.create(HttpStatus.NOT_FOUND).build())).build();
+            when(clients.createBoundedWebClient(eq(AgnesEndpoint.BASE_URL), any(), any(), anyInt()))
+                    .thenReturn(expiredClient);
+            assertThatThrownBy(() -> provider.download(job))
+                    .isInstanceOf(GenerationException.class)
+                    .extracting(ex -> ((GenerationException) ex).error())
+                    .isEqualTo(GenerationError.RESULT_EXPIRED);
+
+            // 3. 网络异常（异常消息里含签名 URL）：只记录 jobId 与异常类型，不泄露签名链接
+            var timeoutClient = WebClient.builder().baseUrl(AgnesEndpoint.BASE_URL).exchangeFunction(request ->
+                    Mono.error(new RuntimeException("Read failed for " + signedUrl, new SocketTimeoutException("Read timed out"))))
+                    .build();
+            when(clients.createBoundedWebClient(eq(AgnesEndpoint.BASE_URL), any(), any(), anyInt()))
+                    .thenReturn(timeoutClient);
+            assertThatThrownBy(() -> provider.download(job))
+                    .isInstanceOf(GenerationException.class)
+                    .extracting(ex -> ((GenerationException) ex).error())
+                    .isEqualTo(GenerationError.STORAGE);
+
+            List<String> messages = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertThat(messages).hasSize(3);
+            assertThat(messages.get(0)).contains("jobId=job-diag-1", "httpStatus=503", "GENERATION_STORAGE");
+            assertThat(messages.get(1)).contains("jobId=job-diag-1", "httpStatus=404", "GENERATION_RESULT_EXPIRED");
+            assertThat(messages.get(2)).contains("jobId=job-diag-1", "exceptionType=RuntimeException",
+                    "causeType=SocketTimeoutException", "GENERATION_STORAGE");
+            assertThat(messages).allSatisfy(msg -> assertThat(msg)
+                    .doesNotContain("secret-sig-123")
+                    .doesNotContain("X-Goog-Signature")
+                    .doesNotContain("storage.googleapis.com")
+                    .doesNotContain("sensitive-upstream-body"));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void normalizesDownloadedJpegAndEnforcesSharedDimensionCap() throws Exception {
+        var imageConfigs = mock(ImageGenerationConfigService.class);
+        var clients = mock(ExternalHttpClientFactory.class);
+        var resolved = config(AgnesEndpoint.BASE_URL, MODEL);
+        when(imageConfigs.resolve(GenerationProviderKey.AGNES, CONFIG_ID, USER_ID)).thenReturn(resolved);
+
+        BufferedImage sample = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream jpegOut = new ByteArrayOutputStream();
+        ImageIO.write(sample, "jpg", jpegOut);
+        byte[] jpegBytes = jpegOut.toByteArray();
+
+        BufferedImage oversize = new BufferedImage(GeneratedImageValidator.MAX_DIMENSION + 1, 1, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream oversizePngOut = new ByteArrayOutputStream();
+        ImageIO.write(oversize, "png", oversizePngOut);
+        byte[] oversizePngBytes = oversizePngOut.toByteArray();
+
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var mapper = new ObjectMapper();
+            var codec = new ChangeSetCodec(mapper, factory.getValidator());
+            var provider = new AgnesImageProvider(imageConfigs, clients, properties(), codec, mapper,
+                    mock(ProjectAssetService.class), mock(MediaStorageService.class));
+            var job = GenerationJob.builder()
+                    .jobId("job-img-norm")
+                    .provider(GenerationProviderKey.AGNES)
+                    .configId(CONFIG_ID)
+                    .userId(USER_ID)
+                    .resultUrl("https://storage.googleapis.com/agnes-aigc/result.jpg")
+                    .configSnapshotJson(codec.write(GenerationConfigSnapshot.from(resolved)))
+                    .build();
+
+            var jpegClient = WebClient.builder().baseUrl(AgnesEndpoint.BASE_URL).exchangeFunction(request ->
+                    Mono.just(ClientResponse.create(HttpStatus.OK)
+                            .header(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG_VALUE)
+                            .body(Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(jpegBytes)))
+                            .build())).build();
+            when(clients.createBoundedWebClient(eq(AgnesEndpoint.BASE_URL), any(), any(), anyInt()))
+                    .thenReturn(jpegClient);
+            byte[] normalizedPng = provider.download(job);
+            assertThat(normalizedPng).startsWith((byte) 0x89, (byte) 'P', (byte) 'N', (byte) 'G');
+
+            var oversizeClient = WebClient.builder().baseUrl(AgnesEndpoint.BASE_URL).exchangeFunction(request ->
+                    Mono.just(ClientResponse.create(HttpStatus.OK)
+                            .header(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_PNG_VALUE)
+                            .body(Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(oversizePngBytes)))
+                            .build())).build();
+            when(clients.createBoundedWebClient(eq(AgnesEndpoint.BASE_URL), any(), any(), anyInt()))
+                    .thenReturn(oversizeClient);
+            assertThatThrownBy(() -> provider.download(job))
+                    .isInstanceOf(GenerationException.class)
+                    .extracting(ex -> ((GenerationException) ex).error())
+                    .isEqualTo(GenerationError.PROTOCOL);
         }
     }
 

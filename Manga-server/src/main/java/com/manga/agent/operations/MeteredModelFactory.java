@@ -10,6 +10,7 @@ import com.manga.agent.domain.CreativeRuntimeMessages;
 import com.manga.agent.profile.AgentProfileKey;
 import lombok.extern.slf4j.Slf4j;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import com.manga.common.constant.AsyncConstants;
 import com.manga.entity.ModelCallLedger;
 import io.agentscope.core.model.Model;
@@ -47,13 +48,9 @@ public class MeteredModelFactory {
         this.streamTimer = streamTimer; this.properties = properties;
     }
 
-    /** 覆盖正常推理和 Compaction 的每一次 Model.stream 订阅。 */
-    public Model wrap(Model delegate, AgentBlueprint blueprint, AgentRuntimeContext context) {
-        return wrap(delegate, blueprint, context, new InvocationActivity(InvocationActivity.DEFAULT_MAX_NO_PROGRESS_TURNS));
-    }
-
     /** 模型与工具共用一次 Harness 的进展计数，停滞时在记录模型调用之前拒绝下一轮。 */
     public Model wrap(Model delegate, AgentBlueprint blueprint, AgentRuntimeContext context, InvocationActivity activity) {
+        boolean promptDraft = blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER;
         return new Model() {
             private final AtomicBoolean fieldDraftInvoked = new AtomicBoolean();
 
@@ -64,9 +61,10 @@ public class MeteredModelFactory {
             @Override
             public Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
                 AtomicBoolean first = new AtomicBoolean();
+                AtomicReference<String> finishReason = new AtomicReference<>();
                 return Flux.usingWhen(Mono.fromCallable(() -> {
                             // 字段草稿只调用一次模型，框架触发额外推理时不再请求供应商。
-                            if (blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER && !fieldDraftInvoked.compareAndSet(false, true)) {
+                            if (promptDraft && !fieldDraftInvoked.compareAndSet(false, true)) {
                                 throw new AgentRuntimeException(CreativeErrorCode.MODEL_INVOCATION_FAILED,
                                         CreativeRuntimeMessages.AGENT_MAX_TURNS_EXCEEDED);
                             }
@@ -85,12 +83,34 @@ public class MeteredModelFactory {
                                             call.getCallId(), context.stepId(), context.ownerEpoch(),
                                             Duration.between(call.getStartedAt(), LocalDateTime.now(ZoneOffset.UTC)).toMillis());
                                     ModelUsageService.observe(call, response.getUsage());
+                                    String reportedFinishReason = response.getFinishReason();
+                                    if (promptDraft && reportedFinishReason != null && !reportedFinishReason.isBlank()) {
+                                        finishReason.set(reportedFinishReason);
+                                    }
+                                })
+                                .doOnComplete(() -> {
+                                    if (promptDraft) {
+                                        log.info("Prompt draft model stream completed callId={} stepId={} finishReason={} "
+                                                        + "outputTokens={} reasoningTokens={}",
+                                                call.getCallId(), context.stepId(), safeFinishReason(finishReason.get()),
+                                                call.getOutputTokens(), call.getReasoningTokens());
+                                    }
                                 })
                                 .onBackpressureBuffer(512),
                         call -> close(call, ModelCallStatus.SUCCEEDED, null),
                         (call, error) -> close(call, ModelCallStatus.FAILED, error),
                         call -> close(call, ModelCallStatus.CANCELLED, null));
             }
+        };
+    }
+
+    /** 只输出已知协议值，避免供应商返回的任意内容进入日志。 */
+    private static String safeFinishReason(String finishReason) {
+        return switch (finishReason) {
+            case null -> "unreported";
+            case "stop", "length", "tool_calls", "content_filter", "function_call",
+                    "insufficient_system_resource" -> finishReason;
+            default -> "other";
         };
     }
 

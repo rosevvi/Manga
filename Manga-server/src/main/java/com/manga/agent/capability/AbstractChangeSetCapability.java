@@ -37,7 +37,12 @@ abstract class AbstractChangeSetCapability implements MangaAgentCapability {
 
     /** 用历史 Schema 公开工具，并在提交提案前执行旧版入参约束。 */
     protected final MangaAgentCapability initialVersion(Consumer<JsonNode> validate) {
-        CapabilityDescriptor legacy = proposalDescriptor(descriptor.name(), descriptor.description(), INITIAL_VERSION);
+        return legacyVersion(INITIAL_VERSION, validate);
+    }
+
+    /** 绑定指定版本的历史 Schema 与对应入参校验。 */
+    protected final MangaAgentCapability legacyVersion(long version, Consumer<JsonNode> validate) {
+        CapabilityDescriptor legacy = proposalDescriptor(descriptor.name(), descriptor.description(), version);
         return new VersionedAgentCapability(legacy, (command, context) -> {
             validate.accept(command.input());
             return execute(command, context);

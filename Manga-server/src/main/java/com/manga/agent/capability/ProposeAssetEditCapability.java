@@ -12,7 +12,9 @@ import java.util.List;
 @Component
 public class ProposeAssetEditCapability extends AbstractChangeSetCapability {
     private static final long BILINGUAL_VERSION = 2;
+    private static final long EXTENDED_PROMPT_VERSION = 3;
     private static final int LEGACY_PROMPT_MAX_LENGTH = 500;
+    private static final int BILINGUAL_PROMPT_MAX_LENGTH = 4000;
     private static final int LEGACY_NEGATIVE_PROMPT_MAX_LENGTH = 300;
     private static final String VISUAL_FIELD = "visual";
     private static final String PROMPT_FIELD = "prompt";
@@ -28,13 +30,14 @@ public class ProposeAssetEditCapability extends AbstractChangeSetCapability {
             ADOPT_SHOT_IMAGE 传 shotId、visualId、当前 artifactId，将章节关联资产的图片采用为镜头参考图。
             """;
 
-    /** 可供同一资产工具的旧 Blueprint 恢复的首版契约。 */
+    /** 可供旧 Blueprint 恢复的历史契约。 */
     private final List<MangaAgentCapability> legacyVersions;
 
-    /** 注册双语编辑工具及可恢复的首版工具。 */
+    /** 注册当前资产编辑工具及可恢复的历史版本。 */
     public ProposeAssetEditCapability(ChangeSetProposalService service, ObjectMapper mapper) {
-        super(service, mapper, ChangeSetKind.ASSET_EDIT, CapabilityName.PROPOSE_ASSET_EDIT, DESCRIPTION, BILINGUAL_VERSION);
-        legacyVersions = List.of(initialVersion(ProposeAssetEditCapability::validateInitialInput));
+        super(service, mapper, ChangeSetKind.ASSET_EDIT, CapabilityName.PROPOSE_ASSET_EDIT, DESCRIPTION, EXTENDED_PROMPT_VERSION);
+        legacyVersions = List.of(initialVersion(ProposeAssetEditCapability::validateInitialInput),
+                legacyVersion(BILINGUAL_VERSION, ProposeAssetEditCapability::validateBilingualInput));
     }
 
     /** 恢复历史资产提案时沿用原工具参数。 */
@@ -57,6 +60,16 @@ public class ProposeAssetEditCapability extends AbstractChangeSetCapability {
         requireLegacyLength(visual.path(PROMPT_FIELD), VISUAL_FIELD + "." + PROMPT_FIELD, LEGACY_PROMPT_MAX_LENGTH);
         requireLegacyLength(visual.path(NEGATIVE_PROMPT_FIELD), VISUAL_FIELD + "." + NEGATIVE_PROMPT_FIELD,
                 LEGACY_NEGATIVE_PROMPT_MAX_LENGTH);
+    }
+
+    /** 保留原双语资产工具的正向提示词长度约束。 */
+    private static void validateBilingualInput(JsonNode input) {
+        if (input == null) {
+            return;
+        }
+        JsonNode visual = input.path(VISUAL_FIELD);
+        requireLegacyLength(visual.path(PROMPT_FIELD), VISUAL_FIELD + "." + PROMPT_FIELD, BILINGUAL_PROMPT_MAX_LENGTH);
+        requireLegacyLength(visual.path(PROMPT_ZH_FIELD), VISUAL_FIELD + "." + PROMPT_ZH_FIELD, BILINGUAL_PROMPT_MAX_LENGTH);
     }
 
 }

@@ -84,11 +84,11 @@ class PromptDraftRuntimeTests {
                 "Modern Chinese animation style",
                 "Tall young cultivator in muted slate-blue robe.",
                 "Keep the cracked bronze mirror hanging on his left waist",
-                "4000 characters");
+                "6000 characters");
     }
 
     @Test
-    void shotImagePromptAcceptsUpTo4000CharsAndRejectsOverflow() {
+    void shotImagePromptAcceptsUpTo6000CharsAndRejectsOverflow() {
         PromptDraftContext context = PromptDraftContext.builder()
                 .field(Field.SHOT_IMAGE_PROMPT)
                 .project(PromptProjectContext.builder()
@@ -117,22 +117,22 @@ class PromptDraftRuntimeTests {
         assertThat(instruction).contains("Cinematic Storyboard Keyframe Image Prompt", "PURE ENGLISH",
                 "Official character front sheet in slate-blue robe.");
 
-        String validLongPrompt = "A".repeat(2500);
-        assertThat(PromptDraftRuntime.value(stored, "```json\n{\"value\":\"" + validLongPrompt + "\"}\n```", codec))
-                .isEqualTo(validLongPrompt);
+        String validLongPrompt = "A".repeat(6000);
+        assertThat(PromptDraftRuntime.parseOutput(stored, "```json\n{\"value\":\"" + validLongPrompt + "\"}\n```",
+                codec, "step-shot").value()).isEqualTo(validLongPrompt);
 
         PromptDraftOutput bilingualOutput = PromptDraftRuntime.parseOutput(
                 stored,
                 "{\"value\":\"Wide establishing shot over misty river.\",\"zh\":\"迷雾江面上的宏大远景镜头。\"}",
-                codec);
+                codec, "step-shot");
         assertThat(bilingualOutput.value()).isEqualTo("Wide establishing shot over misty river.");
         assertThat(bilingualOutput.valueZh()).isEqualTo("迷雾江面上的宏大远景镜头。");
 
-        String overflowPrompt = "A".repeat(4001);
-        assertThatThrownBy(() -> PromptDraftRuntime.value(stored, "{\"value\":\"" + overflowPrompt + "\"}", codec))
+        String overflowPrompt = "A".repeat(6001);
+        assertThatThrownBy(() -> PromptDraftRuntime.parseOutput(stored, "{\"value\":\"" + overflowPrompt + "\"}", codec, "step-shot"))
                 .isInstanceOf(AgentRuntimeException.class);
         assertThatThrownBy(() -> PromptDraftRuntime.parseOutput(
-                stored, "{\"value\":\"ok\",\"zh\":\"好\",\"extra\":\"nope\"}", codec))
+                stored, "{\"value\":\"ok\",\"zh\":\"好\",\"extra\":\"nope\"}", codec, "step-shot"))
                 .isInstanceOf(AgentRuntimeException.class);
     }
 
@@ -149,8 +149,8 @@ class PromptDraftRuntimeTests {
 
         String instruction = PromptDraftRuntime.instruction(stored, codec);
         assertThat(instruction).contains("Simplified Chinese", "pureWhiteBackground=true");
-        assertThat(PromptDraftRuntime.value(stored, "{\"value\":\"官方动画角色设定图，纯白无影底（#FFFFFF）。\"}", codec))
-                .isEqualTo("官方动画角色设定图，纯白无影底（#FFFFFF）。");
+        assertThat(PromptDraftRuntime.parseOutput(stored, "{\"value\":\"官方动画角色设定图，纯白无影底（#FFFFFF）。\"}",
+                codec, "step-translate").value()).isEqualTo("官方动画角色设定图，纯白无影底（#FFFFFF）。");
 
         PromptTranslationContext zhToEn = PromptTranslationContext.builder()
                 .field(Field.IMAGE_NEGATIVE_PROMPT)
@@ -162,7 +162,7 @@ class PromptDraftRuntimeTests {
         String storedReverse = codec.write(PromptDraftSnapshot.translate("fp-tr-2", zhToEn));
         assertThat(PromptDraftRuntime.instruction(storedReverse, codec))
                 .contains("PURE ENGLISH", "1000 characters");
-        assertThatThrownBy(() -> PromptDraftRuntime.value(storedReverse, "{\"value\":\"\"}", codec))
+        assertThatThrownBy(() -> PromptDraftRuntime.parseOutput(storedReverse, "{\"value\":\"\"}", codec, "step-translate"))
                 .isInstanceOf(AgentRuntimeException.class);
     }
 }

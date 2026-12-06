@@ -1,10 +1,13 @@
 package com.manga.agent.prompt;
 
+import com.fasterxml.jackson.core.io.JsonEOFException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.prompt.PromptDraftRequest.Field;
 import com.manga.common.enums.AssetVisualKind;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
 import java.util.Objects;
@@ -12,6 +15,7 @@ import java.util.Objects;
 /**
  * 将已验证的创作上下文或翻译请求编译为提示词设计师指令，并严格校验模型输出的结构化单字段结果。
  */
+@Slf4j
 public final class PromptDraftRuntime {
 
     /** 镜头静态生图纯英文提示词生成规则。 */
@@ -83,60 +87,59 @@ public final class PromptDraftRuntime {
     }
 
     /**
-     * 校验模型返回的结构化 JSON 对象，按字段字符上限与双语协议提取英文主文本与可选中文译文。
+     * 校验模型返回的结构化 JSON 对象，提取主文本与可选译文，失败时记录可按步骤关联的诊断信息。
      *
      * @param storedJson 快照 JSON
      * @param modelOutput 模型原始输出文本
      * @param codec 序列化编解码器
+     * @param stepId 创作步骤标识
      * @return 清洗并校验通过后的双语或单语输出结果
      */
-    public static PromptDraftOutput parseOutput(String storedJson, String modelOutput, ChangeSetCodec codec) {
+    public static PromptDraftOutput parseOutput(String storedJson, String modelOutput, ChangeSetCodec codec, String stepId) {
         PromptDraftSnapshot snapshot = codec.read(storedJson, PromptDraftSnapshot.class);
         Field field = resolveField(snapshot);
         PromptDraftMode mode = PromptDraftMode.resolve(snapshot.mode());
         boolean allowsEmpty = mode == PromptDraftMode.GENERATE && field.isAllowsEmpty();
         boolean expectsBilingual = mode == PromptDraftMode.GENERATE && field.getDefaultLanguage().isEnglish();
-        if (modelOutput == null) {
-            throw invalid();
+        int responseChars = modelOutput == null ? 0 : modelOutput.length();
+        if (!StringUtils.hasText(modelOutput)) {
+            throw invalidOutput(stepId, field, mode, "EMPTY_RESPONSE", responseChars, null, null);
         }
         String candidate = stripCodeFence(modelOutput.strip());
+        JsonNode json;
         try {
-            var json = codec.singleTree(candidate);
-            if (json == null || !json.isObject() || !json.path(PromptDraftConstants.JSON_VALUE_FIELD).isTextual()) {
-                throw invalid();
-            }
-            String primary = json.path(PromptDraftConstants.JSON_VALUE_FIELD).textValue().strip();
-            if (primary.length() > field.getMaxLength() || (!allowsEmpty && primary.isEmpty())) {
-                throw invalid();
-            }
-            if (json.size() == 1) {
-                return new PromptDraftOutput(primary, null);
-            }
-            if (expectsBilingual
-                    && json.size() == 2
-                    && json.has(PromptDraftConstants.JSON_ZH_FIELD)
-                    && json.path(PromptDraftConstants.JSON_ZH_FIELD).isTextual()) {
-                String zh = json.path(PromptDraftConstants.JSON_ZH_FIELD).textValue().strip();
-                if (zh.length() <= field.getMaxLength()) {
-                    return new PromptDraftOutput(primary, zh.isEmpty() ? null : zh);
-                }
-            }
+            json = codec.singleTree(candidate);
         } catch (IllegalStateException malformedJson) {
-            throw invalid();
+            String reason = malformedJson.getCause() instanceof JsonEOFException ? "INCOMPLETE_JSON" : "MALFORMED_JSON";
+            throw invalidOutput(stepId, field, mode, reason, responseChars, null, null);
         }
-        throw invalid();
-    }
-
-    /**
-     * 校验模型返回的单字段 JSON 对象，返回主字段文本结果（兼容既有调用方）。
-     *
-     * @param storedJson 快照 JSON
-     * @param modelOutput 模型原始输出文本
-     * @param codec 序列化编解码器
-     * @return 清洗并校验通过后的主字段结果字符串
-     */
-    public static String value(String storedJson, String modelOutput, ChangeSetCodec codec) {
-        return parseOutput(storedJson, modelOutput, codec).value();
+        if (json == null || !json.isObject()) {
+            throw invalidOutput(stepId, field, mode, "EXPECTED_JSON_OBJECT", responseChars, null, null);
+        }
+        JsonNode valueNode = json.path(PromptDraftConstants.JSON_VALUE_FIELD);
+        if (!valueNode.isTextual()) {
+            throw invalidOutput(stepId, field, mode, "INVALID_VALUE_FIELD", responseChars, null, null);
+        }
+        String primary = valueNode.textValue().strip();
+        int valueChars = primary.length();
+        if (valueChars > field.getMaxLength() || (!allowsEmpty && primary.isEmpty())) {
+            throw invalidOutput(stepId, field, mode, "INVALID_VALUE_LENGTH", responseChars, valueChars, null);
+        }
+        if (json.size() == 1) {
+            return new PromptDraftOutput(primary, null);
+        }
+        JsonNode zhNode = json.path(PromptDraftConstants.JSON_ZH_FIELD);
+        if (!expectsBilingual || json.size() != 2 || zhNode.isMissingNode()) {
+            throw invalidOutput(stepId, field, mode, "UNEXPECTED_JSON_FIELDS", responseChars, valueChars, null);
+        }
+        if (!zhNode.isTextual()) {
+            throw invalidOutput(stepId, field, mode, "INVALID_ZH_FIELD", responseChars, valueChars, null);
+        }
+        String zh = zhNode.textValue().strip();
+        if (zh.length() > field.getMaxLength()) {
+            throw invalidOutput(stepId, field, mode, "INVALID_ZH_LENGTH", responseChars, valueChars, zh.length());
+        }
+        return new PromptDraftOutput(primary, zh.isEmpty() ? null : zh);
     }
 
     /** 构造起草模式（GENERATE）的完整指令，双语英文提示词字段要求单次同时产出纯英文原稿与配套中文译文。 */
@@ -250,6 +253,15 @@ public final class PromptDraftRuntime {
             return candidate.substring(firstLine + 1, candidate.length() - markerLength).strip();
         }
         return candidate;
+    }
+
+    /** 只记录校验分支和长度，模型正文与解析异常内容不进入日志。 */
+    private static AgentRuntimeException invalidOutput(String stepId, Field field, PromptDraftMode mode,
+            String reason, int responseChars, Integer valueChars, Integer zhChars) {
+        log.warn("Prompt draft output rejected stepId={} field={} mode={} reason={} responseChars={} "
+                        + "valueChars={} zhChars={} maxFieldChars={}",
+                stepId, field, mode, reason, responseChars, valueChars, zhChars, field.getMaxLength());
+        return invalid();
     }
 
     /** 构造模型结果不符合字段协议时的统一运行时异常。 */

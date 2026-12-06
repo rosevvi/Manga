@@ -25,6 +25,9 @@ export const APPROVAL_DECISION = Object.freeze({ APPROVE: 'APPROVE', REJECT: 'RE
 /** 批准成功对应真实业务写入，其他结果均不能发布业务变更通知。 */
 export const APPROVAL_STATUS = Object.freeze({ APPROVED: 'APPROVED' } as const)
 
+/** 审批结果的稳定来源标识。 */
+export const APPROVAL_SOURCE = Object.freeze({ DIRECT_MEDIA: 'DIRECT_MEDIA' } as const)
+
 /** 人工保存时使用的版本冲突编码。 */
 export const REVISION_CONFLICT_CODE = 'REVISION_CONFLICT'
 

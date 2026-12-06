@@ -17,5 +17,12 @@ public enum CreativeStepType {
     /** 精确使用用户已提交的媒体参数创建提案，无需模型推理。 */
     VIDEO_PROPOSAL,
     /** 从项目资产图片项读取设置并创建提案。 */
-    ASSET_IMAGE_PROPOSAL
+    ASSET_IMAGE_PROPOSAL,
+    /** 使用页面冻结的镜头生图参数创建提案。 */
+    SHOT_IMAGE_PROPOSAL;
+
+    /** 标识审批或作业完成时可直接恢复的服务端媒体步骤。 */
+    public boolean usesManualMediaProposal() {
+        return this == VIDEO_PROPOSAL || this == ASSET_IMAGE_PROPOSAL || this == SHOT_IMAGE_PROPOSAL;
+    }
 }

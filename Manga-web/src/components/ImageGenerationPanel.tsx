@@ -7,7 +7,7 @@ import { DEFAULT_VIDEO_SETTINGS, IMAGE_PROMPT_MAX_LENGTH, IMAGE_SIZES, VIDEO_SEC
 import PromptDraftControl from './PromptDraftControl'
 import WorkspaceSelect from './WorkspaceSelect'
 import { openCreativeTask } from './creativeTaskEvents'
-import { imageProposalInstruction } from './changeSetPreview'
+import { shotImageRunRequest } from './changeSetPreview'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -30,7 +30,7 @@ interface ImageGenerationPanelProps {
   onVideoSettingsChange?: (patch: Partial<VideoSettings>) => void
 }
 
-/** 镜头生成表单按媒体类型只列出对应用户配置，所有提交先审批（保留 .image-generation-panel 契约）。 */
+/** 镜头生成表单按媒体类型加载用户配置，直接提交用户选定的参数。 */
 export default function ImageGenerationPanel({
   accessToken,
   projectId,
@@ -102,14 +102,16 @@ export default function ImageGenerationPanel({
         seconds,
         aspectRatio,
       }
-      const run = await createManualRun(accessToken, {
-        requestId: globalThis.crypto.randomUUID(),
+      const requestId = globalThis.crypto.randomUUID()
+      const request = video ? {
+        requestId,
         projectId,
-        operationType: video ? CREATIVE_OPERATION.GENERATE_SHOT_VIDEO : CREATIVE_OPERATION.GENERATE_SHOT_IMAGE,
+        operationType: CREATIVE_OPERATION.GENERATE_SHOT_VIDEO,
         permissionPolicy: CREATIVE_PERMISSION.PROPOSE_CHANGES,
         target: { resourceType: CREATIVE_RESOURCE.STORYBOARD_SHOT, resourceId: Number(shotId) },
-        instruction: video ? JSON.stringify(videoParameters) : imageProposalInstruction(imageParameters),
-      })
+        instruction: JSON.stringify(videoParameters),
+      } : shotImageRunRequest(projectId, requestId, imageParameters)
+      const run = await createManualRun(accessToken, request)
       if (scope.current === expected) {
         setRunId(run.runId)
         openCreativeTask(run.runId, projectId)
@@ -250,7 +252,7 @@ export default function ImageGenerationPanel({
           className="w-full"
           disabled={unsavedShot || busy || !shotId || !prompt.trim() || !selected}
         >
-          {busy ? '创建提案中…' : video ? '创建视频生成提案' : '创建图片生成提案'}
+          {busy ? '提交生成中…' : video ? '生成视频' : '生成图片'}
         </Button>
       </form>
 

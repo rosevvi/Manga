@@ -17,6 +17,7 @@ import com.manga.agent.application.CreativeRunStartResult;
 import com.manga.agent.application.CreativeRuntime;
 import com.manga.agent.application.StartCreativeRunCommand;
 import com.manga.agent.domain.CreativeOperationType;
+import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.agent.event.CreativeEventEnvelope;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.constant.OpenApiConstants;
@@ -143,6 +144,11 @@ public class CreativeRunController {
 
     /** 将经过 Bean Validation 的 API 请求转换为应用层启动命令。 */
     private StartCreativeRunCommand toCommand(long userId, CreateCreativeRunRequest request) {
+        var target = Objects.isNull(request.target()) ? null : request.target().toDomain();
+        if (request.triggerSource() == CreativeRunTriggerSource.MANUAL) {
+            return StartCreativeRunCommand.manual(userId, request.requestId(), request.conversationId(), request.projectId(), request.operationType(),
+                    target, request.permissionPolicy(), request.instruction(), request.shotImage());
+        }
         return new StartCreativeRunCommand(
                 userId,
                 request.requestId(),
@@ -150,12 +156,13 @@ public class CreativeRunController {
                 request.operationType(),
                 request.conversationId(),
                 request.projectId(),
-                Objects.isNull(request.target()) ? null : request.target().toDomain(),
+                target,
                 request.permissionPolicy(),
                 request.instruction(),
                 Objects.isNull(request.agentProfileId()) && Objects.isNull(request.modelConfigId()) ? null
                         : new AgentProfileSelection(request.agentProfileId(), null, request.modelConfigId(), false),
-                request.autoApplyChanges(), request.autoApproveRiskyChanges()
+                request.autoApplyChanges(),
+                request.autoApproveRiskyChanges()
         );
     }
 

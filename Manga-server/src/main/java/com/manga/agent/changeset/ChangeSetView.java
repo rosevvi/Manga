@@ -25,5 +25,6 @@ public record ChangeSetView(
         /** 真实审批人；系统终止时为空。 */ Long decidedBy,
         /** 可选最终决策时间。 */ LocalDateTime decidedAt,
         /** 审批评论。 */ String comment,
+        /** 已记录的审批来源，历史审批记录可为空。 */ ApprovalSource approvalSource,
         /** 已批准并启动的专用项目任务。 */ String taskRunId
 ) { }

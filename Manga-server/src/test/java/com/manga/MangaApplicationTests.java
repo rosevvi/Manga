@@ -463,17 +463,16 @@ class MangaApplicationTests {
         String input = """
                 {"shotId":%d,"configId":%d,"prompt":"A slow pan","seconds":5,"aspectRatio":"9:16"}
                 """.formatted(shotId, configId);
-        var run = startVideo(userId, projectId, shotId, input);
-        awaitRunStatus(run.runId(), CreativeRunStatus.WAITING);
-        assertThat(jdbcTemplate.queryForObject("SELECT state_session_id FROM manga_creative_step WHERE run_id = ?",
-                String.class, run.runId())).isNull();
+        // 助手对话在请求批准模式下，视频提案需人工审批且可拒绝，不创建生成作业
+        var rejectedAssistantRun = startAssistantVideo(userId, projectId, input);
+        awaitRunStatus(rejectedAssistantRun.runId(), CreativeRunStatus.WAITING);
         String proposalId = jdbcTemplate.queryForObject("SELECT change_set_id FROM manga_creative_change_set WHERE run_id = ?",
-                String.class, run.runId());
+                String.class, rejectedAssistantRun.runId());
         assertThat(changeSetApprovals.decide(proposalId, userId, ApprovalDecision.REJECT, "test").status())
                 .isEqualTo(ApprovalStatus.REJECTED);
-        awaitRunStatus(run.runId(), CreativeRunStatus.COMPLETED);
+        awaitRunStatus(rejectedAssistantRun.runId(), CreativeRunStatus.COMPLETED);
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE run_id = ?",
-                Integer.class, run.runId())).isZero();
+                Integer.class, rejectedAssistantRun.runId())).isZero();
 
         String resultUrl = "https://platform-outputs.agnes-ai.space/video.mp4";
         doReturn(new GenerationSubmission("video-test-" + UUID.randomUUID(), new GenerationSnapshot(GenerationJobStatus.SUBMITTED, 0, null, null)))
@@ -483,14 +482,26 @@ class MangaApplicationTests {
         doReturn(new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0})
                 .when(agnes).download(any());
         var approved = fromAssistant ? startAssistantVideo(userId, projectId, input) : startVideo(userId, projectId, shotId, input);
-        awaitRunStatus(approved.runId(), CreativeRunStatus.WAITING);
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE run_id = ?",
-                Integer.class, approved.runId())).isZero();
-        String approvedProposal = jdbcTemplate.queryForObject("SELECT change_set_id FROM manga_creative_change_set WHERE run_id = ?",
-                String.class, approved.runId());
-        assertThat(changeSetApprovals.decide(approvedProposal, userId, ApprovalDecision.APPROVE, null).status())
-                .isEqualTo(ApprovalStatus.APPROVED);
+        if (fromAssistant) {
+            awaitRunStatus(approved.runId(), CreativeRunStatus.WAITING);
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE run_id = ?",
+                    Integer.class, approved.runId())).isZero();
+            String approvedProposal = jdbcTemplate.queryForObject("SELECT change_set_id FROM manga_creative_change_set WHERE run_id = ?",
+                    String.class, approved.runId());
+            assertThat(changeSetApprovals.decide(approvedProposal, userId, ApprovalDecision.APPROVE, null).status())
+                    .isEqualTo(ApprovalStatus.APPROVED);
+        }
         awaitRunStatus(approved.runId(), CreativeRunStatus.COMPLETED, 12000L);
+        if (!fromAssistant) {
+            assertThat(jdbcTemplate.queryForObject("SELECT state_session_id FROM manga_creative_step WHERE run_id = ?",
+                    String.class, approved.runId())).isNull();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM manga_creative_event WHERE run_id = ? AND event_type = 'APPROVAL_REQUIRED'",
+                    Integer.class, approved.runId())).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT comment FROM manga_creative_approval a JOIN manga_creative_change_set c ON a.change_set_id = c.change_set_id WHERE c.run_id = ?",
+                    String.class, approved.runId())).isEqualTo(ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT);
+        }
         assertThat(jdbcTemplate.queryForObject("SELECT media_type FROM manga_creative_artifact WHERE run_id = ?",
                 String.class, approved.runId())).isEqualTo("video/mp4");
         assertThat(jdbcTemplate.queryForObject("SELECT result_url FROM manga_generation_job WHERE run_id = ?",

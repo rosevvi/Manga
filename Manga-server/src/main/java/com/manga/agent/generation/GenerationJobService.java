@@ -11,6 +11,7 @@ import com.manga.agent.domain.CreativeActor;
 import com.manga.agent.domain.CreativeDispatchOutboxStatus;
 import com.manga.agent.domain.CreativeEventType;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.agent.domain.CreativeStepStatus;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.SystemActor;
 import com.manga.agent.event.CreativeEventSources;
@@ -237,7 +238,8 @@ public class GenerationJobService {
                     || error == GenerationError.REFERENCE_UNAVAILABLE || error == GenerationError.REFERENCES_UNSUPPORTED) {
                 terminal(job, GenerationJobStatus.FAILED, error); jobs.submission(job.getJobId(), SubmissionStatus.DONE, actor());
             } else unknown(job, GenerationError.SUBMISSION_UNKNOWN);
-        } else if (job.getStatus() == GenerationJobStatus.MATERIALIZING && error == GenerationError.PROTOCOL) {
+        } else if (job.getStatus() == GenerationJobStatus.MATERIALIZING
+                && (error == GenerationError.PROTOCOL || error == GenerationError.RESULT_EXPIRED)) {
             terminal(job, GenerationJobStatus.FAILED, error);
         } else {
             job.setErrorCode(error.code()); job.setErrorMessage(error.message()); release(job);
@@ -325,7 +327,9 @@ public class GenerationJobService {
                 : job.getStatus() == GenerationJobStatus.CANCELLED ? CreativeEventType.JOB_CANCELLED : CreativeEventType.JOB_FAILED);
         CreativeRun run = runs.lockByRunId(job.getRunId());
         if (run.getStatus().isTerminal() || run.getStatus() == CreativeRunStatus.CANCEL_REQUESTED) return;
-        String sessionId = run.getOperationType().usesManualMediaProposal() ? null : identifiers.nextStateSessionId();
+        CreativeStep waitingStep = steps.findByStepId(job.getStepId()).orElse(null);
+        if (waitingStep == null || waitingStep.getStatus() != CreativeStepStatus.WAITING_JOB) return;
+        String sessionId = waitingStep.getStepType().usesManualMediaProposal() ? null : identifiers.nextStateSessionId();
         if (!steps.resumeJob(job.getStepId(), sessionId, codec.write(summary(job)), ChangeSetConstants.RESUME_MAX_ATTEMPTS, actor())) return;
         run.setDeadlineAt(LocalDateTime.now().plus(runtime.executionTimeout(run.getOperationType()))); run.setUpdatedBy(actor()); runs.update(run);
         if (Objects.nonNull(sessionId)) sessions.register(run, sessionId);

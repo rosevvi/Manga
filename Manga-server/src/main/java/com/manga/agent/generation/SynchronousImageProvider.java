@@ -77,12 +77,10 @@ abstract class SynchronousImageProvider implements GenerationProvider {
         } catch (GenerationException exception) { throw exception; }
         catch (RuntimeException exception) { throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN); }
         if (Objects.isNull(result) || Objects.isNull(result.data()) || result.data().size() != 1
-                || Objects.isNull(result.data().getFirst()) || Objects.isNull(result.data().getFirst().base64())
-                || result.data().getFirst().base64().isBlank()) {
+                || Objects.isNull(result.data().getFirst())) {
             throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN);
         }
-        return new GenerationSubmission(null, new GenerationSnapshot(GenerationJobStatus.MATERIALIZING,
-                null, result.data().getFirst().base64(), null));
+        return new GenerationSubmission(null, toSnapshot(result.data().getFirst()));
     }
 
     /** 同步接口不支持查询；未知状态由人工核对，不通过另一个生成请求猜测。 */
@@ -100,6 +98,28 @@ abstract class SynchronousImageProvider implements GenerationProvider {
         return new ImageRequest(GenerationConstants.IMAGE_PATH, MediaType.APPLICATION_JSON, requestBody(input));
     }
 
+    /** 将单张响应转换为平台转存快照；默认仅接受 Base64，子类可补充受控官方下载兜底。 */
+    protected GenerationSnapshot toSnapshot(ImageData item) {
+        String base64 = stripDataUriPrefix(item.base64());
+        if (Objects.isNull(base64) || base64.isBlank()) {
+            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN);
+        }
+        return new GenerationSnapshot(GenerationJobStatus.MATERIALIZING, null, base64, null);
+    }
+
+    /** 剥离可能附带的 Data URI Base64 前缀，保证底层只落库纯 Base64 内容。 */
+    protected static String stripDataUriPrefix(String value) {
+        if (Objects.isNull(value)) return null;
+        String trimmed = value.strip();
+        if (trimmed.regionMatches(true, 0, "data:", 0, 5)) {
+            int marker = trimmed.indexOf(";base64,");
+            if (marker > 0) {
+                return trimmed.substring(marker + ";base64,".length()).strip();
+            }
+        }
+        return trimmed;
+    }
+
     protected record ImageRequest(String path, MediaType contentType, Object body) {}
 
     /** 只提取媒体，忽略不需要的供应商字段。 */
@@ -107,5 +127,7 @@ abstract class SynchronousImageProvider implements GenerationProvider {
     private record ImageResponse(/** 单张结果列表。 */ List<ImageData> data) { }
     /** 图片结果不暴露给公共接口。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record ImageData(/** 有界 Base64 内容。 */ @JsonProperty("b64_json") String base64) { }
+    protected record ImageData(
+            /** 有界 Base64 内容。 */ @JsonProperty("b64_json") String base64,
+            /** 可选官方图片下载地址。 */ String url) { }
 }

@@ -58,12 +58,14 @@ public class ChangeSetQueryService {
 
     /** 公开投影只包含审查所需业务字段。 */
     private ChangeSetView view(CreativeChangeSet proposal, CreativeApproval approval) {
+        ApprovalResult result = Objects.isNull(proposal.getResultJson()) ? null
+                : codec.read(proposal.getResultJson(), ApprovalResult.class);
         return new ChangeSetView(proposal.getId(), proposal.getChangeSetId(), proposal.getRunId(), proposal.getStepId(),
                 proposal.getProjectId(), proposal.getChapterId(), proposal.getKind(), proposal.getSchemaVersion(), proposal.getInstruction(), proposal.getStatus(),
                 proposal.getBaseProjectRevision(), proposal.getBaseChapterRevision(), codec.tree(proposal.getBeforeJson()), proposedView(proposal),
                 Objects.isNull(approval) ? null : approval.getStatus(), Objects.isNull(approval) ? null : approval.getExpiresAt(),
                 Objects.isNull(approval) ? null : approval.getDecidedBy(), Objects.isNull(approval) ? null : approval.getDecidedAt(),
-                Objects.isNull(approval) ? null : approval.getComment(), proposal.getTaskRunId());
+                Objects.isNull(approval) ? null : approval.getComment(), result == null ? null : result.approvalSource(), proposal.getTaskRunId());
     }
 
     /** 媒体提案以当前 Schema 输出，兼容数据库中已冻结的旧载荷。 */

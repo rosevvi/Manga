@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -152,14 +152,16 @@ export default function ConsoleLayout({
   const accessToken = stableAccessToken ?? authSession?.accessToken ?? ''
   const isGuest = Boolean(authSession?.user?.guest)
   const isAdmin = Boolean(authSession?.user?.roles?.includes(AGENT_ADMIN_ROLE))
+  const [assistantProjectsEnabled, setAssistantProjectsEnabled] = useState(false)
   const needsProjectList = activeNav !== 'project' && activeNav !== 'ai-settings' && activeNav !== OPERATIONS_NAV
+  const loadProjectList = needsProjectList || assistantProjectsEnabled
   const storyboardOpen = activeNav === 'project' && ['STORYBOARD', 'GENERATION'].includes(projectStage)
   const highlightedNav = activeNav === 'project' ? 'projects' : activeNav
 
   const projectsQuery = useQuery<any[]>({
     queryKey: queryKeys.projects.list(accessToken),
     queryFn: () => getProjects(accessToken),
-    enabled: Boolean(accessToken && !isGuest && needsProjectList),
+    enabled: Boolean(accessToken && !isGuest && loadProjectList),
   })
 
   const tasksQuery = useQuery<any[]>({
@@ -177,15 +179,22 @@ export default function ConsoleLayout({
   const projectsError = isGuest ? t('projects.guestDenied') : (projectsQuery.error?.message ?? '')
   const activeTasks = tasksQuery.data ?? []
 
-  const reloadProjects = () =>
-    queryClient.invalidateQueries({ queryKey: queryKeys.projects.list(accessToken) })
+  const reloadProjects = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.list(accessToken) }),
+    [queryClient, accessToken],
+  )
+
+  const handleAssistantOpened = useCallback(() => {
+    setAssistantProjectsEnabled(true)
+    return queryClient.invalidateQueries({ queryKey: queryKeys.projects.list(accessToken) })
+  }, [queryClient, accessToken])
 
   useEffect(() => {
-    if (!needsProjectList) return undefined
+    if (!loadProjectList) return undefined
     const handleChanged = () => { void reloadProjects() }
     window.addEventListener(CREATIVE_PROJECT_CHANGED, handleChanged)
     return () => window.removeEventListener(CREATIVE_PROJECT_CHANGED, handleChanged)
-  }, [needsProjectList, accessToken])
+  }, [loadProjectList, reloadProjects])
 
   const selectNavigation = async (navigationId: string) => {
     if (!(await confirmCreativeNavigation())) return
@@ -661,7 +670,7 @@ export default function ConsoleLayout({
           accessToken={accessToken}
           userId={authSession?.user?.id}
           projects={projects}
-          onOpened={needsProjectList ? undefined : reloadProjects}
+          onOpened={handleAssistantOpened}
           projectId={activeNav === 'project' ? selectedProjectId : null}
         />
       )}

@@ -4,9 +4,13 @@ import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeOperationType;
+import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeResourceType;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.domain.CreativeStepStatus;
+import com.manga.agent.generation.GenerationConstants;
+import com.manga.agent.generation.GenerationProviderKey;
+import com.manga.agent.generation.ShotImageGenerationInput;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftService;
 import com.manga.common.enums.AssetVisualKind;
@@ -68,7 +72,59 @@ class DirectorProjectTaskServiceTests {
             assertThat(command.operationType()).isEqualTo(CreativeOperationType.GENERATE_ASSET_IMAGE);
             assertThat(command.target().resourceType()).isEqualTo(CreativeResourceType.ASSET_VISUAL);
             assertThat(command.target().resourceId()).isEqualTo(TARGET);
+            assertThat(command.autoApplyChanges()).isFalse();
+            assertThat(command.autoApproveRiskyChanges()).isFalse();
         });
+    }
+
+    @Test
+    void inheritsConversationMediaApprovalPolicyAndDefaultsSystemMediaTasksToDirectExecution() {
+        when(admissionProvider.getObject()).thenReturn(admission);
+        var task = new DirectorProjectTask(DirectorProjectTask.Operation.GENERATE_ASSET_IMAGE, TARGET, null, null);
+
+        // 1. 助手对话在“帮我批准”（仅常规自动应用，不含风险媒体）模式下，调起的资产图任务仍须审批
+        var assistedContext = directorContext("director-assisted", true, false);
+        service.start(task, assistedContext);
+
+        // 2. 助手对话在“完全访问权限”模式下，调起的资产图任务继承自动执行授权
+        var fullAccessContext = directorContext("director-full", true, true);
+        service.start(task, fullAccessContext);
+
+        var commands = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
+        verify(admission, times(2)).admit(commands.capture());
+        assertThat(commands.getAllValues().get(0).autoApplyChanges()).isFalse();
+        assertThat(commands.getAllValues().get(0).autoApproveRiskyChanges()).isFalse();
+        assertThat(commands.getAllValues().get(1).autoApplyChanges()).isTrue();
+        assertThat(commands.getAllValues().get(1).autoApproveRiskyChanges()).isTrue();
+
+        // 3. 系统任务直接发起图片或视频生成默认免审批，非媒体任务仍保持需审批
+        var directAssetImage = StartCreativeRunCommand.manual(USER, "req-asset", PROJECT,
+                CreativeOperationType.GENERATE_ASSET_IMAGE,
+                new CreativeResourceReference(CreativeResourceType.ASSET_VISUAL, TARGET),
+                AgentPermissionPolicy.PROPOSE_CHANGES, "生成资产图片");
+        var directShotImage = StartCreativeRunCommand.manual(USER, "req-shot-img", null, PROJECT,
+                CreativeOperationType.GENERATE_SHOT_IMAGE,
+                new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, TARGET),
+                AgentPermissionPolicy.PROPOSE_CHANGES, "生成镜头图片",
+                new ShotImageGenerationInput(GenerationProviderKey.FAKE, null, GenerationConstants.FAKE_MODEL,
+                        "A quiet harbor", 1024, 1024));
+        var directShotVideo = StartCreativeRunCommand.manual(USER, "req-shot-video", PROJECT,
+                CreativeOperationType.GENERATE_SHOT_VIDEO,
+                new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, TARGET),
+                AgentPermissionPolicy.PROPOSE_CHANGES, "{}");
+        var manualStoryboard = StartCreativeRunCommand.manual(USER, "req-storyboard", PROJECT,
+                CreativeOperationType.GENERATE_CHAPTER_STORYBOARD,
+                new CreativeResourceReference(CreativeResourceType.CHAPTER, TARGET),
+                AgentPermissionPolicy.PROPOSE_CHANGES, "生成分镜");
+
+        assertThat(directAssetImage.autoApplyChanges()).isTrue();
+        assertThat(directAssetImage.autoApproveRiskyChanges()).isTrue();
+        assertThat(directShotImage.autoApplyChanges()).isTrue();
+        assertThat(directShotImage.autoApproveRiskyChanges()).isTrue();
+        assertThat(directShotVideo.autoApplyChanges()).isTrue();
+        assertThat(directShotVideo.autoApproveRiskyChanges()).isTrue();
+        assertThat(manualStoryboard.autoApplyChanges()).isFalse();
+        assertThat(manualStoryboard.autoApproveRiskyChanges()).isFalse();
     }
 
     @Test
@@ -125,13 +181,19 @@ class DirectorProjectTaskServiceTests {
     }
 
     private AgentRuntimeContext directorContext() {
+        return directorContext("director-run", false, false);
+    }
+
+    private AgentRuntimeContext directorContext(String runId, boolean autoApplyChanges, boolean autoApproveRiskyChanges) {
         var until = LocalDateTime.now().plusMinutes(1);
-        when(runs.lockByRunId("director-run")).thenReturn(CreativeRun.builder().runId("director-run").userId(USER)
+        String stepId = runId + "-step";
+        when(runs.lockByRunId(runId)).thenReturn(CreativeRun.builder().runId(runId).userId(USER)
                 .projectId(PROJECT).status(CreativeRunStatus.ACTIVE).deadlineAt(until)
-                .operationType(CreativeOperationType.ASSISTANT_CHAT).permissionPolicy(AgentPermissionPolicy.PROPOSE_CHANGES).build());
-        when(steps.findByStepId("director-step")).thenReturn(Optional.of(CreativeStep.builder().stepId("director-step").runId("director-run")
+                .operationType(CreativeOperationType.ASSISTANT_CHAT).permissionPolicy(AgentPermissionPolicy.PROPOSE_CHANGES)
+                .autoApplyChanges(autoApplyChanges).autoApproveRiskyChanges(autoApproveRiskyChanges).build());
+        when(steps.findByStepId(stepId)).thenReturn(Optional.of(CreativeStep.builder().stepId(stepId).runId(runId)
                 .status(CreativeStepStatus.RUNNING).ownerInstanceId("owner").ownerEpoch(1L).stateSessionId("state").leaseUntil(until).build()));
-        return new AgentRuntimeContext(USER, PROJECT, "conversation", "director-run", "director-step", "state", "owner", 1,
+        return new AgentRuntimeContext(USER, PROJECT, "conversation", runId, stepId, "state", "owner", 1,
                 Instant.now().plusSeconds(60), AgentPermissionPolicy.PROPOSE_CHANGES);
     }
 }

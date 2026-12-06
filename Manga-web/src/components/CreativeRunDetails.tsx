@@ -14,7 +14,7 @@ import ConversationMarkdown from './ConversationMarkdown'
 import { ConversationAssistantTurn } from './ConversationTurns'
 import CreativeRepairPanel from './CreativeRepairPanel'
 import useCreativeRunActivity from './useCreativeRunActivity'
-import { imageProposalInstruction, imageRegenerationRequest, regenerationInstruction } from './changeSetPreview'
+import { imageProposalInstruction, imageRegenerationRequest, regenerationInstruction, shotImageRunRequest } from './changeSetPreview'
 import { taskActionSequences } from './creativeTimeline'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -164,9 +164,19 @@ export default function CreativeRunDetails({
     setBusy(true)
     try {
       const conversational = run.triggerSource === CREATIVE_TRIGGER.CONVERSATION
+      if (!conversational && run.operationType === CREATIVE_OPERATION.GENERATE_SHOT_IMAGE
+        && proposal?.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed?.shotId != null) {
+        const next = await createManualRun(accessToken, shotImageRunRequest(run.projectId, globalThis.crypto.randomUUID(), {
+          ...proposal.proposed, shotId: run.targetId,
+        }))
+        callbacks.current.onRunChanged?.(next.runId)
+        return
+      }
       const prompt = run.operationType === CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS
         ? '重新识别当前章节资产并登记。'
-        : proposal?.kind === CHANGE_SET_KIND.VIDEO_GENERATION
+        : run.operationType === CREATIVE_OPERATION.GENERATE_ASSET_IMAGE
+          ? '生成资产图片'
+          : proposal?.kind === CHANGE_SET_KIND.VIDEO_GENERATION
           ? JSON.stringify(proposal.proposed)
           : proposal?.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed.shotId != null
             ? imageProposalInstruction(proposal.proposed)

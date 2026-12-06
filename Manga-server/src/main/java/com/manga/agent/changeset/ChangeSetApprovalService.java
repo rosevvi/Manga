@@ -11,6 +11,7 @@ import com.manga.agent.domain.CreativeEventType;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceType;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.agent.domain.CreativeStepStateMachine;
 import com.manga.agent.domain.CreativeStepStatus;
 import com.manga.agent.domain.SystemActor;
@@ -122,9 +123,14 @@ public class ChangeSetApprovalService {
         if (Boolean.TRUE.equals(run.getAutoApplyChanges()) && (fullAccess || isLowRisk(proposal))
                 && !requiresExplicitApproval(proposal)) {
             long userId = run.getUserId();
-            String comment = fullAccess ? ChangeSetConstants.FULL_ACCESS_APPROVAL_COMMENT : ChangeSetConstants.AUTO_APPLIED_COMMENT;
+            boolean directMediaTask = run.getTriggerSource() == CreativeRunTriggerSource.MANUAL
+                    && run.getOperationType().isMediaGeneration();
+            String comment = directMediaTask
+                    ? ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT
+                    : fullAccess ? ChangeSetConstants.FULL_ACCESS_APPROVAL_COMMENT : ChangeSetConstants.AUTO_APPLIED_COMMENT;
             ApprovalResult result = application.apply(proposal, userId, CreativeActor.user(userId), comment);
-            finish(proposal, approval, run, result.status(), comment, userId, result.resourceIds(), result.taskRunId(), true);
+            ApprovalSource source = directMediaTask ? ApprovalSource.DIRECT_MEDIA : ApprovalSource.PREAUTHORIZED;
+            finish(proposal, approval, run, result.status(), comment, userId, result.resourceIds(), result.taskRunId(), true, source);
             return true;
         }
         events.append(run.getRunId(), claim.stepId(), CreativeEventType.APPROVAL_REQUIRED,
@@ -265,6 +271,13 @@ public class ChangeSetApprovalService {
 
     private ApprovalResult finish(CreativeChangeSet proposal, CreativeApproval approval, CreativeRun run,
             ApprovalStatus status, String comment, Long actorId, List<Long> ids, String taskRunId, boolean resume) {
+        ApprovalSource source = actorId == null ? null : ApprovalSource.MANUAL;
+        return finish(proposal, approval, run, status, comment, actorId, ids, taskRunId, resume, source);
+    }
+
+    private ApprovalResult finish(CreativeChangeSet proposal, CreativeApproval approval, CreativeRun run,
+            ApprovalStatus status, String comment, Long actorId, List<Long> ids, String taskRunId, boolean resume,
+            ApprovalSource source) {
         ChangeSetStatus target = switch (status) {
             case APPROVED -> ChangeSetStatus.APPLIED;
             case REJECTED -> ChangeSetStatus.REJECTED;
@@ -276,7 +289,7 @@ public class ChangeSetApprovalService {
         ChangeSetStateMachine.requireTransition(proposal.getStatus(), target);
         ApprovalStateMachine.requireDecision(approval.getStatus(), status);
         String actor = Objects.isNull(actorId) ? SystemActor.CREATIVE_RUNTIME.code() : CreativeActor.user(actorId);
-        ApprovalResult result = new ApprovalResult(proposal.getChangeSetId(), status, comment, ids, taskRunId);
+        ApprovalResult result = new ApprovalResult(proposal.getChangeSetId(), status, comment, ids, taskRunId, source);
         proposal.setStatus(target);
         proposal.setResultJson(codec.write(result));
         proposal.setTaskRunId(taskRunId);
@@ -314,7 +327,8 @@ public class ChangeSetApprovalService {
     private void resume(CreativeRun run, CreativeChangeSet proposal, String actor, CreativeStepStatus waitingStatus) {
         // 前面的审批事件已推进 sequence/cursor，更新 deadline 前必须重新读取，不能覆盖事件水位。
         run = runs.lockByRunId(run.getRunId());
-        String sessionId = run.getOperationType().usesManualMediaProposal() ? null : identifiers.nextStateSessionId();
+        CreativeStep waitingStep = steps.findByStepId(proposal.getStepId()).orElseThrow();
+        String sessionId = waitingStep.getStepType().usesManualMediaProposal() ? null : identifiers.nextStateSessionId();
         CreativeStepStateMachine.requireTransition(waitingStatus, CreativeStepStatus.READY);
         if (!steps.resumeApproval(proposal.getStepId(), sessionId, proposal.getResultJson(),
                 ChangeSetConstants.RESUME_MAX_ATTEMPTS, actor, waitingStatus)) {

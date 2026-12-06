@@ -5,6 +5,7 @@ import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.execution.CreativeExecutionFailure;
+import com.manga.agent.harness.InvocationActivity;
 import com.manga.entity.ModelCallLedger;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.Model;
@@ -87,6 +88,7 @@ class MeteredModelFactoryTests {
         var factory = new MeteredModelFactory(usage, Schedulers.immediate(), timer, properties);
         var context = new AgentRuntimeContext(1L, null, null, "run", "step", "session", "owner", 1L,
                 Instant.now().plusSeconds(600), AgentPermissionPolicy.READ_ONLY);
-        return factory.wrap(delegate, CreativeAgentTestSupport.blueprint().blueprint(), context);
+        return factory.wrap(delegate, CreativeAgentTestSupport.blueprint().blueprint(), context,
+                new InvocationActivity(InvocationActivity.DEFAULT_MAX_NO_PROGRESS_TURNS));
     }
 }

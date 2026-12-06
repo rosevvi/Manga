@@ -164,8 +164,7 @@ test('regeneration starts a new proposal for the original shot with only public 
   assert.equal(request.requestId, 'new-request')
   assert.equal(request.operationType, 'GENERATE_SHOT_IMAGE')
   assert.deepEqual(request.target, { resourceType: 'STORYBOARD_SHOT', resourceId: job.shotId })
-  const start = request.instruction.indexOf('{')
-  assert.deepEqual(JSON.parse(request.instruction.slice(start)), { shotId: 12, provider: 'AGNES', configId: 23,
+  assert.deepEqual(request.shotImage, { provider: 'AGNES', configId: 23,
     model: 'agnes-image-2.5-flash', width: 1248, height: 832, prompt: 'different lighting' })
   assert.throws(() => imageRegenerationRequest(proposal, { ...job, shotId: 13 }, 'new', 'request'), /无法恢复/)
 })
