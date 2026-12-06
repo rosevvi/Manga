@@ -27,14 +27,15 @@ interface DialogContentProps
   extends React.ComponentPropsWithoutRef<typeof RadixDialog.Content> {
   hideClose?: boolean
   closeLabel?: string
+  overlayClassName?: string
 }
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof RadixDialog.Content>,
   DialogContentProps
->(({ className, children, hideClose = false, closeLabel = 'Close', ...props }, ref) => (
+>(({ className, children, hideClose = false, closeLabel = 'Close', overlayClassName, ...props }, ref) => (
   <DialogPortal>
-    <DialogOverlay />
+    <DialogOverlay className={overlayClassName} />
     <RadixDialog.Content
       ref={ref}
       className={cn(

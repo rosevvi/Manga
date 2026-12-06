@@ -10,8 +10,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 按 {@link AssetVisualKind} 维护全部 9 类资产图片的工业级纯英文提示词规范模板，
- * 显式区分纯白无影底设定单、纯空镜场景设定图与实景角色融合图。
+ * 按 {@link AssetVisualKind} 维护全部 9 类资产图片的工业级分模块纯英文提示词规范模板，
+ * 显式区分纯白无影底设定单、纯空镜场景设定图与实景角色融合图，并统一采用单行模块标签格式以支持前端结构化分块编辑与局部回译。
  */
 @Getter
 @RequiredArgsConstructor
@@ -24,14 +24,16 @@ public enum VisualPromptTemplate {
             "2:3 or 3:4 full-body portrait",
             """
             [TARGET ARTIFACT: Character Front Design Reference Sheet — Pure White Background Source of Truth]
-            Write a production-ready PURE ENGLISH image generation prompt following this exact 7-part structure as cohesive, natural descriptive prose (NO markdown headings, NO bullet symbols, NO Chinese text):
-            1. Sheet Mode & Orthographic Framing: Begin with "Official anime/illustration character design reference sheet, full-body front view, 0-degree orthographic eye-level projection, zero wide-angle distortion". Place the single character strictly centered, complete head-to-toe uncropped with ~8% clean margin above head and below feet.
-            2. Art Style Adaptation (Background Stripped): Apply the project's art style linework, brushwork, shading, and material rendering ONLY; explicitly strip any environment/scenery, depth-of-field blur, film vignette, or heavy dramatic shadows from the style description.
-            3. Identity & Proportions: Specify gender, visual age, body build, head-to-body ratio (e.g., slender 7.5-head proportions, broad shoulders), and posture silhouette.
-            4. Head, Face & Hairstyle Details: Translate every trait into camera-visible visual details (zero literary metaphors): exact face shape, skin tone, eyebrow shape, eye shape and iris color, nose/lips, marks/scars/stubble/wrinkles, calm neutral expression looking straight ahead; exact hairstyle layers, bangs direction, length, hair color, bun/braid/hairpin/crown construction and materials.
-            5. Layered Costume & 60/30/10 Palette: Describe garments strictly inside-out — inner collar/lining, middle tunic/robe tailoring, sleeve width, overlap direction, embroidered/woven motifs, weathering/wear, waist belt/sash and hanging accessories, lower garment/trousers/skirts, and footwear/sole materials; state dominant (60%), secondary (30%), and accent (10%) colors with clear fabric textures (linen, brocade, worn leather, matte bronze, jade).
-            6. Neutral Pose Specification: Standard neutral standing A-pose, arms slightly away from the torso with relaxed open fingers so sleeves and waist silhouette remain completely unobstructed, feet planted naturally at shoulder width.
-            7. Background & Lighting Lock: Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero cast floor shadows, zero gradients, zero floating particles or aura VFX, zero text labels, zero watermarks, zero borders.
+            Write a production-ready PURE ENGLISH image generation prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【视图与构图】) Begin with "Official anime/illustration character design reference sheet, full-body front view, 0-degree orthographic eye-level projection, zero wide-angle distortion". Place the single character strictly centered, complete head-to-toe uncropped with ~8% clean margin above head and below feet.
+            [Art Style] (zh: 【画风与渲染】) Apply the project's art style linework, brushwork, shading, and material rendering ONLY; explicitly strip any environment/scenery, depth-of-field blur, film vignette, or heavy dramatic shadows from the style description.
+            [Body & Proportions] (zh: 【身份与身材】) Specify gender, visual age, body build, head-to-body ratio (e.g., slender 7.5-head proportions, narrow or broad shoulders), and upright silhouette — do NOT repeat clothing details here.
+            [Face & Expression] (zh: 【样貌与神态】) Translate every facial trait into camera-visible details (zero literary metaphors): exact face shape, skin tone, eyebrow shape, eye shape and iris color, nose/lips, marks/scars/stubble/wrinkles/facial veil, calm neutral expression looking straight ahead.
+            [Hair & Headwear] (zh: 【发型与发饰】) Specify exact hair color, texture, parting/bangs direction, layers and length, bun/braid structure, and hairpin/crown/jade ornaments and materials.
+            [Costume & Accessories] (zh: 【服饰与配饰】) Describe garments strictly inside-out: inner collar/lining, middle tunic/robe tailoring, sleeve width, overlap direction, embroidered/woven motifs, weathering/wear, waist belt/sash and hanging accessories, lower garment/trousers/skirts, and footwear/sole trim.
+            [Palette & Materials] (zh: 【配色与材质】) State dominant (60%), secondary (30%), and accent (10%) colors with clear fabric, metal, leather, or jade surface textures.
+            [Pose & Action] (zh: 【姿势与动作】) Standard neutral standing A-pose, arms slightly away from the torso with relaxed open fingers so sleeves and waist silhouette remain completely unobstructed, feet planted naturally at shoulder width.
+            [Background & Lighting] (zh: 【背景与打光】) Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero cast floor shadows, zero gradients, zero floating particles or aura VFX, zero text labels, zero watermarks, zero borders.
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated phrases, no prose) for a pure-white-background front character sheet:
@@ -46,13 +48,16 @@ public enum VisualPromptTemplate {
             "2:3 or 3:4 full-body portrait",
             """
             [TARGET ARTIFACT: Character 90-Degree Side Profile Reference Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt as cohesive prose (NO markdown headings, NO Chinese text):
-            1. Reference Lock & Orthographic Framing: Begin with "Official character design reference sheet, full-body 90-degree side profile view, strict orthographic projection, zero perspective distortion". Explicitly state strict identity, facial bone structure, hairstyle, height, layered outfit, and color palette consistency with the reference/anchor character sheet. Full head-to-toe uncropped centered figure facing right (or left) with clean top/bottom margins.
-            2. Art Style Lock: Match the exact lineweight, brushwork, shading, and texture language of the project art style and anchor visual while stripping scenery, DOF blur, and moody lighting.
-            3. Side Profile Anatomy & Hair Silhouette: Precisely describe the side facial silhouette (forehead slope, nose bridge height, lip/chin line, jawline, ear and ear jewelry), back-of-head hair flow, hair bun/ribbon/hairpin side geometry, neck/shoulder posture.
-            4. Side Costume Drape & Thickness: Detail collar height, sleeve drape from the side, torso garment layering, front-vs-back hem length difference, waist belt thickness, side-hanging jade/pouch/sheath geometry, trouser/skirt drape, and boot side profile and heel shape; preserve the exact 60/30/10 palette and textures from references/anchors.
-            5. Neutral Side Pose: Straight neutral standing side-profile pose, arms hanging naturally slightly staggered or along sides without hiding the waist silhouette, upright balanced stance.
-            6. Background & Lighting Lock: Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero cast shadows, zero environment elements, zero text labels, zero borders, zero watermarks.
+            Write a production-ready PURE ENGLISH prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【视图与构图】) Begin with "Official character design reference sheet, full-body 90-degree side profile view, strict orthographic projection, zero perspective distortion". Explicitly enforce strict identity, height, silhouette, and outfit consistency with the reference/anchor visual; full head-to-toe uncropped centered figure facing right (or left) with clean top/bottom margins.
+            [Art Style] (zh: 【画风与渲染】) Match the exact lineweight, brushwork, shading, and texture language of the project art style and anchor visual while stripping scenery, DOF blur, and moody lighting.
+            [Body & Proportions] (zh: 【身份与身材】) Preserve identical gender, visual age, build, head-to-body ratio, neck/shoulder posture, and upright side silhouette from the anchor visual.
+            [Face & Profile] (zh: 【侧面轮廓与神态】) Precisely describe the side facial silhouette: forehead slope, nose bridge height, lip/chin line, jawline, ear and ear jewelry, facial veil/marks seen in profile, calm neutral gaze straight forward.
+            [Hair & Headwear] (zh: 【发型与发饰】) Describe side-profile bangs, back-of-head hair flow and length, hair bun/ribbon/hairpin side geometry and materials matching the anchor visual.
+            [Costume & Accessories] (zh: 【服饰与配饰】) Detail side collar height, sleeve drape and width from the side, torso garment layering, front-vs-back hem difference, waist belt thickness, side-hanging jade/pouch/sheath geometry, trouser/skirt drape, and boot side profile and heel shape.
+            [Palette & Materials] (zh: 【配色与材质】) Preserve the exact 60/30/10 dominant, secondary, and accent color hierarchy and tactile fabric/metal textures from references/anchors.
+            [Pose & Action] (zh: 【姿势与动作】) Straight neutral standing side-profile pose, arms hanging naturally slightly staggered or along sides without hiding the waist silhouette, upright balanced stance.
+            [Background & Lighting] (zh: 【背景与打光】) Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero cast shadows, zero environment elements, zero text labels, zero borders, zero watermarks.
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a side-profile white-background sheet:
@@ -67,13 +72,15 @@ public enum VisualPromptTemplate {
             "2:3 or 3:4 full-body portrait",
             """
             [TARGET ARTIFACT: Character 180-Degree Back View Reference Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt as cohesive prose (NO markdown headings, NO Chinese text):
-            1. Reference Lock & Orthographic Framing: Begin with "Official character design reference sheet, full-body 180-degree back view, strict orthographic projection, zero perspective distortion". Explicitly enforce strict consistency with the reference/anchor visual in body height, proportions, hairstyle, garment tailoring, fabrics, and color palette. Character faces completely away from camera, full head-to-toe uncropped centered with clean margins.
-            2. Art Style Lock: Match exact linework, shading, and material rendering of the project art style and anchor visual with scenery and atmospheric shadows stripped.
-            3. Rear Hair & Headpiece Structure: Describe back-of-head hair parting/flow, hair length, braid/bun/ribbon/crown/hairpin rear structure and fasteners.
-            4. Rear Garment & Accessory Construction: Detail rear collar and shoulder seams, upper-back embroidery/motifs/cloak folds, rear belt knot and hanging accessories seen from behind, lower robe/hem/trousers fall, and rear boot heels; keep colors and weathering strictly identical to references/anchors.
-            5. Neutral Back Pose: Standard upright neutral A-pose from behind, arms slightly away from torso so back seams and waist ties remain clearly visible, matching head-to-foot height of front view.
-            6. Background & Lighting Lock: Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero cast shadows, zero background props, zero text labels, zero borders, zero watermarks.
+            Write a production-ready PURE ENGLISH prompt using EXACTLY these 8 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【视图与构图】) Begin with "Official character design reference sheet, full-body 180-degree back view, strict orthographic projection, zero perspective distortion". Explicitly enforce strict consistency with the reference/anchor visual; character faces completely away from camera, full head-to-toe uncropped centered with clean margins.
+            [Art Style] (zh: 【画风与渲染】) Match exact linework, shading, and material rendering of the project art style and anchor visual with scenery and atmospheric shadows stripped.
+            [Body & Proportions] (zh: 【身份与身材】) Preserve identical height, slender/broad shoulder ratio, waist silhouette, and head-to-body proportions matching the front view.
+            [Hair & Headwear] (zh: 【后脑发型与发饰】) Describe back-of-head hair parting/flow, hair length and layering, braid/bun/ribbon/crown/hairpin rear structure and fasteners.
+            [Costume & Accessories] (zh: 【后背服饰与配饰】) Detail rear collar and shoulder seams, upper-back embroidery/motifs/cloak folds, rear belt knot and hanging accessories seen from behind, lower robe/hem/trousers fall, and rear boot heels.
+            [Palette & Materials] (zh: 【配色与材质】) Keep dominant (60%), secondary (30%), and accent (10%) colors, fabric textures, and weathering strictly identical to references/anchors.
+            [Pose & Action] (zh: 【姿势与动作】) Standard upright neutral A-pose from behind, arms slightly away from torso so back seams and waist ties remain clearly visible, matching head-to-foot height of front view.
+            [Background & Lighting] (zh: 【背景与打光】) Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero cast shadows, zero background props, zero text labels, zero borders, zero watermarks.
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a back-view white-background sheet:
@@ -88,13 +95,16 @@ public enum VisualPromptTemplate {
             "16:9 or 3:2 widescreen horizontal turnaround sheet",
             """
             [TARGET ARTIFACT: 3-View Character Turnaround Model Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt as cohesive prose (NO markdown headings, NO Chinese text):
-            1. Widescreen 3-View Orthographic Layout: Begin with "Official production-grade character turnaround model sheet, orthographic reference sheet on a wide horizontal canvas". Display three separate full-body views of the EXACT SAME character arranged evenly side-by-side from left to right: leftmost 0-degree front view, center 90-degree side profile view, rightmost 180-degree back view. Strictly enforce uniform head-height alignment and identical foot baseline across all three figures, generous even spacing, zero overlap, complete head-to-toe uncropped framing.
-            2. Strict Cross-View Consistency Lock: Explicitly enforce identical facial structure, hair geometry, hair accessories, layered garments, motifs, weathering, body proportions, and exact color values across all three angles.
-            3. Art Style (Background Stripped): Apply the project's art style linework, shading, and material rendering ONLY; strip environment backgrounds, shallow depth of field, and heavy dramatic shadows.
-            4. Complete Character Specification: Translate all character traits into camera-visible details (gender, visual age, build, head-to-body ratio, facial features, neutral expression, front/side/back hairstyle & ornaments, full inside-out layered costume, fabric/metal/leather textures, and 60/30/10 color hierarchy).
-            5. Uniform Pose: All three views stand in a relaxed neutral standing A-pose, arms slightly away from torso so clothing structure is fully legible, upright posture with zero dramatic action twist.
-            6. Background & Cleanliness Lock: Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero floor shadows, zero gradients, zero dividing frames/boxes, zero text labels (no "Front/Side/Back" text), zero color swatch bars, zero watermarks.
+            Write a production-ready PURE ENGLISH prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【三视图布局】) Begin with "Official production-grade character turnaround model sheet, orthographic reference sheet on a wide horizontal canvas". Display three separate full-body views of the EXACT SAME character arranged evenly side-by-side from left to right: leftmost 0-degree front view, center 90-degree side profile view, rightmost 180-degree back view, with strict head-height alignment, identical foot baseline, generous even spacing, zero overlap, and uncropped framing.
+            [Art Style] (zh: 【画风与渲染】) Apply the project's art style linework, shading, and material rendering ONLY; strip environment backgrounds, shallow depth of field, and heavy dramatic shadows.
+            [Body & Proportions] (zh: 【身份与身材】) Specify identical gender, visual age, body build, head-to-body ratio, and upright silhouette locked across all three views.
+            [Face & Expression] (zh: 【样貌与神态】) Specify consistent face shape, skin tone, eyes/iris color, brows, nose, lips, marks/veil, and calm neutral expression visible consistently across front and side profile views.
+            [Hair & Headwear] (zh: 【发型与发饰】) Detail hair color, parting, bangs, back hair length/layers, bun/braid and hairpin/ornament geometry consistent across front, side, and back angles.
+            [Costume & Accessories] (zh: 【服饰与配饰】) Detail complete inside-out layered garments, collar, sleeves, embroidery, weathering, waist sash/knot/pendants, lower skirt/trousers, and boots strictly consistent from front, side, and rear angles.
+            [Palette & Materials] (zh: 【配色与材质】) Lock the exact 60/30/10 color hierarchy and tactile material rendering uniformly across all three views.
+            [Pose & Action] (zh: 【三视图站姿】) All three views stand in a relaxed neutral standing A-pose, arms slightly away from torso so clothing structure is fully legible, upright posture with zero dramatic action twist.
+            [Background & Lighting] (zh: 【背景与打光】) Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero floor shadows, zero gradients, zero dividing frames/boxes, zero text labels (no "Front/Side/Back" text), zero color swatch bars, zero watermarks.
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a 3-view turnaround sheet:
@@ -109,12 +119,14 @@ public enum VisualPromptTemplate {
             "16:9 or 3:2 widescreen expression grid",
             """
             [TARGET ARTIFACT: Character Facial Expression Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt as cohesive prose (NO markdown headings, NO Chinese text):
-            1. Clean Multi-Panel Layout: Begin with "Official anime/illustration character facial expression reference sheet on a clean horizontal pure white canvas". Arrange 6 distinct head-and-shoulders portraits in an even, uncluttered 2-row by 3-column grid with consistent scale, head size, and clean white spacing between portraits (no heavy panel boxes).
-            2. Strict Identity Lock: Explicitly lock the exact same character across all 6 portraits (matching anchor/reference visual if present): identical facial bone structure, eye shape, iris color, hairstyle, bangs, hair accessories, skin tone, and visible collar/neck garment details.
-            3. Six Distinct Readable Emotions: Specify clear, expressive, character-appropriate facial micro-expressions across the 6 busts (e.g., calm neutral, fierce anger with furrowed brows, startled surprise, restrained grief/melancholy, subtle knowing smirk, resolute determination) — describe exact brow tension, eye aperture, eyelid crease, and mouth shape for each.
-            4. Art Style (Background Stripped): Match the project art style's linework, eye rendering, and shading cleanly without background scenes or dark lighting distortion.
-            5. Background & Cleanliness Lock: Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero speech bubbles, zero comic SFX, zero text emotion labels, zero borders, zero watermarks.
+            Write a production-ready PURE ENGLISH prompt using EXACTLY these 7 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【六宫格布局】) Begin with "Official anime/illustration character facial expression reference sheet on a clean horizontal pure white canvas". Arrange 6 distinct head-and-shoulders portraits in an even, uncluttered 2-row by 3-column grid with consistent scale, head size, and clean white spacing between portraits (no heavy panel boxes).
+            [Art Style] (zh: 【画风与渲染】) Match the project art style's linework, eye rendering, and shading cleanly without background scenes or dark lighting distortion.
+            [Face & Identity] (zh: 【样貌与身份】) Lock the exact same character across all 6 portraits matching anchor/reference visual: identical facial bone structure, skin tone, eye shape, iris color, brows, nose, lips, and any scars/marks/veil.
+            [Hair & Headwear] (zh: 【发型与发饰】) Lock exact hairstyle, hair color, bangs direction, framing strands, bun/braid, and hair accessories identically across all 6 busts.
+            [Collar & Accessories] (zh: 【领口与配饰】) Keep visible neckwear, inner/outer collar layering, shoulder drapery, earrings, and palette strictly consistent across all 6 portraits.
+            [Expressions] (zh: 【六宫格微表情】) Specify 6 clear, expressive, character-appropriate facial micro-expressions across the 6 busts (e.g., calm neutral, fierce anger, startled surprise, restrained grief/melancholy, subtle knowing smirk, resolute determination) with concrete brow tension, eye aperture, eyelid crease, and mouth shape for each.
+            [Background & Lighting] (zh: 【背景与打光】) Pure solid seamless white background (#FFFFFF), flat even shadowless studio lighting, zero speech bubbles, zero comic SFX, zero text emotion labels, zero borders, zero watermarks.
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for an expression sheet:
@@ -129,12 +141,16 @@ public enum VisualPromptTemplate {
             "2:3 or 3:4 full-body portrait",
             """
             [TARGET ARTIFACT: Character State Variant Design Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt as cohesive prose (NO markdown headings, NO Chinese text):
-            1. Sheet Mode & Identity Lock: Begin with "Official character design state-variant reference sheet, full-body view, clear studio projection". Explicitly lock the exact same character identity, facial features, body proportions, and core silhouette from the reference/anchor visual so the character remains unmistakably recognizable.
-            2. Art Style (Background Stripped): Preserve the project art style's linework, shading, and texture rendering while stripping scene environments and depth-of-field blur.
-            3. Specific State Transformation Details: Precisely visualize the target state requested by the asset context or user instruction (e.g., battle-damaged torn sleeves, dried mud/ash stains, bandaged forearm, disheveled hair strands, ceremonial/alternate attire, restrained spiritual aura or awakened eyes) with concrete physical textures, wear patterns, and color accents.
-            4. Controlled Pose & Uncropped Framing: Full head-to-toe centered figure with clean top/bottom margins; natural restrained stance or slight controlled ready pose that clearly displays every state change without obscuring torso or face.
-            5. Background & Lighting Lock: Pure solid seamless white background (#FFFFFF), clean even studio lighting (allowing only restrained localized glow on the character if the state explicitly requires magical/energy effects, without darkening or tinting the white backdrop), zero scenery, zero text labels, zero watermarks, zero borders.
+            Write a production-ready PURE ENGLISH prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【视图与构图】) Begin with "Official character design state-variant reference sheet, full-body view, clear studio projection". Full head-to-toe centered uncropped figure with clean top/bottom margins, locking unmistakable identity continuity with the reference/anchor visual.
+            [Art Style] (zh: 【画风与渲染】) Preserve the project art style's linework, shading, and texture rendering while stripping scene environments and depth-of-field blur.
+            [Body & Proportions] (zh: 【身份与身材】) Lock identical gender, visual age, body build, head-to-body proportions, and core silhouette from the anchor visual.
+            [Face & Expression] (zh: 【样貌与神态】) Lock exact facial features and identity while adapting expression/gaze/facial details (e.g., dust, sweat, awakened iris glow, tense brows) to fit the target state.
+            [Hair & Headwear] (zh: 【发型与发饰】) Preserve base hair color, length, and headwear while reflecting state changes (e.g., loosened strands, wind-tousled hair, slightly askew hairpin).
+            [Costume & Accessories] (zh: 【服饰与配饰】) Maintain recognizable base garments or requested alternate attire, detailing exact state modifications (e.g., torn sleeves, singed hem, mud/ash stains, bandaged forearm, ceremonial robes).
+            [Palette & Materials] (zh: 【配色与材质】) Preserve base color palette while adding concrete surface textures, wear patterns, and localized state accent colors.
+            [State & Pose] (zh: 【状态变化与姿态】) Precisely describe the core state transformation/effects (e.g., battle-damaged condition, restrained spiritual energy around hands/weapon) and a natural controlled standing or ready pose that clearly displays every change without obscuring face or torso.
+            [Background & Lighting] (zh: 【背景与打光】) Pure solid seamless white background (#FFFFFF), clean even studio lighting (allowing only restrained localized glow on the character if the state requires energy effects, without tinting or darkening the white backdrop), zero scenery, zero text labels, zero watermarks, zero borders.
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a state-variant sheet:
@@ -149,12 +165,16 @@ public enum VisualPromptTemplate {
             "16:9 widescreen cinematic frame",
             """
             [TARGET ARTIFACT: Character In-Context Environmental Concept Frame — Full Cinematic Scene]
-            Write a production-ready PURE ENGLISH prompt as cohesive prose (NO markdown headings, NO Chinese text):
-            1. Cinematic Framing & Story Shot: Begin with "Cinematic anime/film concept keyframe, medium-full or wide environmental character shot" placing the character naturally inside a story-accurate environment from the chapter/project world. Specify camera angle, lens perspective, rule-of-thirds composition, and foreground/midground/background layering.
-            2. Strict Character Consistency: Lock the character's exact facial features, hairstyle, layered costume, materials, and color palette from the asset profile and reference/anchor visuals; specify natural in-scene posture, gaze direction, and restrained narrative action.
-            3. Environmental Storytelling & Props: Describe concrete architectural structures, terrain, weather, vegetation, and story props around the character with tactile surface realism.
-            4. Full Art Style & Atmospheric Lighting: Apply the COMPLETE project art style (including brushwork, color grading, atmospheric perspective, depth of field, and volumetric/rim lighting); specify time of day, key-light direction, rim highlights on hair/shoulders, environmental bounce light, and cohesive color harmony.
-            5. Clean Frame Purity: Single cohesive cinematic frame, zero speech bubbles, zero subtitles, zero UI overlays, zero split panels, zero watermarks.
+            Write a production-ready PURE ENGLISH prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【镜头构图】) Begin with "Cinematic anime/film concept keyframe, medium-full or wide environmental character shot". Specify camera angle, lens perspective, rule-of-thirds composition, and foreground/midground/background depth.
+            [Art Style] (zh: 【画风与渲染】) Apply the COMPLETE project art style (brushwork, linework, color grading, atmospheric perspective, filmic depth of field, and texture rendering).
+            [Body & Proportions] (zh: 【身份与身材】) Lock the character's exact visual age, build, height proportions, and silhouette from the asset profile and anchor visual.
+            [Face & Expression] (zh: 【样貌与神态】) Lock exact facial features, skin tone, eye shape/iris color, marks/veil, and specify a natural narrative expression and gaze direction fitting the scene.
+            [Hair & Headwear] (zh: 【发型与发饰】) Lock exact hairstyle, hair color, length, bun/ornaments, showing natural environmental physics (e.g., gentle breeze or damp strands).
+            [Costume & Accessories] (zh: 【服饰与配饰】) Lock exact layered costume, fabrics, embroidery, accessories, and 60/30/10 palette from the anchor visual, reacting naturally to movement and weather.
+            [Pose & Action] (zh: 【实景动作与交互】) Describe natural in-scene posture, body weight shift, restrained narrative action, and physical interaction with story props or terrain (NO stiff turnaround A-pose).
+            [Environment & Props] (zh: 【环境与陈设】) Describe concrete story-accurate architecture, terrain, weather, vegetation, and surrounding props with tactile surface realism.
+            [Atmosphere & Lighting] (zh: 【氛围与影视布光】) Specify time of day, key-light direction, rim highlights on hair/shoulders, environmental bounce light, volumetric mist/haze, color harmony, and clean single-frame purity (zero speech bubbles, zero subtitles, zero UI overlays, zero split panels, zero watermarks).
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for an in-context character scene:
@@ -169,16 +189,14 @@ public enum VisualPromptTemplate {
             "16:9 widescreen architectural establishing concept art",
             """
             [TARGET ARTIFACT: Empty Environment / Location Concept Design Art — Strictly Zero People]
-            Write a production-ready PURE ENGLISH prompt as cohesive prose (NO markdown headings, NO Chinese text):
-            1. Establishing Concept Mode & Strict No-People Rule: Begin with "Production-grade environment concept art, wide establishing architectural/landscape design, strictly empty scene with zero people, no characters, and no human silhouettes". Specify camera height, eye-level or slightly elevated wide framing, and spatial scale.
-            2. Project Art Style & Render Language: Apply the full project art style (linework/brushwork, painterly texture, color mood, filmic depth, and worldbuilding era/genre tone).
-            3. Three-Layer Spatial Depth: Explicitly compose and describe:
-               - Foreground framing elements (e.g., weathered stone steps, wet flagstones, gnarled pine branch, carved archway edge);
-               - Midground hero architectural/spatial focal area (exact building style, structural layout, roofs, walls, courtyard, interior furnishings, key landmarks);
-               - Background horizon and geographic extension (distant misty mountain ridges, river bends, city rooftops, layered sky/clouds).
-            4. Surface Materials & Storytelling Wear: Specify tactile materials and age/weathering (damp moss, chipped plaster, oxidized bronze, dark aged timber grain, cracked slate, dust motes).
-            5. Time of Day, Weather & Lighting Architecture: Specify exact time of day, weather condition, primary light source direction, shadow fall, atmospheric haze/aerial perspective, and dominant + accent color palette (e.g., muted slate-blue shadows with warm lantern amber accents).
-            6. Purity Lock: Strictly empty uninhabited location, zero pedestrians, zero crowds, zero garbled signboard text, zero frame borders, zero watermarks.
+            Write a production-ready PURE ENGLISH prompt using EXACTLY these 7 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【构图与视角】) Begin with "Production-grade environment concept art, wide establishing architectural/landscape design, strictly empty scene with zero people, no characters, and no human silhouettes". Specify camera height, wide framing, and spatial scale.
+            [Art Style] (zh: 【画风与渲染】) Apply the full project art style (linework/brushwork, painterly texture, color mood, filmic depth, and worldbuilding era/genre tone).
+            [Spatial Layout] (zh: 【空间纵深】) Explicitly compose foreground framing elements, midground hero architectural/spatial focal area, and distant background horizon/geographic extension.
+            [Architecture & Props] (zh: 【建筑与陈设】) Describe exact building style, roof/wall/courtyard/interior structures, furniture, vegetation, and environmental storytelling landmarks.
+            [Materials & Weathering] (zh: 【材质与年代感】) Specify tactile surface materials and aging (e.g., damp moss, chipped plaster, oxidized bronze, aged timber grain, cracked flagstones, dust).
+            [Weather & Lighting] (zh: 【天气与光影色调】) Specify exact time of day, weather condition, primary light source direction, shadow fall, atmospheric haze/aerial perspective, and dominant + accent color palette.
+            [Scene Purity] (zh: 【空镜纯净约束】) Strictly empty uninhabited location, zero pedestrians, zero crowds, zero human silhouettes, zero garbled signboard text, zero frame borders, zero watermarks.
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for an empty environment concept sheet:
@@ -193,12 +211,13 @@ public enum VisualPromptTemplate {
             "16:9 or 1:1 studio prop concept sheet",
             """
             [TARGET ARTIFACT: Multi-Angle Prop Concept Design Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt as cohesive prose (NO markdown headings, NO Chinese text):
-            1. Prop Sheet Mode & Multi-Angle Layout: Begin with "Official production prop concept design sheet, multi-angle studio turnaround on a pure solid white canvas". Arrange crisp, unobstructed views of the EXACT SAME prop with unified scale and proportions: primary full front view on the left, side-profile thickness view and full back view arranged neatly to the right, plus one crisp macro close-up detail callout showcasing key surface engravings, cracks, joints, or mechanical/runic craftsmanship.
-            2. Art Style (Background Stripped): Apply the project art style's linework precision and high-detail material rendering ONLY; strip environment scenery and background clutter.
-            3. Object Form, Scale & Construction: Precisely describe overall geometric silhouette, apparent physical scale (e.g., palm-sized circular mirror, two-handed blade), edge thickness, symmetry or deliberate asymmetrical wear/damage, component joints, handle/pommel/clasp/inlay structure, and exact crack or pattern topology kept identical across all views.
-            4. Physically Believable Materials & Aging: Specify exact surface substances and patina (e.g., tarnished greenish-gray oxidized bronze, fine hairline craze cracks, chipped bevels, matte aged lacquer, worn leather wrapping, dull forged steel, subtle recessed relief motifs) with tactile physical weight and zero cheap plastic gloss.
-            5. Background & Lighting Lock: Pure solid seamless white background (#FFFFFF), clean even top-side studio product lighting that reveals relief depth and metallic roughness without casting heavy floor shadows; strictly NO human hands holding the prop, NO characters, NO environment table/scenery, NO text callouts/arrows/labels, NO borders, NO watermarks.
+            Write a production-ready PURE ENGLISH prompt using EXACTLY these 6 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            [Framing & View] (zh: 【多角度布局】) Begin with "Official production prop concept design sheet, multi-angle studio turnaround on a pure solid white canvas". Arrange crisp unobstructed views of the EXACT SAME prop with unified scale: primary full front view on the left, side-profile thickness view and full back view arranged neatly to the right, plus one crisp macro close-up detail callout.
+            [Art Style] (zh: 【画风与渲染】) Apply the project art style's linework precision and high-detail material rendering ONLY; strip environment scenery and background clutter.
+            [Form & Construction] (zh: 【造型与结构】) Precisely describe overall geometric silhouette, apparent physical scale (e.g., palm-sized circular mirror, two-handed blade), edge thickness, symmetry or deliberate asymmetrical wear, and component joints/handle/clasp/inlay construction kept identical across all views.
+            [Motifs & Details] (zh: 【纹饰与细节】) Detail surface engravings, recessed relief motifs, hairline cracks, notches, runic patterns, and exact crack/pattern topology highlighted in the macro callout and kept identical across views.
+            [Materials & Aging] (zh: 【材质与做旧】) Specify physically believable substances and patina (e.g., tarnished greenish-gray oxidized bronze, chipped bevels, matte aged lacquer, worn leather wrapping, dull forged steel) with tactile physical weight and zero cheap plastic gloss.
+            [Background & Lighting] (zh: 【背景与打光】) Pure solid seamless white background (#FFFFFF), clean even top-side studio product lighting revealing relief depth without heavy floor shadows; strictly NO human hands holding the prop, NO characters, NO environment table/scenery, NO text callouts/arrows/labels, NO borders, NO watermarks.
             """,
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a prop concept sheet:

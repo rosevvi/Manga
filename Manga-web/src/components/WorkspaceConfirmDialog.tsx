@@ -36,7 +36,7 @@ export function WorkspaceConfirmProvider({ children }: { children: ReactNode }) 
           if (!open) resolve(false)
         }}
       >
-        <DialogContent hideClose className="max-w-[420px] p-5">
+        <DialogContent hideClose overlayClassName="z-[150]" className="z-[155] max-w-[420px] p-5">
           {request && (
             <>
               <DialogHeader className="flex-row items-start gap-3.5 space-y-0">

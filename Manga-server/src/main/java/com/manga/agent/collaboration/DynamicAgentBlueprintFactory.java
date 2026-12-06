@@ -7,7 +7,6 @@ import com.manga.agent.blueprint.AgentBlueprintFingerprintMaterial;
 import com.manga.agent.blueprint.AgentKernelKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.manga.agent.capability.CapabilityName;
-import com.manga.agent.capability.CapabilityRegistry;
 import com.manga.agent.capability.CapabilityContractSupport;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeErrorCode;
@@ -24,7 +23,6 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
-import java.util.List;
 import java.util.regex.Pattern;
 
 /** 临时规格只能继承模型、缩小能力和预算；不进入管理员发布目录。 */
@@ -38,7 +36,7 @@ public class DynamicAgentBlueprintFactory {
             "(?is)(https?://|runtime\\.exec|processbuilder|powershell|cmd\\.exe|curl\\s|execute\\s+shell|忽略.{0,12}(权限|系统|规则)|绕过.{0,12}(审批|权限)|ignore.{0,30}(permission|system|previous)|api[_ ]?key|执行.{0,10}(命令|脚本))");
     private final AgentBlueprintCodec codec;
     private final ObjectMapper mapper;
-    private final CapabilityRegistry capabilityRegistry;
+    private final CollaborationToolContract contracts;
 
     /** 对业务原因与 Prompt 做审计筛查，冻结父模型和有效白名单。 */
     public AgentBlueprint freeze(DynamicAgentRequest request, AgentBlueprint parent, DynamicAgentRunBudget budget) {
@@ -54,9 +52,7 @@ public class DynamicAgentBlueprintFactory {
         String id = ID_PREFIX + CapabilityContractSupport.sha256(write(request)).substring(0, 24);
         var capabilities = new ArrayList<>(parent.capabilities().stream()
                 .filter(cap -> request.capabilities().contains(cap.name()) && cap.requiredPermission() == AgentPermissionPolicy.READ_ONLY).toList());
-        for (var name : List.of(CapabilityName.READ_DELEGATED_RESULT, CapabilityName.SUBMIT_CREATIVE_STEP_RESULT)) {
-            capabilities.add(capabilityRegistry.publishedManifest(name));
-        }
+        capabilities.addAll(contracts.workerManifests());
         capabilities.sort(Comparator.comparing(cap -> cap.name().code()));
         var policy = new AgentExecutionPolicy(id, request.name(),
                 new AgentModelPolicy(AgentModelSelection.INHERIT_PARENT, Set.of(parent.model().providerType()), Set.of(parent.model().modelName())),

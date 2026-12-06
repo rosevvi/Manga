@@ -20,6 +20,18 @@ export function isLikelyChinesePrompt(text: string): boolean {
   return cjkCount > 0 && cjkCount * 2 >= latinCount
 }
 
+export interface BilingualPartialSyncContext {
+  sourceZh: string
+  baselineEn: string
+  baselineZh: string
+  translateSnippet: (zhText: string) => Promise<string | null>
+}
+
+export interface BilingualPartialSyncResult {
+  nextEn: string
+  nextZh: string
+}
+
 export interface UseBilingualPromptOptions {
   enabled: boolean
   accessToken: string
@@ -36,11 +48,21 @@ export interface UseBilingualPromptOptions {
   onApplyEnglish: (englishValue: string) => void
   onApplyChinese?: (chineseValue: string) => void
   onApplyBilingual?: (englishValue: string, chineseValue: string) => void
+  /**
+   * 可选自定义“中文同步回英文”策略（用于分模块提示词局部回译）。
+   * - 返回 `{ nextEn, nextZh }` 表示由自定义策略生成最终中英对；
+   * - 返回 `undefined` 表示回退至默认的全文整段中译英；
+   * - 返回 `null` 表示本次翻译失败或取消，终止提交。
+   */
+  resolveSyncChineseToEnglish?: (
+    context: BilingualPartialSyncContext,
+  ) => Promise<BilingualPartialSyncResult | null | undefined>
 }
 
 export interface BilingualPromptState {
   displayLang: PromptLanguage
   displayValue: string
+  baselineZh: string
   chineseDirty: boolean
   translating: boolean
   translationError: string
@@ -74,9 +96,11 @@ export function useBilingualPrompt({
   onApplyEnglish,
   onApplyChinese,
   onApplyBilingual,
+  resolveSyncChineseToEnglish,
 }: UseBilingualPromptOptions): BilingualPromptState {
   const [displayLang, setDisplayLang] = useState<PromptLanguage>(PROMPT_LANGUAGE.EN)
   const [chineseDraft, setChineseDraft] = useState('')
+  const [baselineZh, setBaselineZh] = useState('')
   const [chineseDirty, setChineseDirty] = useState(false)
   const [translating, setTranslating] = useState(false)
   const [translationError, setTranslationError] = useState('')
@@ -84,8 +108,8 @@ export function useBilingualPrompt({
   const activeAbortRef = useRef<AbortController | null>(null)
   const translatedSourceEnRef = useRef<string | null>(null)
   const translationCacheRef = useRef<Map<string, string>>(new Map())
-  const latestRef = useRef({ value, zhValue: zhValue ?? '' })
-  latestRef.current = { value, zhValue: zhValue ?? '' }
+  const latestRef = useRef({ value, zhValue: zhValue ?? '', baselineZh })
+  latestRef.current = { value, zhValue: zhValue ?? '', baselineZh }
 
   const abortActive = useCallback(() => {
     activeAbortRef.current?.abort()
@@ -111,6 +135,7 @@ export function useBilingualPrompt({
       abortActive()
       setDisplayLang(PROMPT_LANGUAGE.EN)
       setChineseDraft('')
+      setBaselineZh('')
       setChineseDirty(false)
       setTranslating(false)
       setTranslationError('')
@@ -141,6 +166,7 @@ export function useBilingualPrompt({
     abortActive()
     setDisplayLang(PROMPT_LANGUAGE.EN)
     setChineseDraft('')
+    setBaselineZh('')
     setChineseDirty(false)
     setTranslating(false)
     setTranslationError('')
@@ -204,19 +230,118 @@ export function useBilingualPrompt({
     const sourceZh = chineseDraft.trim()
     if (!sourceZh) {
       translatedSourceEnRef.current = ''
+      setBaselineZh('')
       commitBilingual('', '')
       setChineseDirty(false)
       setDisplayLang(PROMPT_LANGUAGE.EN)
       return
     }
+
+    let resolved: BilingualPartialSyncResult | null | undefined = undefined
+    if (resolveSyncChineseToEnglish) {
+      abortActive()
+      const controller = new AbortController()
+      activeAbortRef.current = controller
+      setTranslating(true)
+      setTranslationError('')
+      let errorReported = false
+      const reportError = (message: string) => {
+        if (errorReported) return
+        errorReported = true
+        setTranslationError(message)
+        toast.error(message, '提示词翻译失败')
+      }
+      const translateSnippet = async (zhText: string): Promise<string | null> => {
+        if (!field || !accessToken || !projectId) return null
+        const trimmed = zhText.trim()
+        if (!trimmed) return ''
+        if (controller.signal.aborted) return null
+        try {
+          const result = await translatePromptDraft(
+            accessToken,
+            projectId,
+            {
+              field,
+              sourceText: trimmed,
+              sourceLanguage: PROMPT_LANGUAGE.ZH,
+              targetLanguage: PROMPT_LANGUAGE.EN,
+              visualKind: visualKind ?? undefined,
+              // 局部片段翻译严禁携带 visualId / shotId，避免与整段提示词的表内缓存错配
+            },
+            controller.signal,
+          )
+          if (controller.signal.aborted) return null
+          if (result.status !== 'COMPLETED' || typeof result.value !== 'string' || !result.value.trim()) {
+            reportError(result.errorMessage || TRANSLATE_FAILED_MESSAGE)
+            return null
+          }
+          return result.value.trim()
+        } catch (failure) {
+          if (!controller.signal.aborted) {
+            reportError(failure instanceof Error ? failure.message : TRANSLATE_FAILED_MESSAGE)
+          }
+          return null
+        }
+      }
+
+      try {
+        resolved = await resolveSyncChineseToEnglish({
+          sourceZh,
+          baselineEn: latestRef.current.value,
+          baselineZh: latestRef.current.baselineZh,
+          translateSnippet,
+        })
+      } catch (failure) {
+        if (!controller.signal.aborted) {
+          reportError(failure instanceof Error ? failure.message : TRANSLATE_FAILED_MESSAGE)
+        }
+        resolved = null
+      } finally {
+        if (activeAbortRef.current === controller) {
+          activeAbortRef.current = null
+          if (!controller.signal.aborted) setTranslating(false)
+        }
+      }
+      if (controller.signal.aborted || resolved === null) return
+    }
+
+    if (resolved !== undefined) {
+      const finalEn = resolved.nextEn.trim()
+      const finalZh = resolved.nextZh.trim()
+      if (finalEn && finalZh) {
+        translationCacheRef.current.set(finalEn, finalZh)
+      }
+      translatedSourceEnRef.current = finalEn
+      setBaselineZh(finalZh)
+      commitBilingual(finalEn, finalZh)
+      setChineseDirty(false)
+      setDisplayLang(PROMPT_LANGUAGE.EN)
+      return
+    }
+
     const translatedEn = await runTranslate(sourceZh, PROMPT_LANGUAGE.ZH, PROMPT_LANGUAGE.EN)
     if (translatedEn === null) return
     translationCacheRef.current.set(translatedEn, sourceZh)
     translatedSourceEnRef.current = translatedEn
+    setBaselineZh(sourceZh)
     commitBilingual(translatedEn, sourceZh)
     setChineseDirty(false)
     setDisplayLang(PROMPT_LANGUAGE.EN)
-  }, [enabled, readOnly, disabled, translating, chineseDraft, runTranslate, commitBilingual])
+  }, [
+    enabled,
+    readOnly,
+    disabled,
+    translating,
+    chineseDraft,
+    resolveSyncChineseToEnglish,
+    abortActive,
+    field,
+    accessToken,
+    projectId,
+    visualKind,
+    runTranslate,
+    commitBilingual,
+  ])
 
   const switchLanguage = useCallback(
     async (target: PromptLanguage) => {
@@ -242,6 +367,7 @@ export function useBilingualPrompt({
         if (!currentEn.trim()) {
           translatedSourceEnRef.current = ''
           setChineseDraft('')
+          setBaselineZh('')
           setChineseDirty(false)
           setDisplayLang(PROMPT_LANGUAGE.ZH)
           return
@@ -249,6 +375,7 @@ export function useBilingualPrompt({
         if (isLikelyChinesePrompt(currentEn)) {
           translatedSourceEnRef.current = currentEn
           setChineseDraft(currentEn)
+          setBaselineZh(currentEn)
           setChineseDirty(!readOnly)
           setDisplayLang(PROMPT_LANGUAGE.ZH)
           return
@@ -259,6 +386,7 @@ export function useBilingualPrompt({
           translationCacheRef.current.set(currentEn, persistedZh)
           translatedSourceEnRef.current = currentEn
           setChineseDraft(persistedZh)
+          setBaselineZh(persistedZh)
           setChineseDirty(false)
           setDisplayLang(PROMPT_LANGUAGE.ZH)
           return
@@ -268,6 +396,7 @@ export function useBilingualPrompt({
         if (cached !== undefined) {
           translatedSourceEnRef.current = currentEn
           setChineseDraft(cached)
+          setBaselineZh(cached)
           setChineseDirty(false)
           setDisplayLang(PROMPT_LANGUAGE.ZH)
           return
@@ -281,6 +410,7 @@ export function useBilingualPrompt({
           onApplyChinese?.(translatedZh)
         }
         setChineseDraft(translatedZh)
+        setBaselineZh(translatedZh)
         setChineseDirty(false)
         setDisplayLang(PROMPT_LANGUAGE.ZH)
         return
@@ -306,7 +436,9 @@ export function useBilingualPrompt({
         return
       }
       setChineseDraft(nextValue)
-      setChineseDirty(true)
+      const unchanged = nextValue.trim() === latestRef.current.baselineZh.trim()
+        && !isLikelyChinesePrompt(latestRef.current.value)
+      setChineseDirty(!unchanged)
     },
     [enabled, displayLang, commitBilingual],
   )
@@ -318,7 +450,9 @@ export function useBilingualPrompt({
     setChineseDirty(false)
     if (fallbackZh !== undefined) {
       setChineseDraft(fallbackZh)
+      setBaselineZh(fallbackZh)
     } else {
+      setBaselineZh('')
       setDisplayLang(PROMPT_LANGUAGE.EN)
     }
   }, [])
@@ -328,6 +462,7 @@ export function useBilingualPrompt({
   return {
     displayLang,
     displayValue,
+    baselineZh,
     chineseDirty,
     translating,
     translationError,

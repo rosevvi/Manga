@@ -83,6 +83,17 @@ export function setAssetPrimaryVisual(
   })
 }
 
+export function deleteAssetVisual(
+  token: string,
+  projectId: string | number,
+  assetId: string | number,
+  visualId: string | number,
+) {
+  return authorizedRequest<void>(token, `${assetsPath(projectId)}/${assetId}/visuals/${visualId}`, {
+    method: 'DELETE',
+  })
+}
+
 export function getShotAssetImage(
   token: string,
   projectId: string | number,

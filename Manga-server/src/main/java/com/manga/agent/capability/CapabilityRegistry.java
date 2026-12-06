@@ -116,17 +116,7 @@ public class CapabilityRegistry {
 
     /** 冻结当前发布指纹，无需为编译 Blueprint 载入完整 Schema。 */
     public CapabilityManifest publishedManifest(CapabilityName name) {
-        MangaAgentCapability capability = currentImplementation(name);
-        CapabilityManifest implementation = CapabilityManifest.fromDescriptor(capability.descriptor());
-        String fingerprint = schemas.activeFingerprint(implementation);
-        if (fingerprint == null) {
-            initialize(capability, true);
-            fingerprint = schemas.activeFingerprint(implementation);
-        }
-        if (Objects.isNull(fingerprint)) {
-            throw missing(name);
-        }
-        return implementation.withSchemaSha256(fingerprint);
+        return CapabilityContractSupport.publishedManifest(currentImplementation(name).descriptor(), schemas, mapper);
     }
 
     /** 发布已校验的模型参数配置，保留同一个 Java 实现。 */
@@ -156,9 +146,7 @@ public class CapabilityRegistry {
     }
 
     private void initialize(MangaAgentCapability capability, boolean active) {
-        CapabilityDescriptor descriptor = capability.descriptor();
-        String json = CapabilityContractSupport.schemaJson(mapper, descriptor.inputSchema());
-        schemas.initialize(CapabilityManifest.fromDescriptor(descriptor), json, active);
+        CapabilityContractSupport.initializeSchema(capability.descriptor(), schemas, mapper, active);
     }
 
     /** 返回指定白名单对应的稳定排序能力清单。 */

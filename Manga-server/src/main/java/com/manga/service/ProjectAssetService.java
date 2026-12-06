@@ -4,6 +4,7 @@ import com.manga.agent.domain.CreativeActor;
 import com.manga.agent.generation.GenerationError;
 import com.manga.agent.generation.ImageGenerationChange;
 import com.manga.agent.generation.ImageGenerationConfigService;
+import com.manga.agent.prompt.VisualPromptFormatter;
 import com.manga.common.enums.ProjectAssetError;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.common.exception.BusinessException;
@@ -168,10 +169,10 @@ public class ProjectAssetService {
         else if (!repository.linked(chapterId, assetId)) link(chapterId, assetId, userId);
     }
 
-    /** 同时保存图片设置和有序参考关系，现有图片产物由任务发布。 */
+    /** 同时保存图片设置和有序参考关系；统一先锁项目再锁图片，消除与删除参考图之间的竞态。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public long saveVisual(long projectId, long assetId, Long visualId, long userId, SaveVisual request) {
-        projects.requireOwnedProject(projectId, userId);
+        revisions.lock(projectId, userId);
         ProjectAsset asset = requireAsset(projectId, assetId);
         if (request.visualKind().getAssetKind() != asset.getAssetKind()) throw new BusinessException(ProjectAssetError.INVALID_VISUAL);
         AssetVisual visual = visualId == null ? new AssetVisual() : requireLockedVisual(assetId, visualId);
@@ -219,6 +220,29 @@ public class ProjectAssetService {
         repository.updateAsset(asset);
     }
 
+    /**
+     * 删除指定资产下的单张图片项：校验项目权限并加项目锁、锁定图片项，联合拦截自身及所有将其作为参考图的未结束生图任务；
+     * 若被删图片为当前基准图则同步清空基准图指针，并清理相关参考图关联。
+     *
+     * @param projectId 所属项目主键
+     * @param assetId 所属资产主键
+     * @param visualId 待删除图片项主键
+     * @param userId 当前操作用户主键
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteVisual(long projectId, long assetId, long visualId, long userId) {
+        revisions.lock(projectId, userId);
+        ProjectAsset asset = requireAsset(projectId, assetId);
+        requireLockedVisual(assetId, visualId);
+        requireIdleForDeletion(projectId, visualId);
+        String actor = CreativeActor.user(userId);
+        if (Objects.equals(asset.getPrimaryVisualId(), visualId)) {
+            repository.clearPrimaryVisual(assetId, visualId, actor);
+        }
+        repository.deleteReferencesInvolving(visualId);
+        repository.deleteVisual(visualId);
+    }
+
     /** 读取采用前的分镜缩略图和并发检查所需的项目修订号。 */
     public StoryboardImageSnapshot shotImageContext(long projectId, long shotId, long userId) {
         return storyboard.imageSnapshot(projectId, shotId, userId);
@@ -258,12 +282,14 @@ public class ProjectAssetService {
     @Transactional(readOnly = true)
     public ImageGenerationChange generationSettings(long projectId, long visualId, long userId) {
         AssetVisual visual = requireVisual(projectId, visualId);
+        String providerPrompt = VisualPromptFormatter.toProviderPrompt(visual.getPrompt());
         if (visual.getProvider() == null || !StringUtils.hasText(visual.getModelName())
-                || !StringUtils.hasText(visual.getPrompt()) || visual.getImageWidth() == null || visual.getImageHeight() == null) {
+                || !StringUtils.hasText(providerPrompt) || visual.getImageWidth() == null || visual.getImageHeight() == null) {
             throw new BusinessException(ProjectAssetError.INVALID_VISUAL);
         }
         var settings = imageConfigs.canonicalize(new ImageGenerationChange(null, visual.getProvider(), visual.getModelConfigId(),
-                visual.getModelName(), positiveAndNegative(visual), visual.getImageWidth(), visual.getImageHeight(), null), userId);
+                visual.getModelName(), positiveAndNegative(providerPrompt, visual.getNegativePrompt()),
+                visual.getImageWidth(), visual.getImageHeight(), null), userId);
         if (!repository.findReferences(List.of(visualId)).isEmpty()
                 && !imageConfigs.supportsReferences(settings.provider(), settings.configSnapshot())) {
             throw new BusinessException(GenerationError.REFERENCES_UNSUPPORTED);
@@ -327,6 +353,22 @@ public class ProjectAssetService {
         }
     }
 
+    /** 删除前联合检查图片项自身及所有将其作为参考图的图片项，防止破坏已受理的生图任务。 */
+    private void requireIdleForDeletion(long projectId, long visualId) {
+        List<Long> referencingVisualIds = repository.findReferencingVisualIds(visualId);
+        List<Long> candidates = new ArrayList<>(1 + referencingVisualIds.size());
+        candidates.add(visualId);
+        candidates.addAll(referencingVisualIds);
+        List<Long> busyIds = repository.busyVisualIds(projectId, candidates);
+        if (busyIds.isEmpty()) {
+            return;
+        }
+        if (busyIds.contains(visualId)) {
+            throw new BusinessException(ProjectAssetError.GENERATING, HttpStatus.CONFLICT);
+        }
+        throw new BusinessException(ProjectAssetError.REFERENCE_IN_USE, HttpStatus.CONFLICT);
+    }
+
     private List<AssetVisualReference> referenceRows(long visualId, List<Long> ids, String actor) {
         List<AssetVisualReference> rows = new ArrayList<>(ids.size());
         for (int index = 0; index < ids.size(); index++) {
@@ -388,11 +430,11 @@ public class ProjectAssetService {
         asset.setUpdatedBy(CreativeActor.user(userId));
     }
 
-    /** 组合正向提示词与精炼负向约束，提交给下游生图模型。 */
-    private String positiveAndNegative(AssetVisual visual) {
-        return StringUtils.hasText(visual.getNegativePrompt())
-                ? visual.getPrompt() + ProjectAssetContracts.NEGATIVE_PROMPT_JOIN_PREFIX + visual.getNegativePrompt()
-                : visual.getPrompt();
+    /** 组合已清洗模块标签的正向提示词与精炼负向约束，提交给下游生图模型。 */
+    private String positiveAndNegative(String providerPrompt, String negativePrompt) {
+        return StringUtils.hasText(negativePrompt)
+                ? providerPrompt + ProjectAssetContracts.NEGATIVE_PROMPT_JOIN_PREFIX + negativePrompt.trim()
+                : providerPrompt;
     }
 
     private static String value(String text) { return text == null ? "" : text.trim(); }

@@ -14,6 +14,7 @@ public enum ProjectAssetError implements ResponseCode {
     EXTRACTION_NOT_SUBMITTED("CHAPTER_ASSETS_NOT_SUBMITTED", "模型未提交本章资产识别结果，可重新识别"),
     INVALID_MATCH("CHAPTER_ASSET_INVALID_MATCH", "已有资产名称不唯一或选择无效，请从项目目录指定对应类别的资产 ID"),
     GENERATING("PROJECT_ASSET_GENERATING", "这张图片已有生成任务，请等待完成后再操作"),
+    REFERENCE_IN_USE("PROJECT_ASSET_REFERENCE_IN_USE", "有其他图片的生成任务正在使用这张参考图，请等待完成后再删除"),
     NO_ARTIFACT("PROJECT_ASSET_NO_ARTIFACT", "请先生成图片");
 
     private final String code;

@@ -75,27 +75,21 @@ export function getPromptDraft(
   )
 }
 
-/** 提交提示词任务并按固定间隔轮询直至终态，支持 AbortSignal 取消与瞬时重试。 */
-async function submitAndPollPromptTask(
+/** 按固定间隔轮询提示词任务直至终态；若未传入初始快照会先立即拉取一次，实现退出重进秒级恢复。 */
+export async function pollPromptDraft(
   accessToken: string,
   projectId: string | number,
-  endpointPath: string,
-  payload: Record<string, unknown>,
+  runId: string,
   signal: AbortSignal,
+  initialDraft?: PromptDraftResult | null,
 ): Promise<PromptDraftResult> {
-  const requestId = globalThis.crypto.randomUUID()
-  let draft: PromptDraftResult = await authorizedRequest(accessToken, endpointPath, {
-    method: 'POST',
-    body: JSON.stringify({ ...payload, requestId }),
-    signal,
-  })
-  if (!draft?.runId) throw new Error('未收到提示词任务标识，请重试。')
-
+  let draft: PromptDraftResult = initialDraft
+    ?? await getPromptDraft(accessToken, projectId, runId, signal)
   let failures = 0
   while (!CREATIVE_TERMINAL_STATUSES.has(draft.status)) {
     await waitForDraft(signal)
     try {
-      draft = await getPromptDraft(accessToken, projectId, draft.runId, signal)
+      draft = await getPromptDraft(accessToken, projectId, runId, signal)
       failures = 0
     } catch (failure: any) {
       const temporary =
@@ -106,15 +100,43 @@ async function submitAndPollPromptTask(
   return draft
 }
 
+/** 提交提示词任务并按固定间隔轮询直至终态，支持提交即回调保存 runId 以实现无感续接。 */
+async function submitAndPollPromptTask(
+  accessToken: string,
+  projectId: string | number,
+  endpointPath: string,
+  payload: Record<string, unknown>,
+  signal: AbortSignal,
+  options?: {
+    abortSubmitOnCancel?: boolean
+    onSubmitted?: (draft: PromptDraftResult) => void
+  },
+): Promise<PromptDraftResult> {
+  const requestId = globalThis.crypto.randomUUID()
+  const draft: PromptDraftResult = await authorizedRequest(accessToken, endpointPath, {
+    method: 'POST',
+    body: JSON.stringify({ ...payload, requestId }),
+    signal: options?.abortSubmitOnCancel === false ? undefined : signal,
+  })
+  if (!draft?.runId) throw new Error('未收到提示词任务标识，请重试。')
+  options?.onSubmitted?.(draft)
+  signal.throwIfAborted()
+  return pollPromptDraft(accessToken, projectId, draft.runId, signal, draft)
+}
+
 /** Submit once, then read the result until it finishes or the editor leaves its scope. */
 export function generatePromptDraft(
   accessToken: string,
   projectId: string | number,
   request: Record<string, unknown>,
   signal: AbortSignal,
+  options?: { onSubmitted?: (draft: PromptDraftResult) => void },
 ): Promise<PromptDraftResult> {
   const path = `${projectEndpoint(projectId)}${DRAFT_ENDPOINT}`
-  return submitAndPollPromptTask(accessToken, projectId, path, request, signal)
+  return submitAndPollPromptTask(accessToken, projectId, path, request, signal, {
+    abortSubmitOnCancel: false,
+    onSubmitted: options?.onSubmitted,
+  })
 }
 
 /** 在英文主提示词与中文展示/编辑译文之间执行保真互译。 */

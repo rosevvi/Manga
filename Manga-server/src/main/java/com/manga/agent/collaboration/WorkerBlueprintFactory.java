@@ -6,7 +6,6 @@ import com.manga.agent.blueprint.AgentBlueprintFingerprintMaterial;
 import com.manga.agent.blueprint.AgentKernelKey;
 import com.manga.agent.blueprint.CapabilityManifest;
 import com.manga.agent.capability.CapabilityName;
-import com.manga.agent.capability.CapabilityRegistry;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.profile.AgentProfile;
 import com.manga.agent.profile.AgentProfileKey;
@@ -26,7 +25,7 @@ import java.util.Comparator;
 public class WorkerBlueprintFactory {
     private final AgentProfileSource profiles;
     private final AgentBlueprintCodec codec;
-    private final CapabilityRegistry capabilityRegistry;
+    private final CollaborationToolContract contracts;
 
     /** 在计划提交时编译并冻结独立的 Worker 执行规格。 */
     public AgentBlueprint freeze(AgentProfileKey key, AgentBlueprint parent) {
@@ -50,9 +49,7 @@ public class WorkerBlueprintFactory {
                 .filter(value -> CapabilityName.phaseTwoReadOnlyCapabilities().contains(value.name()))
                 .filter(value -> profile.allowedCapabilities().contains(value.name()))
                 .toList());
-        for (CapabilityName name : new CapabilityName[]{CapabilityName.READ_DELEGATED_RESULT, CapabilityName.SUBMIT_CREATIVE_STEP_RESULT}) {
-            capabilities.add(capabilityRegistry.publishedManifest(name));
-        }
+        capabilities.addAll(contracts.workerManifests());
         capabilities.sort(Comparator.comparing(value -> value.name().code()));
         AgentBlueprintFingerprintMaterial material = new AgentBlueprintFingerprintMaterial(profile.key(), profile.version(),
                 parent.model(), prompt, parent.stableVariables(), capabilities,

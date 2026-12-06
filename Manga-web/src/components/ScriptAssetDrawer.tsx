@@ -1,11 +1,13 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Copy, Image as ImageIcon, Plus, RotateCw, Star, UserRound, X } from 'lucide-react'
+import { Copy, Image as ImageIcon, Maximize2, Plus, RotateCw, Star, Trash2, UserRound, X } from 'lucide-react'
 import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { toast } from '@/stores/toastStore'
 import ChapterAssetImage from './ChapterAssetImage'
-import PromptDraftControl from './PromptDraftControl'
+import ImageLightboxDialog from './ImageLightboxDialog'
+import ModularVisualPromptEditor from './ModularVisualPromptEditor'
 import ScriptAssetReferencePicker from './ScriptAssetReferencePicker'
+import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import WorkspaceSelect from './WorkspaceSelect'
 import {
   CHAPTER_IMAGE_LIMITS,
@@ -17,8 +19,6 @@ import {
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
-import { cn } from '@/lib/utils'
 
 interface ImageModelOption {
   provider: string
@@ -51,6 +51,7 @@ interface ScriptAssetDrawerProps {
   onSave?: (assetId: number, visualId: number | null, payload: any) => Promise<any>
   onGenerate?: (visualId: number) => Promise<any>
   onBaseline?: (assetId: number, visualId: number) => Promise<void>
+  onDelete?: (assetId: number, visualId: number) => Promise<void>
   onClose?: (savedAssetId?: number | null, run?: any) => void
   readOnly?: boolean
 }
@@ -69,10 +70,12 @@ export default function ScriptAssetDrawer({
   onSave,
   onGenerate,
   onBaseline,
+  onDelete,
   onClose,
   readOnly = false,
 }: ScriptAssetDrawerProps) {
   const { i18n } = useTranslation()
+  const confirm = useWorkspaceConfirm()
   const locale = i18n.language
   const [ownerId, setOwnerId] = useState(asset.id)
   const [kind, setKind] = useState(image?.visualKind || group.types[0].value)
@@ -81,8 +84,6 @@ export default function ScriptAssetDrawer({
     label: image?.displayName || '',
     prompt: image?.prompt || '',
     promptZh: image?.promptZh || '',
-    negativePrompt: image?.negativePrompt || '',
-    negativePromptZh: image?.negativePromptZh || '',
     model: image?.provider
       ? modelKey({ provider: image.provider, configId: image.modelConfigId, model: image.modelName })
       : '',
@@ -90,6 +91,7 @@ export default function ScriptAssetDrawer({
     referenceVisualIds: image?.referenceVisualIds || [],
   }))
   const [selecting, setSelecting] = useState(false)
+  const [previewExpanded, setPreviewExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -121,7 +123,6 @@ export default function ScriptAssetDrawer({
     image: {
       visualKind: kind,
       prompt: draft.prompt,
-      negativePrompt: draft.negativePrompt,
       referenceVisualIds: draft.referenceVisualIds,
       width: imageWidth || undefined,
       height: imageHeight || undefined,
@@ -152,8 +153,8 @@ export default function ScriptAssetDrawer({
         displayName: draft.label,
         prompt: draft.prompt,
         promptZh: draft.promptZh,
-        negativePrompt: draft.negativePrompt,
-        negativePromptZh: draft.negativePromptZh,
+        negativePrompt: '',
+        negativePromptZh: '',
         provider: model?.provider ?? image?.provider ?? null,
         modelConfigId: model ? model.configId : image?.modelConfigId ?? null,
         modelName: model?.model ?? image?.modelName ?? null,
@@ -184,6 +185,35 @@ export default function ScriptAssetDrawer({
       const message = failure instanceof Error ? failure.message : String(failure)
       setError(message)
       toast.error(message, '设置基准图失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    if (!onDelete || !savedId || waiting) return
+    const targetName = draft.label.trim() || image?.label || types.find((type) => type.value === kind)?.label || '该图片'
+    const isPrimary = owner.primaryVisualId === savedId
+    const confirmed = await confirm({
+      title: '删除图片',
+      message: isPrimary
+        ? `「${targetName}」当前为该对象的基准图，删除后将清空基准图设置且无法恢复，确定删除吗？`
+        : `确定删除「${targetName}」吗？删除后无法恢复，已被分镜采用的画面不受影响。`,
+      confirmLabel: '确认删除',
+      danger: true,
+    })
+    if (!confirmed) return
+    setBusy(true)
+    setError('')
+    setStatus('')
+    try {
+      await onDelete(owner.id, savedId)
+      toast.success('图片已删除')
+      onClose?.(owner.id)
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(message)
+      toast.error(message, '删除图片失败')
     } finally {
       setBusy(false)
     }
@@ -236,9 +266,27 @@ export default function ScriptAssetDrawer({
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-[13px]">
             <figure className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0a0a0c]">
-              <div className="relative grid h-44 w-full place-items-center overflow-hidden sm:h-52">
+              <div className="group/preview relative grid h-44 w-full place-items-center overflow-hidden sm:h-52">
                 {image?.preview ? (
-                  <ChapterAssetImage preview={image.preview} alt={image.label} className="object-contain" />
+                  <>
+                    <button
+                      type="button"
+                      aria-label="放大查看图片"
+                      onClick={() => setPreviewExpanded(true)}
+                      className="relative h-full w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <ChapterAssetImage preview={image.preview} alt={image.label} className="object-contain" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="查看大图"
+                      title="查看大图"
+                      onClick={() => setPreviewExpanded(true)}
+                      className="absolute right-2.5 top-2.5 z-10 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/[0.16] bg-black/65 text-zinc-200 shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white/[0.35] hover:bg-black/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Maximize2 size={14} aria-hidden="true" />
+                    </button>
+                  </>
                 ) : (
                   <span className="inline-flex flex-col items-center gap-2 text-xs text-zinc-500">
                     <ImageIcon size={24} aria-hidden="true" />
@@ -291,47 +339,24 @@ export default function ScriptAssetDrawer({
               </AssetField>
             </div>
 
-            <PromptField
+            <ModularVisualPromptEditor
               key={`${promptScope}:prompt`}
               label="提示词"
               required
               value={draft.prompt}
               zhValue={draft.promptZh}
               limit={CHAPTER_IMAGE_LIMITS.prompt}
-              rows={5}
               accessToken={accessToken}
               projectId={projectId}
               request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT }}
               field={PROMPT_DRAFT_FIELD.IMAGE_PROMPT}
               visualKind={kind}
               visualId={savedId}
-              bilingual
               disabled={waiting}
               readOnly={readOnly}
               onChange={(prompt) => changeDraft({ prompt })}
               onChangeChinese={(promptZh) => changeDraft({ promptZh })}
               onChangeBilingual={(prompt, promptZh) => changeDraft({ prompt, promptZh })}
-            />
-
-            <PromptField
-              key={`${promptScope}:negative`}
-              label="负面提示词"
-              value={draft.negativePrompt}
-              zhValue={draft.negativePromptZh}
-              limit={CHAPTER_IMAGE_LIMITS.negativePrompt}
-              rows={3}
-              accessToken={accessToken}
-              projectId={projectId}
-              request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT }}
-              field={PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT}
-              visualKind={kind}
-              visualId={savedId}
-              bilingual
-              disabled={waiting}
-              readOnly={readOnly}
-              onChange={(negativePrompt) => changeDraft({ negativePrompt })}
-              onChangeChinese={(negativePromptZh) => changeDraft({ negativePromptZh })}
-              onChangeBilingual={(negativePrompt, negativePromptZh) => changeDraft({ negativePrompt, negativePromptZh })}
             />
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -441,6 +466,19 @@ export default function ScriptAssetDrawer({
                 </p>
               )}
               <div className="flex flex-wrap items-center justify-end gap-2">
+                {!creating && onDelete && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={waiting}
+                    onClick={() => { void remove() }}
+                    className="mr-auto text-zinc-400 hover:bg-red-500/12 hover:text-red-300"
+                  >
+                    <Trash2 size={13} />
+                    <span>删除图片</span>
+                  </Button>
+                )}
                 <Button variant="outline" size="sm" disabled={!draft.prompt.trim()} onClick={() => { void copy() }}>
                   <Copy size={13} />
                   <span>复制提示词</span>
@@ -483,6 +521,15 @@ export default function ScriptAssetDrawer({
           onConfirm={(referenceVisualIds) => changeDraft({ referenceVisualIds })}
         />
       )}
+
+      {previewExpanded && image?.preview?.src && (
+        <ImageLightboxDialog
+          src={image.preview.src}
+          title={`${owner.name} · ${draft.label || image.label}`}
+          subtitle={image.imageWidth && image.imageHeight ? `${image.imageWidth} × ${image.imageHeight}` : undefined}
+          onClose={() => setPreviewExpanded(false)}
+        />
+      )}
     </>
   )
 }
@@ -493,105 +540,5 @@ function AssetField({ label, children }: { label: string; children: ReactNode })
       <span className="block text-[11px] font-medium text-zinc-400">{label}</span>
       <div>{children}</div>
     </div>
-  )
-}
-
-function PromptField({
-  label,
-  value,
-  zhValue,
-  limit,
-  rows,
-  required,
-  disabled,
-  readOnly,
-  bilingual = false,
-  field,
-  visualKind,
-  visualId,
-  onChange,
-  onChangeChinese,
-  onChangeBilingual,
-  accessToken,
-  projectId,
-  request,
-}: {
-  label: string
-  value: string
-  zhValue?: string | null
-  limit: number
-  rows: number
-  required?: boolean
-  disabled?: boolean
-  readOnly?: boolean
-  bilingual?: boolean
-  field?: typeof PROMPT_DRAFT_FIELD[keyof typeof PROMPT_DRAFT_FIELD]
-  visualKind?: string
-  visualId?: number | null
-  onChange: (value: string) => void
-  onChangeChinese?: (value: string) => void
-  onChangeBilingual?: (englishValue: string, chineseValue: string) => void
-  accessToken: string
-  projectId: number | string
-  request: any
-}) {
-  const inputId = useId()
-
-  return (
-    <PromptDraftControl
-      accessToken={accessToken}
-      projectId={projectId}
-      request={request}
-      label={label}
-      value={value}
-      zhValue={zhValue}
-      disabled={disabled}
-      readOnly={readOnly}
-      bilingual={bilingual}
-      field={field}
-      visualKind={visualKind}
-      visualId={visualId}
-      onApply={onChange}
-      onApplyChinese={onChangeChinese}
-      onApplyBilingual={onChangeBilingual}
-    >
-      {(trigger: ReactNode, feedback: ReactNode, binding) => (
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {readOnly ? (
-              <span className="text-[11px] font-medium text-zinc-400">{label}</span>
-            ) : (
-              <label htmlFor={inputId} className="text-xs font-medium text-zinc-300">
-                {label}
-                {required && <span aria-hidden="true" className="text-red-400"> *</span>}
-              </label>
-            )}
-            {trigger}
-            {!readOnly && (
-              <small className="ml-auto text-[11px] tabular-nums text-zinc-500">
-                {binding.value.length} / {limit}
-              </small>
-            )}
-          </div>
-          {readOnly ? (
-            <p className="rounded-xl border border-white/[0.07] bg-[#16161a] px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap text-zinc-200">
-              {binding.value || '—'}
-            </p>
-          ) : (
-            <Textarea
-              id={inputId}
-              value={binding.value}
-              rows={rows}
-              maxLength={limit}
-              required={required}
-              disabled={disabled || binding.translating}
-              onChange={(event) => binding.onChange(event.target.value)}
-              className={cn('text-xs leading-relaxed')}
-            />
-          )}
-          {feedback}
-        </div>
-      )}
-    </PromptDraftControl>
   )
 }

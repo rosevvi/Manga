@@ -1,14 +1,21 @@
-import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Languages, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react'
 import {
   generatePromptDraft,
+  pollPromptDraft,
   PROMPT_LANGUAGE,
   type PromptDraftField,
   type PromptLanguage,
 } from '@/api/promptDraftApi'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { useBilingualPrompt } from './useBilingualPrompt'
+import {
+  buildPromptDraftResumeKey,
+  clearPendingPromptDraft,
+  getPendingPromptDraft,
+  savePendingPromptDraft,
+} from './pendingPromptDraftStore'
+import { useBilingualPrompt, type UseBilingualPromptOptions } from './useBilingualPrompt'
 
 const DRAFT_FAILED_MESSAGE = '生成失败，请重试。'
 
@@ -18,6 +25,7 @@ export interface BilingualRenderBinding {
   displayLang: PromptLanguage
   translating: boolean
   chineseDirty: boolean
+  baselineZh: string
 }
 
 interface PromptDraftControlProps {
@@ -41,6 +49,12 @@ interface PromptDraftControlProps {
   visualId?: number | null
   /** 已保存分镜镜头主键（用于首次翻译后后端自动回填表字段）。 */
   shotId?: number | null
+  /** 可选自定义“中文同步回英文”策略（如分模块提示词的局部回译）。 */
+  resolveSyncChineseToEnglish?: UseBilingualPromptOptions['resolveSyncChineseToEnglish']
+  /** 可选自定义中文脏状态说明文案。 */
+  dirtySummary?: (context: { baselineZh: string; currentZh: string }) => string | null
+  /** 可选显式续接键（未传时自动根据项目、字段与资产/镜头标识推导）。 */
+  resumeKey?: string | null
   onApply: (candidate: string) => void
   onApplyChinese?: (chineseValue: string) => void
   onApplyBilingual?: (englishValue: string, chineseValue: string) => void
@@ -63,6 +77,9 @@ export default function PromptDraftControl({
   visualKind,
   visualId,
   shotId,
+  resolveSyncChineseToEnglish,
+  dirtySummary,
+  resumeKey,
   onApply,
   onApplyChinese,
   onApplyBilingual,
@@ -70,7 +87,8 @@ export default function PromptDraftControl({
 }: PromptDraftControlProps) {
   const activeRequest = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
-  const [candidate, setCandidate] = useState<{ value: string; valueZh: string | null } | null>(null)
+  const [resuming, setResuming] = useState(false)
+  const [candidate, setCandidate] = useState<{ value: string; valueZh: string | null; runId?: string } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const resultId = useId()
@@ -79,6 +97,15 @@ export default function PromptDraftControl({
   const resolvedVisualKind: string | null | undefined = visualKind ?? request?.image?.visualKind
   const resolvedVisualId: number | null | undefined = visualId ?? request?.visualId
   const resolvedShotId: number | null | undefined = shotId ?? request?.shotId
+  const resolvedResumeKey = resumeKey !== undefined
+    ? resumeKey
+    : buildPromptDraftResumeKey({
+        projectId,
+        field: resolvedField,
+        visualId: resolvedVisualId,
+        shotId: resolvedShotId,
+        request,
+      })
   const bilingualEnabled = Boolean(bilingual && resolvedField)
 
   const bilingualState = useBilingualPrompt({
@@ -96,6 +123,7 @@ export default function PromptDraftControl({
     onApplyEnglish: onApply,
     onApplyChinese,
     onApplyBilingual,
+    resolveSyncChineseToEnglish,
   })
 
   const applyDraftPair = (englishValue: string, chineseValue: string | null) => {
@@ -111,23 +139,101 @@ export default function PromptDraftControl({
   }
 
   const actionLabel = `AI 生成${label}`
+  const hasRequest = Boolean(request)
   const unavailable = disabled || Boolean(unavailableReason)
   const requestSnapshot = request ? JSON.stringify(request) : ''
-  const latest = useRef({ value, requestSnapshot, unavailable, applyDraftPair })
-  latest.current = { value, requestSnapshot, unavailable, applyDraftPair }
+  const latest = useRef({ value, requestSnapshot, unavailable, applyDraftPair, label, resolvedResumeKey })
+  latest.current = { value, requestSnapshot, unavailable, applyDraftPair, label, resolvedResumeKey }
 
   useLayoutEffect(() => () => { activeRequest.current?.abort() }, [])
+
+  // 重新打开抽屉或刷新页面后，无感续接同一对象/字段尚未取走的提示词生成任务
+  useEffect(() => {
+    if (readOnly || !hasRequest || !resolvedResumeKey || !accessToken || !projectId) return
+    const pending = getPendingPromptDraft(resolvedResumeKey)
+    if (!pending || activeRequest.current) return
+
+    const controller = new AbortController()
+    activeRequest.current = controller
+    setBusy(true)
+    setResuming(true)
+    setError('')
+    setNotice('')
+
+    void (async () => {
+      try {
+        const draft = await pollPromptDraft(accessToken, projectId, pending.runId, controller.signal)
+        if (controller.signal.aborted) return
+        if (draft.status !== 'COMPLETED' || typeof draft.value !== 'string') {
+          clearPendingPromptDraft(resolvedResumeKey, pending.runId)
+          setError(draft.errorMessage || (draft.status === 'CANCELLED' ? '上次生成已取消。' : DRAFT_FAILED_MESSAGE))
+          return
+        }
+        const nextZh = typeof draft.valueZh === 'string' && draft.valueZh.trim() ? draft.valueZh.trim() : null
+        const current = latest.current
+        if (draft.value.trim() === current.value.trim()) {
+          clearPendingPromptDraft(resolvedResumeKey, pending.runId)
+          return
+        }
+        if (!current.value.trim() && !current.unavailable) {
+          current.applyDraftPair(draft.value, nextZh)
+          clearPendingPromptDraft(resolvedResumeKey, pending.runId)
+          setNotice(
+            nextZh
+              ? `已自动恢复上次生成的${current.label}（含中文译文，请记得保存）`
+              : `已自动恢复上次生成的${current.label}（请记得保存）`,
+          )
+        } else {
+          setCandidate({ value: draft.value, valueZh: nextZh, runId: pending.runId })
+          setNotice(`已恢复上次生成的${current.label}建议`)
+        }
+      } catch (failure: any) {
+        if (controller.signal.aborted) return
+        const status = failure?.status ?? 0
+        if (status === 400 || status === 403 || status === 404) {
+          clearPendingPromptDraft(resolvedResumeKey, pending.runId)
+        } else {
+          setError(failure instanceof Error ? failure.message : DRAFT_FAILED_MESSAGE)
+        }
+      } finally {
+        if (activeRequest.current === controller) {
+          activeRequest.current = null
+          if (!controller.signal.aborted) {
+            setBusy(false)
+            setResuming(false)
+          }
+        }
+      }
+    })()
+
+    return () => {
+      controller.abort()
+      if (activeRequest.current === controller) {
+        activeRequest.current = null
+        setBusy(false)
+        setResuming(false)
+      }
+    }
+  }, [readOnly, resolvedResumeKey, accessToken, projectId, hasRequest])
 
   const start = async (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
     if (activeRequest.current || unavailable || !request || bilingualState.translating) return
     const controller = new AbortController()
     activeRequest.current = controller
-    setBusy(true); setError(''); setCandidate(null); setNotice('')
+    const scopeResumeKey = resolvedResumeKey
+    let submittedRunId: string | null = null
+    setBusy(true); setResuming(false); setError(''); setCandidate(null); setNotice('')
     try {
-      const draft = await generatePromptDraft(accessToken, projectId, request, controller.signal)
+      const draft = await generatePromptDraft(accessToken, projectId, request, controller.signal, {
+        onSubmitted: (accepted) => {
+          submittedRunId = accepted.runId
+          savePendingPromptDraft(scopeResumeKey, accepted.runId)
+        },
+      })
       if (controller.signal.aborted) return
       if (draft.status !== 'COMPLETED' || typeof draft.value !== 'string') {
+        clearPendingPromptDraft(scopeResumeKey, submittedRunId ?? draft.runId)
         setError(draft.errorMessage || (draft.status === 'CANCELLED' ? '生成已取消。' : DRAFT_FAILED_MESSAGE))
         return
       }
@@ -135,18 +241,25 @@ export default function PromptDraftControl({
       const current = latest.current
       if (!value.trim() && current.value === value && current.requestSnapshot === requestSnapshot && !current.unavailable) {
         current.applyDraftPair(draft.value, nextZh)
+        clearPendingPromptDraft(scopeResumeKey, submittedRunId ?? draft.runId)
         setNotice(nextZh ? `已填入${label}（含中文译文）` : `已填入${label}`)
       } else {
-        setCandidate({ value: draft.value, valueZh: nextZh })
+        setCandidate({ value: draft.value, valueZh: nextZh, runId: submittedRunId ?? draft.runId })
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
+        if (submittedRunId) {
+          clearPendingPromptDraft(scopeResumeKey, submittedRunId)
+        }
         setError(failure instanceof Error ? failure.message : DRAFT_FAILED_MESSAGE)
       }
     } finally {
       if (activeRequest.current === controller) {
         activeRequest.current = null
-        if (!controller.signal.aborted) setBusy(false)
+        if (!controller.signal.aborted) {
+          setBusy(false)
+          setResuming(false)
+        }
       }
     }
   }
@@ -241,6 +354,10 @@ export default function PromptDraftControl({
       || (bilingualEnabled && bilingualState.displayLang === PROMPT_LANGUAGE.ZH),
   )
 
+  const customDirtySummary = bilingualState.chineseDirty && dirtySummary
+    ? dirtySummary({ baselineZh: bilingualState.baselineZh, currentZh: bilingualState.displayValue })
+    : null
+
   const feedback = hasFeedbackContent ? (
     <div id={resultId} className="space-y-1.5">
       {bilingualEnabled && bilingualState.displayLang === PROMPT_LANGUAGE.ZH && (
@@ -249,7 +366,7 @@ export default function PromptDraftControl({
             <Languages className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
             <span>
               {bilingualState.chineseDirty
-                ? '中文已修改，尚未同步到英文原稿'
+                ? (customDirtySummary || '中文已修改，尚未同步到英文原稿')
                 : '中文视图 · 实际生图保持英文原稿'}
             </span>
           </span>
@@ -288,11 +405,15 @@ export default function PromptDraftControl({
       {(busy || bilingualState.translating || candidate !== null || unavailableReason || notice) && (
         <span role="status" className="block text-[11px] text-zinc-400">
           {busy
-            ? (bilingualEnabled ? `正在生成${label}（英文 + 中文译文）…` : `正在生成${label}…`)
+            ? (resuming
+                ? `正在续接上次的${label}生成任务…`
+                : bilingualEnabled
+                  ? `正在生成${label}（英文 + 中文译文）…`
+                  : `正在生成${label}…`)
             : bilingualState.translating
               ? '正在保真互译提示词…'
               : candidate !== null
-                ? `${label}建议已生成`
+                ? (notice || `${label}建议已生成`)
                 : unavailableReason || notice}
         </span>
       )}
@@ -310,7 +431,15 @@ export default function PromptDraftControl({
             </div>
           )}
           <div className="flex items-center justify-end gap-2">
-            <Button variant="secondary" size="sm" disabled={disabled} onClick={() => setCandidate(null)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={disabled}
+              onClick={() => {
+                clearPendingPromptDraft(resolvedResumeKey, candidate.runId)
+                setCandidate(null)
+              }}
+            >
               忽略
             </Button>
             <Button
@@ -318,6 +447,7 @@ export default function PromptDraftControl({
               disabled={disabled}
               onClick={() => {
                 applyDraftPair(candidate.value, candidate.valueZh)
+                clearPendingPromptDraft(resolvedResumeKey, candidate.runId)
                 setCandidate(null)
                 setNotice(candidate.valueZh ? `已填入${label}（含中文译文）` : `已填入${label}`)
               }}
@@ -336,6 +466,7 @@ export default function PromptDraftControl({
     displayLang: bilingualState.displayLang,
     translating: bilingualState.translating,
     chineseDirty: bilingualState.chineseDirty,
+    baselineZh: bilingualState.baselineZh,
   }
 
   return <>{children(trigger, feedback, binding)}</>

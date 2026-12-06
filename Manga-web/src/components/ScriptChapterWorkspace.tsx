@@ -4,6 +4,7 @@ import { BookOpen, FileText, Plus } from 'lucide-react'
 import { createManualRun } from '@/api/creativeRunApi'
 import {
   createProjectAsset,
+  deleteAssetVisual,
   listProjectAssets,
   saveAssetVisual,
   setAssetPrimaryVisual,
@@ -144,6 +145,9 @@ export default function ScriptChapterWorkspace({
     await refresh()
   }
 
+  const removeVisual = (assetId: number, visualId: number) =>
+    deleteAssetVisual(accessToken, projectId, assetId, visualId)
+
   const hideContentOnMobile = mobileView !== 'content' ? 'hidden lg:flex' : 'flex'
   const hideAssetsOnMobile = mobileView !== 'assets' ? 'hidden lg:block' : 'block'
 
@@ -262,6 +266,7 @@ export default function ScriptChapterWorkspace({
           chapterId={chapter.id}
           onSave={(assetId, visualId, payload) => saveAssetVisual(accessToken, projectId, assetId, visualId, payload)}
           onBaseline={updatePrimary}
+          onDelete={removeVisual}
           onGenerate={startGeneration}
           onClose={(savedAssetId, run) => {
             setDetail(null)

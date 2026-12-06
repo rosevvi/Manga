@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.manga.agent.blueprint.CapabilityManifest;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeRuntimeMessages;
 import org.springframework.core.io.ClassPathResource;
@@ -58,6 +59,28 @@ public final class CapabilityContractSupport {
         JsonNode schema = parseSchema(objectMapper, schemaJson);
         return new CapabilityDescriptor(name, description, schema, sha256(schemaJson(objectMapper, schema)),
                 true, true, AgentPermissionPolicy.READ_ONLY, implementationVersion);
+    }
+
+    /** 读取当前发布的指纹。首次使用时可补写随包契约。 */
+    public static CapabilityManifest publishedManifest(CapabilityDescriptor descriptor, CapabilitySchemaStore store,
+            ObjectMapper mapper) {
+        CapabilityManifest implementation = CapabilityManifest.fromDescriptor(descriptor);
+        String fingerprint = store.activeFingerprint(implementation);
+        if (fingerprint == null) {
+            initializeSchema(descriptor, store, mapper, true);
+            fingerprint = store.activeFingerprint(implementation);
+        }
+        if (fingerprint == null) {
+            throw new IllegalArgumentException(
+                    CreativeRuntimeMessages.CAPABILITY_NOT_FOUND_TEMPLATE.formatted(descriptor.name().code()));
+        }
+        return implementation.withSchemaSha256(fingerprint);
+    }
+
+    /** 登记随包契约，保留 Redis 中已发布的版本。 */
+    static void initializeSchema(CapabilityDescriptor descriptor, CapabilitySchemaStore store, ObjectMapper mapper,
+            boolean active) {
+        store.initialize(CapabilityManifest.fromDescriptor(descriptor), schemaJson(mapper, descriptor.inputSchema()), active);
     }
 
     /** 解析资源或 Redis 中保存的 Schema。 */

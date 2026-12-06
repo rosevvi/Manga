@@ -96,6 +96,19 @@ public class ProjectAssetRepository {
     }
     public void insertVisual(AssetVisual visual) { visuals.insert(visual); }
     public void updateVisual(AssetVisual visual) { visuals.updateById(visual); }
+
+    /** 删除指定图片项记录。 */
+    public void deleteVisual(long visualId) { visuals.deleteById(visualId); }
+
+    /** 清空资产的基准图指针（仅当当前基准图匹配目标图片项时生效），避免 MyBatis-Plus 默认忽略 null 字段。 */
+    public int clearPrimaryVisual(long assetId, long primaryVisualId, String actor) {
+        return assets.update(null, Wrappers.<ProjectAsset>lambdaUpdate()
+                .eq(ProjectAsset::getId, assetId)
+                .eq(ProjectAsset::getPrimaryVisualId, primaryVisualId)
+                .set(ProjectAsset::getPrimaryVisualId, null)
+                .set(ProjectAsset::getUpdatedBy, actor));
+    }
+
     public void publishVisual(long visualId, long artifactId, String actor) {
         visuals.update(null, Wrappers.<AssetVisual>lambdaUpdate().eq(AssetVisual::getId, visualId)
                 .set(AssetVisual::getCurrentArtifactId, artifactId).set(AssetVisual::getUpdatedBy, actor));
@@ -134,10 +147,29 @@ public class ProjectAssetRepository {
                 .in(AssetVisualReference::getVisualId, visualIds).orderByAsc(AssetVisualReference::getDisplayOrder));
     }
 
+    /** 查询所有将指定图片项作为参考图的图片项主键，用于删除前联动检查未结束生图任务。 */
+    public List<Long> findReferencingVisualIds(long referenceVisualId) {
+        return references.selectList(Wrappers.<AssetVisualReference>lambdaQuery()
+                        .select(AssetVisualReference::getVisualId)
+                        .eq(AssetVisualReference::getReferenceVisualId, referenceVisualId))
+                .stream()
+                .map(AssetVisualReference::getVisualId)
+                .distinct()
+                .toList();
+    }
+
     /** 调用者持有图片项行锁，成组替换选择及顺序。 */
     public void replaceReferences(long visualId, List<AssetVisualReference> choices) {
         references.delete(Wrappers.<AssetVisualReference>lambdaQuery().eq(AssetVisualReference::getVisualId, visualId));
         if (!choices.isEmpty()) references.insert(choices);
+    }
+
+    /** 删除图片项自身引用及被其他图片项引用的全部参考关系。 */
+    public void deleteReferencesInvolving(long visualId) {
+        references.delete(Wrappers.<AssetVisualReference>lambdaQuery()
+                .eq(AssetVisualReference::getVisualId, visualId)
+                .or()
+                .eq(AssetVisualReference::getReferenceVisualId, visualId));
     }
 
     public List<CreativeArtifact> findArtifacts(Collection<Long> ids) {

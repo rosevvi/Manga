@@ -16,11 +16,12 @@ import org.springframework.stereotype.Component;
 public class SubmitCreativeStepResultCapability implements MangaAgentCapability {
     private final CreativeStepResultService results;
     private final ObjectMapper mapper;
+    private final CollaborationToolContract contracts;
 
     /** 返回与 Worker 冻结快照一致的协议。 */
     @Override
     public CapabilityDescriptor descriptor() {
-        return CollaborationToolContract.descriptor(mapper, CapabilityName.SUBMIT_CREATIVE_STEP_RESULT);
+        return contracts.descriptor(CapabilityName.SUBMIT_CREATIVE_STEP_RESULT);
     }
 
     /** 在可信上下文内执行，参数中没有用户、Run 或 owner 覆盖入口。 */

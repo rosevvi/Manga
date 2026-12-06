@@ -44,18 +44,20 @@ public final class PromptDraftRuntime {
             Prioritize explicit edits in the current shot form, keep no-dialogue or no-SFX settings when absent, and avoid referencing external form fields or adding meta commentary.
             """;
 
-    /** 英文转中文（阅读与审校预览）翻译指令。 */
+    /** 英文转中文（阅读与审校预览）翻译指令，支持整篇分模块保真互译与单模块片段局部互译。 */
     private static final String TRANSLATE_EN_TO_ZH_RULE = """
-            You are translating an AI image/video generation prompt from English into clear, accurate Simplified Chinese so the creator can inspect and refine every visual detail.
+            You are translating an AI image/video generation prompt (or a single modular prompt section) from English into clear, accurate Simplified Chinese so the creator can inspect and refine every visual detail.
             - Preserve EVERY concrete detail faithfully: shot/sheet mode, orthographic angle, pure white background (#FFFFFF), studio lighting, anatomy/facial details, hairstyle, layered costume pieces, fabric/material textures, color proportions, spatial depth, camera movement, and negative exclusions.
+            - Modular line fidelity: if sourceText contains multiple lines prefixed with [English Section] tags, preserve the EXACT same line order and count, translating each line prefix into its matching Chinese bracket tag 【中文模块名】 followed immediately by the translated section content (do NOT merge lines or drop sections). If sourceText is a single snippet WITHOUT any [Section] tag prefix, translate ONLY that snippet cleanly without inventing section tags.
             - Use crisp, natural Chinese visual-design terminology (e.g., 正交三视图、纯白无影底 #FFFFFF、棚拍平光、工笔线稿、赛璐璐厚涂、空镜无人).
             - Output ONLY the translated Chinese text inside {"value":"..."} with no explanations, no prefixes, and no Markdown.
             """;
 
-    /** 中文转英文（回译为主提示词）翻译指令。 */
+    /** 中文转英文（回译为主提示词）翻译指令，支持整篇分模块保真回译与单模块片段局部回译。 */
     private static final String TRANSLATE_ZH_TO_EN_RULE = """
-            You are translating a creator's Chinese prompt edits back into a production-ready PURE ENGLISH AI image/video generation prompt.
+            You are translating a creator's Chinese prompt edits (or a single modular prompt section) back into a production-ready PURE ENGLISH AI image/video generation prompt.
             - Preserve ALL visual requirements, edits, and technical sheet specifications with industrial prompt-engineering precision (e.g., "pure solid seamless white background (#FFFFFF)", "0-degree orthographic front view", "flat even shadowless studio lighting", "strictly empty scene with zero people").
+            - Modular line fidelity: if sourceText contains multiple lines prefixed with 【中文模块名】 tags, preserve the EXACT same line order and count, translating each line prefix back into its matching English bracket tag [English Section] followed immediately by a space and the translated content (do NOT merge lines or drop sections). If sourceText is a single snippet WITHOUT any 【模块】 tag prefix, output ONLY the pure English prose for that snippet without inventing section tags.
             - Translate literary/abstract Chinese phrases into objective, camera-visible English visual descriptions without adding conflicting details.
             - Output ONLY pure English inside {"value":"..."} with no Chinese characters (except verbatim quoted dialogue in VIDEO_PROMPT if explicitly present), no explanations, and no Markdown.
             """;
@@ -143,8 +145,11 @@ public final class PromptDraftRuntime {
         String taskRule = generationTaskRule(context);
         boolean bilingualEnglish = field.getDefaultLanguage().isEnglish();
         String languageRule = bilingualEnglish
-                ? "Output Language Requirement: \"value\" MUST be written in PURE ENGLISH (convert any Chinese names, descriptions, chapter excerpts, or user instructions into objective, camera-visible English visual descriptions with zero Chinese characters). ALSO include \"%s\" containing an accurate, natural Simplified Chinese translation of \"value\" so the creator can inspect it immediately without an extra translation call."
-                        .formatted(PromptDraftConstants.JSON_ZH_FIELD)
+                ? (field == Field.IMAGE_PROMPT
+                    ? "Output Language Requirement: \"value\" MUST be written in PURE ENGLISH following the exact single-line [Section] modular structure above (zero Chinese characters). ALSO include \"%s\" containing an accurate, natural Simplified Chinese translation mirroring the EXACT same modular line order using the matching 【中文模块名】 prefixes so the creator can edit any module immediately without an extra translation call."
+                            .formatted(PromptDraftConstants.JSON_ZH_FIELD)
+                    : "Output Language Requirement: \"value\" MUST be written in PURE ENGLISH (convert any Chinese names, descriptions, chapter excerpts, or user instructions into objective, camera-visible English visual descriptions with zero Chinese characters). ALSO include \"%s\" containing an accurate, natural Simplified Chinese translation of \"value\" so the creator can inspect it immediately without an extra translation call."
+                            .formatted(PromptDraftConstants.JSON_ZH_FIELD))
                 : "输出语言要求：value 必须使用自然、简洁的中文。";
         String formatRule = bilingualEnglish
                 ? "Return ONLY a single JSON object in the exact format {\"%s\":\"pure English prompt\",\"%s\":\"faithful Simplified Chinese translation\"} with no Markdown fences, no commentary, and no extra keys."

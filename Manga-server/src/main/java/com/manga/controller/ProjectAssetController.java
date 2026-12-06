@@ -95,6 +95,15 @@ public class ProjectAssetController {
         return ApiResponse.success(null);
     }
 
+    /** 删除指定资产下未处于生成中的图片项。 */
+    @DeleteMapping("/assets/{assetId}/visuals/{visualId}")
+    public ApiResponse<Void> deleteVisual(@PathVariable @Positive long projectId, @PathVariable @Positive long assetId,
+            @PathVariable @Positive long visualId) {
+        assets.deleteVisual(projectId, assetId, visualId, userId());
+        log.info("Project asset visual deleted projectId={} assetId={} visualId={}", projectId, assetId, visualId);
+        return ApiResponse.success(null);
+    }
+
     /** 读取镜头当前参考图及采用检查信息。 */
     @GetMapping("/storyboard-shots/{shotId}/asset-image")
     public ApiResponse<StoryboardImageSnapshot> shotImage(@PathVariable @Positive long projectId, @PathVariable @Positive long shotId) {
