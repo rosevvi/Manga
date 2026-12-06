@@ -6,8 +6,10 @@ import lombok.RequiredArgsConstructor;
 
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 按 {@link AssetVisualKind} 维护全部 9 类资产图片的工业级分模块纯英文提示词规范模板，
@@ -24,7 +26,7 @@ public enum VisualPromptTemplate {
             "2:3 or 3:4 full-body portrait",
             """
             [TARGET ARTIFACT: Character Front Design Reference Sheet — Pure White Background Source of Truth]
-            Write a production-ready PURE ENGLISH image generation prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            Write a production-ready PURE ENGLISH image generation prompt using all 9 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
             [Framing & View] (zh: 【视图与构图】) Begin with "Official anime/illustration character design reference sheet, full-body front view, 0-degree orthographic eye-level projection, zero wide-angle distortion". Place the single character strictly centered, complete head-to-toe uncropped with ~8% clean margin above head and below feet.
             [Art Style] (zh: 【画风与渲染】) Apply the project's art style linework, brushwork, shading, and material rendering ONLY; explicitly strip any environment/scenery, depth-of-field blur, film vignette, or heavy dramatic shadows from the style description.
             [Body & Proportions] (zh: 【身份与身材】) Specify gender, visual age, body build, head-to-body ratio (e.g., slender 7.5-head proportions, narrow or broad shoulders), and upright silhouette — do NOT repeat clothing details here.
@@ -38,7 +40,12 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated phrases, no prose) for a pure-white-background front character sheet:
             Exclude complex background, gray or gradient backdrop, cast shadows, dramatic dark lighting, perspective distortion, cropped head or feet, dynamic action pose, multiple characters, text annotations, labels, color swatches, borders, watermarks, extra limbs, malformed hands or fingers. Never contradict any explicitly requested scar, accessory, or costume feature.
-            """
+            """,
+            List.of(
+                    new SectionTag("Face & Expression", "样貌与神态"),
+                    new SectionTag("Hair & Headwear", "发型与发饰"),
+                    new SectionTag("Costume & Accessories", "服饰与配饰")
+            )
     ),
 
     /** 角色正侧面全身设定图（纯白无影底，强绑定正面基准图身份与服装结构）。 */
@@ -48,7 +55,7 @@ public enum VisualPromptTemplate {
             "2:3 or 3:4 full-body portrait",
             """
             [TARGET ARTIFACT: Character 90-Degree Side Profile Reference Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            Write a production-ready PURE ENGLISH prompt using all 9 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
             [Framing & View] (zh: 【视图与构图】) Begin with "Official character design reference sheet, full-body 90-degree side profile view, strict orthographic projection, zero perspective distortion". Explicitly enforce strict identity, height, silhouette, and outfit consistency with the reference/anchor visual; full head-to-toe uncropped centered figure facing right (or left) with clean top/bottom margins.
             [Art Style] (zh: 【画风与渲染】) Match the exact lineweight, brushwork, shading, and texture language of the project art style and anchor visual while stripping scenery, DOF blur, and moody lighting.
             [Body & Proportions] (zh: 【身份与身材】) Preserve identical gender, visual age, build, head-to-body ratio, neck/shoulder posture, and upright side silhouette from the anchor visual.
@@ -62,7 +69,12 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a side-profile white-background sheet:
             Exclude three-quarter view, front view, inconsistent face or outfit, changed hair or colors, complex background, gray or gradient backdrop, heavy shadows, cropped head or feet, multiple figures, dynamic running pose, text labels, watermarks, borders, extra limbs, malformed hands.
-            """
+            """,
+            List.of(
+                    new SectionTag("Face & Profile", "侧面轮廓与神态"),
+                    new SectionTag("Hair & Headwear", "发型与发饰"),
+                    new SectionTag("Costume & Accessories", "服饰与配饰")
+            )
     ),
 
     /** 角色正背面全身设定图（纯白无影底，强绑定正面基准图后背结构与发饰）。 */
@@ -72,7 +84,7 @@ public enum VisualPromptTemplate {
             "2:3 or 3:4 full-body portrait",
             """
             [TARGET ARTIFACT: Character 180-Degree Back View Reference Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt using EXACTLY these 8 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            Write a production-ready PURE ENGLISH prompt using all 8 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
             [Framing & View] (zh: 【视图与构图】) Begin with "Official character design reference sheet, full-body 180-degree back view, strict orthographic projection, zero perspective distortion". Explicitly enforce strict consistency with the reference/anchor visual; character faces completely away from camera, full head-to-toe uncropped centered with clean margins.
             [Art Style] (zh: 【画风与渲染】) Match exact linework, shading, and material rendering of the project art style and anchor visual with scenery and atmospheric shadows stripped.
             [Body & Proportions] (zh: 【身份与身材】) Preserve identical height, slender/broad shoulder ratio, waist silhouette, and head-to-body proportions matching the front view.
@@ -85,7 +97,11 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a back-view white-background sheet:
             Exclude looking back over shoulder, front or side face visible, inconsistent costume or colors, complex background, gray or gradient backdrop, cast shadows, cropped head or feet, multiple figures, text annotations, borders, watermarks, anatomical errors.
-            """
+            """,
+            List.of(
+                    new SectionTag("Hair & Headwear", "后脑发型与发饰"),
+                    new SectionTag("Costume & Accessories", "后背服饰与配饰")
+            )
     ),
 
     /** 角色横版正/侧/背三视图设定表（纯白无影底，严格等高对齐）。 */
@@ -95,7 +111,7 @@ public enum VisualPromptTemplate {
             "16:9 or 3:2 widescreen horizontal turnaround sheet",
             """
             [TARGET ARTIFACT: 3-View Character Turnaround Model Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            Write a production-ready PURE ENGLISH prompt using all 9 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
             [Framing & View] (zh: 【三视图布局】) Begin with "Official production-grade character turnaround model sheet, orthographic reference sheet on a wide horizontal canvas". Display three separate full-body views of the EXACT SAME character arranged evenly side-by-side from left to right: leftmost 0-degree front view, center 90-degree side profile view, rightmost 180-degree back view, with strict head-height alignment, identical foot baseline, generous even spacing, zero overlap, and uncropped framing.
             [Art Style] (zh: 【画风与渲染】) Apply the project's art style linework, shading, and material rendering ONLY; strip environment backgrounds, shallow depth of field, and heavy dramatic shadows.
             [Body & Proportions] (zh: 【身份与身材】) Specify identical gender, visual age, body build, head-to-body ratio, and upright silhouette locked across all three views.
@@ -109,7 +125,12 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a 3-view turnaround sheet:
             Exclude inconsistent character design across views, mismatched heights or misaligned baselines, overlapping figures, fewer or more than three views, missing back or side view, complex background, gray or gradient backdrop, dramatic shadows, panel dividers, borders, English or Chinese text labels, color palettes, watermarks, cropped heads or feet, extra limbs, malformed hands.
-            """
+            """,
+            List.of(
+                    new SectionTag("Face & Expression", "样貌与神态"),
+                    new SectionTag("Hair & Headwear", "发型与发饰"),
+                    new SectionTag("Costume & Accessories", "服饰与配饰")
+            )
     ),
 
     /** 角色多宫格表情设定集（纯白无影底，锁定同一角色身份）。 */
@@ -119,7 +140,7 @@ public enum VisualPromptTemplate {
             "16:9 or 3:2 widescreen expression grid",
             """
             [TARGET ARTIFACT: Character Facial Expression Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt using EXACTLY these 7 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            Write a production-ready PURE ENGLISH prompt using all 7 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
             [Framing & View] (zh: 【六宫格布局】) Begin with "Official anime/illustration character facial expression reference sheet on a clean horizontal pure white canvas". Arrange 6 distinct head-and-shoulders portraits in an even, uncluttered 2-row by 3-column grid with consistent scale, head size, and clean white spacing between portraits (no heavy panel boxes).
             [Art Style] (zh: 【画风与渲染】) Match the project art style's linework, eye rendering, and shading cleanly without background scenes or dark lighting distortion.
             [Face & Identity] (zh: 【样貌与身份】) Lock the exact same character across all 6 portraits matching anchor/reference visual: identical facial bone structure, skin tone, eye shape, iris color, brows, nose, lips, and any scars/marks/veil.
@@ -131,7 +152,11 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for an expression sheet:
             Exclude inconsistent identity or hairstyle across panels, changed eye color or outfit collar, full-body figures, overlapping heads, complex backgrounds, dark dramatic shadows, heavy panel borders, text labels, emotion captions, speech bubbles, watermarks, distorted facial anatomy.
-            """
+            """,
+            List.of(
+                    new SectionTag("Hair & Headwear", "发型与发饰"),
+                    new SectionTag("Collar & Accessories", "领口与配饰")
+            )
     ),
 
     /** 角色状态变体图（战损/换装/施法/变身等，纯白无影底，锁定基础身份）。 */
@@ -141,7 +166,7 @@ public enum VisualPromptTemplate {
             "2:3 or 3:4 full-body portrait",
             """
             [TARGET ARTIFACT: Character State Variant Design Sheet — Pure White Background]
-            Write a production-ready PURE ENGLISH prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            Write a production-ready PURE ENGLISH prompt using all 9 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
             [Framing & View] (zh: 【视图与构图】) Begin with "Official character design state-variant reference sheet, full-body view, clear studio projection". Full head-to-toe centered uncropped figure with clean top/bottom margins, locking unmistakable identity continuity with the reference/anchor visual.
             [Art Style] (zh: 【画风与渲染】) Preserve the project art style's linework, shading, and texture rendering while stripping scene environments and depth-of-field blur.
             [Body & Proportions] (zh: 【身份与身材】) Lock identical gender, visual age, body build, head-to-body proportions, and core silhouette from the anchor visual.
@@ -155,7 +180,12 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a state-variant sheet:
             Exclude changed face or unrecognizable character identity, complex scene background, dark or gradient backdrop, excessive obscuring smoke or particle clutter, cropped head or feet, multiple characters, text labels, borders, watermarks, extra limbs, malformed hands.
-            """
+            """,
+            List.of(
+                    new SectionTag("Face & Expression", "样貌与神态"),
+                    new SectionTag("Hair & Headwear", "发型与发饰"),
+                    new SectionTag("Costume & Accessories", "服饰与配饰")
+            )
     ),
 
     /** 角色实景定妆场景图（完整环境与影视光影融合）。 */
@@ -165,7 +195,7 @@ public enum VisualPromptTemplate {
             "16:9 widescreen cinematic frame",
             """
             [TARGET ARTIFACT: Character In-Context Environmental Concept Frame — Full Cinematic Scene]
-            Write a production-ready PURE ENGLISH prompt using EXACTLY these 9 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
+            Write a production-ready PURE ENGLISH prompt using all 9 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
             [Framing & View] (zh: 【镜头构图】) Begin with "Cinematic anime/film concept keyframe, medium-full or wide environmental character shot". Specify camera angle, lens perspective, rule-of-thirds composition, and foreground/midground/background depth.
             [Art Style] (zh: 【画风与渲染】) Apply the COMPLETE project art style (brushwork, linework, color grading, atmospheric perspective, filmic depth of field, and texture rendering).
             [Body & Proportions] (zh: 【身份与身材】) Lock the character's exact visual age, build, height proportions, and silhouette from the asset profile and anchor visual.
@@ -179,7 +209,12 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for an in-context character scene:
             Exclude plain white studio backdrop, stiff turnaround A-pose, inconsistent character face or costume, flat unlit compositing, split panels, comic borders, speech bubbles, text, subtitles, watermarks, anatomical distortion, malformed hands.
-            """
+            """,
+            List.of(
+                    new SectionTag("Face & Expression", "样貌与神态"),
+                    new SectionTag("Hair & Headwear", "发型与发饰"),
+                    new SectionTag("Costume & Accessories", "服饰与配饰")
+            )
     ),
 
     /** 场景设定图（严格纯空镜、严禁人物、三层空间纵深与光影）。 */
@@ -201,7 +236,8 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for an empty environment concept sheet:
             Exclude any people, characters, human figures, pedestrians, crowds, human silhouettes, animals distracting from architecture, readable garbled text or signage, split panels, comic frames, speech bubbles, lens flare overexposure, UI overlays, watermarks.
-            """
+            """,
+            List.of()
     ),
 
     /** 道具工业级多角度概念设定表（纯白无影底，含正/侧/背及微距细节拆解，严禁出现人手）。 */
@@ -222,8 +258,17 @@ public enum VisualPromptTemplate {
             """
             Write a concise PURE ENGLISH negative constraint list (comma-separated) for a prop concept sheet:
             Exclude human hands, fingers holding object, characters, table or environment scenery, complex background, gray or gradient backdrop, heavy floor shadows, inconsistent prop shape across views, cheap glossy plastic texture, text labels, dimension arrows, callout numbers, borders, watermarks.
-            """
+            """,
+            List.of()
     );
+
+    /** 单个分模块提示词的中英文标签对。 */
+    public record SectionTag(String enTag, String zhTag) {
+        /** 格式化为指令中引用的双语模块标识。 */
+        public String formattedPair() {
+            return "[%s] (【%s】)".formatted(enTag, zhTag);
+        }
+    }
 
     /** 按 {@link AssetVisualKind} 建立的不可变 O(1) 模板索引。 */
     private static final Map<AssetVisualKind, VisualPromptTemplate> INDEX_BY_KIND = buildIndex();
@@ -242,6 +287,16 @@ public enum VisualPromptTemplate {
 
     /** 负向英文约束提示词起草规则。 */
     private final String negativePromptRule;
+
+    /** 非人形/真身形态覆盖时允许省略的人体专属模块白名单，其余模块必须保持固定顺序输出。 */
+    private final List<SectionTag> optionalNonHumanSections;
+
+    /** 返回供提示词指令引用的非人形可省略模块双语列表，空列表返回空串。 */
+    public String formatOptionalNonHumanSections() {
+        return optionalNonHumanSections.stream()
+                .map(SectionTag::formattedPair)
+                .collect(Collectors.joining(", "));
+    }
 
     /**
      * 按资产图片类型获取对应的专项英文提示词模板。

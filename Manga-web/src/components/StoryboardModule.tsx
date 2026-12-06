@@ -1030,13 +1030,14 @@ function ShotDetailsFields({
                 ? (en, zh) => onChangePatch({ videoPrompt: en, videoPromptZh: zh })
                 : undefined}
             >
-              {(trigger: ReactNode, feedback: ReactNode, binding) => (
+              {(trigger: ReactNode, feedback: ReactNode, binding, instructionBar: ReactNode) => (
                 <div className="space-y-1.5">
                   <dt className="flex items-center gap-2 text-xs font-medium text-zinc-400">
                     <Icon size={14} aria-hidden="true" />
                     <span>{label}</span>
                     {trigger}
                   </dt>
+                  {instructionBar && <dd>{instructionBar}</dd>}
                   <dd>
                     {editing ? (
                       <Textarea

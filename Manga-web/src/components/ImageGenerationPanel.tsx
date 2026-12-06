@@ -213,7 +213,7 @@ export default function ImageGenerationPanel({
             field={video ? PROMPT_DRAFT_FIELD.VIDEO_PROMPT : PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT}
             onApply={(candidate) => setLocalPrompt(candidate)}
           >
-            {(trigger, feedback, binding) => (
+            {(trigger, feedback, binding, instructionBar) => (
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2">
                   <Label>提示词</Label>
@@ -222,6 +222,7 @@ export default function ImageGenerationPanel({
                     {binding.value.length} / {IMAGE_PROMPT_MAX_LENGTH}
                   </small>
                 </div>
+                {instructionBar}
                 <Textarea
                   required
                   rows={4}

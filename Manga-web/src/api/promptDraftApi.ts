@@ -21,6 +21,9 @@ export const PROMPT_LANGUAGE = Object.freeze({
   ZH: 'ZH',
 } as const)
 
+/** 用户在表单中附加给 AI 提示词设计师的引导关键词最大长度，与后端 PromptDraftConstants 一致。 */
+export const PROMPT_USER_INSTRUCTION_MAX_LENGTH = 1000
+
 export type PromptLanguage = (typeof PROMPT_LANGUAGE)[keyof typeof PROMPT_LANGUAGE]
 
 export interface PromptDraftResult {

@@ -172,7 +172,7 @@ export default function ModularVisualPromptEditor({
       onApplyChinese={onChangeChinese}
       onApplyBilingual={onChangeBilingual}
     >
-      {(trigger, feedback, binding) => (
+      {(trigger, feedback, binding, instructionBar) => (
         <ModularPromptBody
           label={label}
           required={required}
@@ -183,6 +183,7 @@ export default function ModularVisualPromptEditor({
           trigger={trigger}
           feedback={feedback}
           binding={binding}
+          instructionBar={instructionBar}
         />
       )}
     </PromptDraftControl>
@@ -199,6 +200,7 @@ interface ModularPromptBodyProps {
   trigger: ReactNode
   feedback: ReactNode
   binding: BilingualRenderBinding
+  instructionBar: ReactNode
 }
 
 function ModularPromptBody({
@@ -211,6 +213,7 @@ function ModularPromptBody({
   trigger,
   feedback,
   binding,
+  instructionBar,
 }: ModularPromptBodyProps) {
   const rawInputId = useId()
   const [userMode, setUserMode] = useState<UserModeChoice>('auto')
@@ -366,6 +369,7 @@ function ModularPromptBody({
         </div>
       </div>
 
+      {instructionBar}
       {feedback}
 
       {effectiveMode === 'raw' ? (

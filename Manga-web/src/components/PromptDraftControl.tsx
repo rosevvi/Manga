@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { Languages, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react'
+import { Languages, LoaderCircle, RefreshCw, Sparkles, Tag, X } from 'lucide-react'
 import {
   generatePromptDraft,
   pollPromptDraft,
   PROMPT_LANGUAGE,
+  PROMPT_USER_INSTRUCTION_MAX_LENGTH,
   type PromptDraftField,
   type PromptLanguage,
 } from '@/api/promptDraftApi'
@@ -15,6 +16,12 @@ import {
   getPendingPromptDraft,
   savePendingPromptDraft,
 } from './pendingPromptDraftStore'
+import {
+  buildPromptDraftPayload,
+  resolvePromptInstructionMode,
+  resolvePromptInstructionPlaceholder,
+  type PromptInstructionMode,
+} from './promptDraftInstruction'
 import { useBilingualPrompt, type UseBilingualPromptOptions } from './useBilingualPrompt'
 
 const DRAFT_FAILED_MESSAGE = '生成失败，请重试。'
@@ -55,10 +62,19 @@ interface PromptDraftControlProps {
   dirtySummary?: (context: { baselineZh: string; currentZh: string }) => string | null
   /** 可选显式续接键（未传时自动根据项目、字段与资产/镜头标识推导）。 */
   resumeKey?: string | null
+  /** AI 引导关键词输入框展示策略：inline 默认常驻窄单行，collapsible 折叠按需展开，off 隐藏。 */
+  instructionMode?: PromptInstructionMode
+  /** 自定义 AI 引导关键词输入框占位文案。 */
+  instructionPlaceholder?: string
   onApply: (candidate: string) => void
   onApplyChinese?: (chineseValue: string) => void
   onApplyBilingual?: (englishValue: string, chineseValue: string) => void
-  children: (trigger: ReactNode, feedback: ReactNode, binding: BilingualRenderBinding) => ReactNode
+  children: (
+    trigger: ReactNode,
+    feedback: ReactNode,
+    binding: BilingualRenderBinding,
+    instructionBar: ReactNode,
+  ) => ReactNode
 }
 
 /** 独立字段 AI 提示词草稿与双语持久化（方案 A）切换控件，保留生成期间用户的手动输入。 */
@@ -80,17 +96,22 @@ export default function PromptDraftControl({
   resolveSyncChineseToEnglish,
   dirtySummary,
   resumeKey,
+  instructionMode,
+  instructionPlaceholder,
   onApply,
   onApplyChinese,
   onApplyBilingual,
   children,
 }: PromptDraftControlProps) {
   const activeRequest = useRef<AbortController | null>(null)
+  const instructionInputRef = useRef<HTMLInputElement | null>(null)
   const [busy, setBusy] = useState(false)
   const [resuming, setResuming] = useState(false)
   const [candidate, setCandidate] = useState<{ value: string; valueZh: string | null; runId?: string } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [userInstruction, setUserInstruction] = useState('')
+  const [instructionExpanded, setInstructionExpanded] = useState(false)
   const resultId = useId()
 
   const resolvedField: PromptDraftField | undefined = field ?? request?.field
@@ -141,9 +162,26 @@ export default function PromptDraftControl({
   const actionLabel = `AI 生成${label}`
   const hasRequest = Boolean(request)
   const unavailable = disabled || Boolean(unavailableReason)
-  const requestSnapshot = request ? JSON.stringify(request) : ''
+  const resolvedInstructionMode = resolvePromptInstructionMode(resolvedField, instructionMode)
+  const resolvedPlaceholder = resolvePromptInstructionPlaceholder(
+    resolvedField,
+    resolvedVisualKind,
+    instructionPlaceholder,
+  )
+  const trimmedInstruction = userInstruction.trim()
+  const effectiveRequest = request ? buildPromptDraftPayload(request, userInstruction) : null
+  const requestSnapshot = effectiveRequest ? JSON.stringify(effectiveRequest) : ''
   const latest = useRef({ value, requestSnapshot, unavailable, applyDraftPair, label, resolvedResumeKey })
   latest.current = { value, requestSnapshot, unavailable, applyDraftPair, label, resolvedResumeKey }
+
+  const previousScopeRef = useRef(resolvedResumeKey)
+  useEffect(() => {
+    if (previousScopeRef.current !== resolvedResumeKey) {
+      previousScopeRef.current = resolvedResumeKey
+      setUserInstruction('')
+      setInstructionExpanded(false)
+    }
+  }, [resolvedResumeKey])
 
   useLayoutEffect(() => () => { activeRequest.current?.abort() }, [])
 
@@ -216,16 +254,16 @@ export default function PromptDraftControl({
     }
   }, [readOnly, resolvedResumeKey, accessToken, projectId, hasRequest])
 
-  const start = async (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation()
-    if (activeRequest.current || unavailable || !request || bilingualState.translating) return
+  const start = async (event?: MouseEvent<HTMLButtonElement>) => {
+    event?.stopPropagation()
+    if (activeRequest.current || unavailable || !effectiveRequest || bilingualState.translating) return
     const controller = new AbortController()
     activeRequest.current = controller
     const scopeResumeKey = resolvedResumeKey
     let submittedRunId: string | null = null
     setBusy(true); setResuming(false); setError(''); setCandidate(null); setNotice('')
     try {
-      const draft = await generatePromptDraft(accessToken, projectId, request, controller.signal, {
+      const draft = await generatePromptDraft(accessToken, projectId, effectiveRequest, controller.signal, {
         onSubmitted: (accepted) => {
           submittedRunId = accepted.runId
           savePendingPromptDraft(scopeResumeKey, accepted.runId)
@@ -264,18 +302,66 @@ export default function PromptDraftControl({
     }
   }
 
+  const inputDisabled = disabled || busy || bilingualState.translating || !accessToken || !projectId
+  const aiDisabled = unavailable || inputDisabled
+
   const aiButton = !readOnly && request ? (
     <button
       type="button"
       aria-label={actionLabel}
-      title={busy ? '生成中…' : unavailableReason || actionLabel}
+      title={busy ? '生成中…' : unavailableReason || (trimmedInstruction ? `按引导关键词生成${label}` : actionLabel)}
       aria-busy={busy}
       aria-describedby={resultId}
-      disabled={unavailable || busy || bilingualState.translating || !accessToken || !projectId}
+      disabled={aiDisabled}
       onClick={(event) => { void start(event) }}
-      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-white/[0.1] bg-white/[0.05] text-zinc-200 transition-colors hover:border-white/[0.24] hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+      className={cn(
+        'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border transition-colors hover:border-white/[0.24] hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-40',
+        trimmedInstruction
+          ? 'border-white/[0.24] bg-white/[0.1] text-white'
+          : 'border-white/[0.1] bg-white/[0.05] text-zinc-200',
+      )}
     >
       {busy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
+    </button>
+  ) : null
+
+  const instructionToggle = !readOnly && request && resolvedInstructionMode === 'collapsible' ? (
+    <button
+      type="button"
+      aria-label={instructionExpanded ? `收起${label}引导关键词` : `补充${label}引导关键词`}
+      aria-expanded={instructionExpanded}
+      title={
+        trimmedInstruction && !instructionExpanded
+          ? `已填引导词：${trimmedInstruction}（点击展开编辑）`
+          : instructionExpanded
+            ? '收起 AI 引导关键词'
+            : '补充 AI 引导关键词'
+      }
+      disabled={inputDisabled}
+      onClick={(event) => {
+        event.stopPropagation()
+        setInstructionExpanded((prev) => {
+          const next = !prev
+          if (next) {
+            window.requestAnimationFrame(() => instructionInputRef.current?.focus())
+          }
+          return next
+        })
+      }}
+      className={cn(
+        'relative inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border transition-colors hover:border-white/[0.24] hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-40',
+        instructionExpanded || trimmedInstruction
+          ? 'border-white/[0.22] bg-white/[0.1] text-white'
+          : 'border-white/[0.1] bg-white/[0.05] text-zinc-400',
+      )}
+    >
+      <Tag size={12} aria-hidden="true" />
+      {!instructionExpanded && trimmedInstruction && (
+        <span
+          aria-hidden="true"
+          className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-300"
+        />
+      )}
     </button>
   ) : null
 
@@ -336,11 +422,88 @@ export default function PromptDraftControl({
     </div>
   ) : null
 
-  const trigger = aiButton || languageSwitch ? (
+  const trigger = aiButton || instructionToggle || languageSwitch ? (
     <span className="inline-flex items-center gap-1.5">
       {aiButton}
+      {instructionToggle}
       {languageSwitch}
     </span>
+  ) : null
+
+  const showInstructionBar = Boolean(
+    !readOnly
+      && hasRequest
+      && resolvedInstructionMode !== 'off'
+      && (resolvedInstructionMode === 'inline' || instructionExpanded),
+  )
+
+  const instructionBar = showInstructionBar ? (
+    <div
+      className={cn(
+        'flex h-8 items-center gap-1.5 rounded-lg border bg-[#111115] px-2.5 transition-colors',
+        trimmedInstruction
+          ? 'border-white/[0.16] bg-[#141418]'
+          : 'border-white/[0.08] focus-within:border-white/[0.2] focus-within:bg-[#141418]',
+        inputDisabled && 'opacity-50',
+      )}
+    >
+      <Tag className="h-3 w-3 shrink-0 text-zinc-500" aria-hidden="true" />
+      <input
+        ref={instructionInputRef}
+        type="text"
+        aria-label={`${label} AI 引导关键词`}
+        maxLength={PROMPT_USER_INSTRUCTION_MAX_LENGTH}
+        disabled={inputDisabled}
+        value={userInstruction}
+        placeholder={resolvedPlaceholder}
+        onChange={(event) => setUserInstruction(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.shiftKey) return
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (!aiDisabled) {
+            void start()
+          }
+        }}
+        className="h-full min-w-0 flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed"
+      />
+      {userInstruction.length > 800 && (
+        <span className="shrink-0 text-[10px] tabular-nums text-zinc-500">
+          {userInstruction.length}/{PROMPT_USER_INSTRUCTION_MAX_LENGTH}
+        </span>
+      )}
+      {userInstruction && (
+        <button
+          type="button"
+          aria-label="清空引导关键词"
+          title="清空引导关键词"
+          disabled={inputDisabled}
+          onClick={(event) => {
+            event.stopPropagation()
+            setUserInstruction('')
+            instructionInputRef.current?.focus()
+          }}
+          className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-500 transition-colors hover:bg-white/[0.08] hover:text-zinc-200 disabled:cursor-not-allowed"
+        >
+          <X className="h-3 w-3" aria-hidden="true" />
+        </button>
+      )}
+      {trimmedInstruction && (
+        <button
+          type="button"
+          disabled={aiDisabled}
+          title={`按引导关键词生成${label}（Enter）`}
+          onClick={(event) => { void start(event) }}
+          className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded border border-white/[0.14] bg-white/[0.08] px-1.5 text-[10px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.16] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {busy
+            ? <LoaderCircle className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+            : <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />}
+          <span>生成</span>
+        </button>
+      )}
+    </div>
   ) : null
 
   const hasFeedbackContent = Boolean(
@@ -469,5 +632,5 @@ export default function PromptDraftControl({
     baselineZh: bilingualState.baselineZh,
   }
 
-  return <>{children(trigger, feedback, binding)}</>
+  return <>{children(trigger, feedback, binding, instructionBar)}</>
 }
