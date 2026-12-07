@@ -1,7 +1,8 @@
-import { useState } from 'react'
-import { ChevronDown, ChevronRight, Film, Folder, Plus } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ChevronDown, ChevronRight, Clock, Film, Folder, LoaderCircle, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { storyboardRunDisplay, type ChapterStoryboardRun } from './storyboardChapterRuns'
 
 interface ShotGroup {
   id: string
@@ -15,6 +16,9 @@ interface StoryboardDirectoryProps {
   chapter: string
   selectedShot: any
   chapterOf: (shot: any) => string
+  activeChapterRuns?: Record<string, ChapterStoryboardRun>
+  revealChapterSignal?: { chapterId: string; version: number } | null
+  onOpenChapterRun?: (runId: string) => void
   onChapterChange: (id: string) => Promise<boolean>
   onShotChange: (shot: any, chapterId: string) => void | Promise<void>
   onCreate: () => void | Promise<void>
@@ -22,13 +26,16 @@ interface StoryboardDirectoryProps {
   className?: string
 }
 
-/** 按章节折叠镜头，支持从分镜目录直接切换当前选择（对标参考图左侧黑色目录树）。 */
+/** 按章节折叠镜头，支持从分镜目录直接切换当前选择，并在章节下方实时反馈分镜解析进度。 */
 export default function StoryboardDirectory({
   groups,
   allChapters,
   chapter,
   selectedShot,
   chapterOf,
+  activeChapterRuns = {},
+  revealChapterSignal,
+  onOpenChapterRun,
   onChapterChange,
   onShotChange,
   onCreate,
@@ -37,6 +44,12 @@ export default function StoryboardDirectory({
 }: StoryboardDirectoryProps) {
   const [closed, setClosed] = useState<string | null>(null)
   const activeChapter = chapter === allChapters && selectedShot ? chapterOf(selectedShot) : chapter
+
+  useEffect(() => {
+    if (revealChapterSignal && closed === revealChapterSignal.chapterId) {
+      setClosed(null)
+    }
+  }, [revealChapterSignal, closed])
 
   async function toggleChapter(id: string) {
     if (chapter !== id) {
@@ -80,12 +93,45 @@ export default function StoryboardDirectory({
         {groups.map(({ id, title, shots }) => {
           const expanded = activeChapter === id && closed !== id
           const selected = chapter === id
+          const chapterRun = activeChapterRuns[id]
+          const runMeta = chapterRun ? storyboardRunDisplay(chapterRun.status) : null
+          const showRunBelow = Boolean(chapterRun && runMeta && closed !== id)
+          const runRow = chapterRun && runMeta ? (
+            <button
+              type="button"
+              title={runMeta.tone === 'waiting' ? '点击查看并确认分镜提案' : '点击查看分镜解析进度'}
+              onClick={() => onOpenChapterRun?.(chapterRun.runId)}
+              className={cn(
+                'flex w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors',
+                runMeta.tone === 'waiting'
+                  ? 'border-amber-500/30 bg-amber-500/[0.08] text-amber-200 hover:border-amber-400/50 hover:bg-amber-500/[0.14]'
+                  : 'border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white',
+              )}
+            >
+              {runMeta.spinning ? (
+                <LoaderCircle
+                  size={12}
+                  aria-hidden="true"
+                  className="shrink-0 animate-spin text-zinc-200"
+                />
+              ) : (
+                <Clock
+                  size={12}
+                  aria-hidden="true"
+                  className="shrink-0 text-amber-300"
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate">{runMeta.label}</span>
+            </button>
+          ) : null
+
           return (
             <div key={id} className="space-y-0.5">
               <button
                 type="button"
                 aria-expanded={expanded}
                 data-selected={selected}
+                title={runMeta ? `${title} · ${runMeta.label}` : title}
                 onClick={() => { void toggleChapter(id) }}
                 className={cn(
                   'flex w-full cursor-pointer items-center gap-1 rounded-lg border px-2 py-1.5 text-left text-xs transition-all duration-150',
@@ -99,11 +145,30 @@ export default function StoryboardDirectory({
                   : <ChevronRight size={12} className="shrink-0 text-zinc-500" />}
                 <Folder size={13} aria-hidden="true" className="shrink-0 text-zinc-400" />
                 <strong className="min-w-0 flex-1 truncate font-medium">{title}</strong>
+                {runMeta && !showRunBelow && (
+                  runMeta.spinning ? (
+                    <LoaderCircle
+                      size={11}
+                      aria-hidden="true"
+                      className="shrink-0 animate-spin text-zinc-200"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                    />
+                  )
+                )}
                 <small className="shrink-0 text-[10px] tabular-nums text-zinc-500">{shots.length}</small>
               </button>
 
-              {expanded && (
+              {expanded ? (
                 <ul className="space-y-0.5 pl-3">
+                  {runRow && (
+                    <li role="status" aria-live="polite">
+                      {runRow}
+                    </li>
+                  )}
                   {shots.map((shot) => {
                     const isCurrent = shot.id === selectedShot?.id
                     return (
@@ -129,11 +194,15 @@ export default function StoryboardDirectory({
                       </li>
                     )
                   })}
-                  {shots.length === 0 && (
+                  {shots.length === 0 && !chapterRun && (
                     <li className="px-2 py-1.5 text-[11px] text-zinc-500">本章暂无镜头</li>
                   )}
                 </ul>
-              )}
+              ) : showRunBelow && runRow ? (
+                <div role="status" aria-live="polite" className="pl-3">
+                  {runRow}
+                </div>
+              ) : null}
             </div>
           )
         })}

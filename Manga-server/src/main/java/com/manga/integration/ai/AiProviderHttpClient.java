@@ -60,10 +60,14 @@ public class AiProviderHttpClient {
     public ResponseEntity<String> probe(AiProviderType providerType, String baseUrl, String apiKey,
             AiProviderProxySettings proxySettings) {
         if (providerType == AiProviderType.AGNES) {
-            return externalHttpClientFactory.createBoundedWebClient(AgnesEndpoint.BASE_URL,
+            URI serviceUri = URI.create(baseUrl);
+            String rawPath = serviceUri.getRawPath() == null ? "" : serviceUri.getRawPath();
+            String path = resolveCatalogPath(rawPath,
+                    ExternalHttpEndpointConstants.OPENAI_MODELS_PATH, providerType);
+            return externalHttpClientFactory.createBoundedWebClient(serviceUri.toString(),
                             proxySettings == null ? null : proxySettings.toExternalProxySettings(),
                             AGNES_PROBE_TIMEOUT, AGNES_PROBE_RESPONSE_BYTES)
-                    .get().uri(ExternalHttpEndpointConstants.OPENAI_MODELS_PATH)
+                    .get().uri(builder -> builder.path(path).build())
                     .headers(headers -> headers.setBearerAuth(apiKey))
                     .exchangeToMono(response -> response.bodyToMono(String.class).defaultIfEmpty("")
                             .map(body -> ResponseEntity.status(response.statusCode()).body(body)))

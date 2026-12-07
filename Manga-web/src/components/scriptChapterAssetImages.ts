@@ -34,6 +34,7 @@ export interface ChapterImageGroup {
   title: string
   types: ChapterImageTypeOption[]
   images: ChapterVisualItem[]
+  busy: boolean
   sections?: ChapterImageGroup[]
 }
 
@@ -48,6 +49,7 @@ export interface ChapterAssetView {
   name: string
   role?: string
   preview: { src: string } | null
+  generating: boolean
   details: Array<[string, string]>
 }
 
@@ -92,21 +94,26 @@ export const ASSET_DETAILS: Record<string, Array<[string, string, number]>> = {
 
 /** 将真实图片映射到工作台分组，空分组也有生成入口。 */
 export function chapterAssetView(asset: any, category: string): ChapterAssetView {
-  const makeGroups = (defs: any[]): ChapterImageGroup[] => defs.map((item) => ({
-    ...item,
-    images: (asset.visuals || [])
+  const makeGroups = (defs: any[]): ChapterImageGroup[] => defs.map((item) => {
+    const images: ChapterVisualItem[] = (asset.visuals || [])
       .filter((visual: any) => item.types.some((type: ChapterImageTypeOption) => type.value === visual.visualKind))
       .map((visual: any) => ({
         ...visual,
         label: visual.displayName,
         preview: visual.previewUrl ? { src: visual.previewUrl } : null,
-      })),
-    sections: item.sections ? makeGroups(item.sections) : undefined,
-  }))
+      }))
+    return {
+      ...item,
+      images,
+      busy: images.some((image) => Boolean(image.busy)),
+      sections: item.sections ? makeGroups(item.sections) : undefined,
+    }
+  })
 
   const groups = makeGroups(visualGroups[category] || [])
   const cover = (asset.visuals || []).find((v: any) => v.id === asset.primaryVisualId && v.previewUrl)
     || (asset.visuals || []).find((v: any) => v.previewUrl)
+  const generating = Boolean((asset.visuals || []).some((visual: any) => Boolean(visual.busy)))
 
   const details: Array<[string, string]> = [
     ['概述', asset.fields?.overview],
@@ -122,6 +129,7 @@ export function chapterAssetView(asset: any, category: string): ChapterAssetView
     name: asset.fields?.displayName ?? '',
     role: asset.fields?.roleLabel,
     preview: cover ? { src: cover.previewUrl } : null,
+    generating,
     details,
   }
 }

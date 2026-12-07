@@ -28,6 +28,7 @@ interface CreativeChangeSetPanelProps {
   onOpenTask?: (runId: string) => void
   wakeSequence?: number
   historyOnly?: boolean
+  terminal?: boolean
 }
 
 /** 会话和手动任务共用审批面板；差异、评论和最终状态都由服务端恢复。 */
@@ -40,6 +41,7 @@ export default function CreativeChangeSetPanel({
   onOpenTask,
   wakeSequence = 0,
   historyOnly = false,
+  terminal = false,
 }: CreativeChangeSetPanelProps) {
   const [proposals, setProposals] = useState<any[]>([])
   const [error, setError] = useState('')
@@ -49,6 +51,9 @@ export default function CreativeChangeSetPanel({
   const version = useRef(0)
   const earlierLoaded = useRef(false)
   const knownStatuses = useRef<Map<string, string>>(new Map())
+  const terminalRef = useRef(terminal)
+  terminalRef.current = terminal
+  const hasPendingRef = useRef(false)
 
   const refresh = useCallback(async () => {
     const expectedScope = scope.current
@@ -70,8 +75,10 @@ export default function CreativeChangeSetPanel({
     setProposals((current) => {
       const oldest = page.at(-1)?.id
       const previous = oldest ? current.filter((proposal) => proposal.id < oldest) : []
-      return [...new Map([...previous, ...page].map((proposal) => [proposal.changeSetId, proposal])).values()]
+      const merged = [...new Map([...previous, ...page].map((proposal) => [proposal.changeSetId, proposal])).values()]
         .sort((left, right) => right.id - left.id)
+      hasPendingRef.current = merged.some((proposal) => proposal.status === CHANGE_SET_STATUS.PENDING)
+      return merged
     })
     if (!earlierLoaded.current) setHasMore(page.length === 100)
   }, [accessToken, conversationId, runId])
@@ -80,13 +87,22 @@ export default function CreativeChangeSetPanel({
     const currentScope = ++scope.current
     earlierLoaded.current = false
     knownStatuses.current = new Map()
+    hasPendingRef.current = false
     setProposals([]); setHasMore(false); setError('')
     if (!accessToken || (!conversationId && !runId)) return undefined
     let timer: number | undefined
     const update = async () => {
       try { await refresh() }
       catch (failure) { if (scope.current === currentScope) setError(failure instanceof Error ? failure.message : String(failure)) }
-      finally { if (!historyOnly && scope.current === currentScope) timer = window.setTimeout(update, APPROVAL_POLL_MS) }
+      finally {
+        if (
+          !historyOnly
+          && scope.current === currentScope
+          && (!terminalRef.current || hasPendingRef.current)
+        ) {
+          timer = window.setTimeout(update, APPROVAL_POLL_MS)
+        }
+      }
     }
     void update()
     return () => { scope.current += 1; window.clearTimeout(timer) }
@@ -201,6 +217,10 @@ function ProposalCard({
   const media = video || proposal.kind === CHANGE_SET_KIND.IMAGE_GENERATION
   const directMedia = media && proposal.status === CHANGE_SET_STATUS.APPLIED
     && proposal.approvalSource === APPROVAL_SOURCE.DIRECT_MEDIA
+  const directStoryboard = proposal.kind === CHANGE_SET_KIND.STORYBOARD
+    && proposal.status === CHANGE_SET_STATUS.APPLIED
+    && proposal.approvalSource === APPROVAL_SOURCE.DIRECT_STORYBOARD
+  const directSystem = directMedia || directStoryboard
   const projectTask = proposal.kind === CHANGE_SET_KIND.PROJECT_TASK
   const projectEdit = proposal.kind === CHANGE_SET_KIND.PROJECT_EDIT || proposal.kind === CHANGE_SET_KIND.ASSET_EDIT
   const assetExtraction = projectTask && proposal.proposed.operationType === CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS
@@ -215,12 +235,15 @@ function ProposalCard({
           ? (video ? '视频生成提案' : '图片生成提案')
           : proposal.kind === CHANGE_SET_KIND.SCRIPT
             ? (proposal.chapterId ? '章节改写提案' : '新章节提案')
-            : '分镜草稿提案'
+            : directStoryboard
+              ? '分镜草稿'
+              : '分镜草稿提案'
 
   let status = (CHANGE_SET_STATUS_LABEL as Record<string, string>)[proposal.status] || proposal.status
   if (proposal.status === CHANGE_SET_STATUS.APPLIED) {
     if (projectTask) status = '已批准'
     else if (directMedia) status = '已提交生成'
+    else if (directStoryboard) status = '已自动保存'
     else if (media) status = '已批准，请查看生成作业'
   }
 
@@ -391,8 +414,8 @@ function ProposalCard({
           基于最新内容重新生成
         </Button>
       )}
-      {!directMedia && proposal.comment && <p className="text-zinc-400">审批评论：{proposal.comment}</p>}
-      {!directMedia && proposal.decidedBy && (
+      {!directSystem && proposal.comment && <p className="text-zinc-400">审批评论：{proposal.comment}</p>}
+      {!directSystem && proposal.decidedBy && (
         <small className="block text-[11px] text-zinc-500">
           审批人 #{proposal.decidedBy} · {proposal.decidedAt?.replace('T', ' ')}
         </small>

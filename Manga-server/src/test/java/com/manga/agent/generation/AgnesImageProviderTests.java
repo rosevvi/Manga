@@ -76,9 +76,41 @@ class AgnesImageProviderTests {
         assertThatThrownBy(() -> imageConfigs.canonicalize(input(AgnesImageModel.FLASH_2_1.id(), 832, 1248), USER_ID))
                 .isInstanceOf(BusinessException.class);
 
+        var customEndpoint = "https://api.agnes-ai.cn/v1";
+        var customModel = "agnes-image-custom";
+        var customSaved = AiProviderConfig.builder().id(CONFIG_ID + 1).name("Agnes 国内站").providerType(AiProviderType.AGNES)
+                .modelType(AiModelType.IMAGE).enabled(true).baseUrl(customEndpoint)
+                .defaultModel(customModel).apiKeyCiphertext("test-only").build();
+        when(repository.findAllOwnedBy(USER_ID)).thenReturn(List.of(customSaved));
+        var customChoice = imageConfigs.options(USER_ID).getFirst();
+        assertThat(customChoice.provider()).isEqualTo(GenerationProviderKey.AGNES);
+        assertThat(customChoice.model()).isEqualTo(customModel);
+        assertThat(customChoice.supportsReferences()).isTrue();
+
+        var customResolved = config(customEndpoint, customModel);
+        when(configs.resolveOwned(USER_ID, CONFIG_ID, AiModelType.IMAGE)).thenReturn(Optional.of(customResolved));
+        var customApproved = imageConfigs.canonicalize(input(customModel, 832, 1248), USER_ID);
+        assertThat(customApproved.model()).isEqualTo(customModel);
+        assertThat(customApproved.configSnapshot()).isEqualTo(GenerationConfigSnapshot.from(customResolved));
+
         when(configs.resolveOwned(USER_ID, CONFIG_ID, AiModelType.IMAGE))
-                .thenReturn(Optional.of(config("https://untrusted.example/v1", MODEL)));
+                .thenReturn(Optional.of(config("ftp://api.agnes-ai.cn/v1", MODEL)));
         assertThatThrownBy(() -> imageConfigs.canonicalize(input(MODEL, 832, 1248), USER_ID)).isInstanceOf(BusinessException.class);
+        when(configs.resolveOwned(USER_ID, CONFIG_ID, AiModelType.IMAGE))
+                .thenReturn(Optional.of(config("https://user:pass@api.agnes-ai.cn/v1", MODEL)));
+        assertThatThrownBy(() -> imageConfigs.canonicalize(input(MODEL, 832, 1248), USER_ID)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void acceptsCustomImageDownloadUrlsAndRejectsMalformedSchemes() {
+        assertThat(AgnesImageProvider.resultUri("https://oss.agnes-ai.cn/outputs/render?token=abc").toString())
+                .isEqualTo("https://oss.agnes-ai.cn/outputs/render?token=abc");
+        assertThatThrownBy(() -> AgnesImageProvider.resultUri("ftp://oss.agnes-ai.cn/output.png"))
+                .isInstanceOf(GenerationException.class);
+        assertThatThrownBy(() -> AgnesImageProvider.resultUri("https://user:pass@oss.agnes-ai.cn/output.png"))
+                .isInstanceOf(GenerationException.class);
+        assertThatThrownBy(() -> AgnesImageProvider.resultUri("https://oss.agnes-ai.cn/output.png#frag"))
+                .isInstanceOf(GenerationException.class);
     }
 
     @Test

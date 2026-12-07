@@ -19,7 +19,6 @@ import {
 } from '@/constants/generation'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Textarea } from '@/components/ui/textarea'
 
 interface GenerationJobsPanelProps {
   accessToken: string
@@ -182,8 +181,6 @@ function GenerationCard({
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [checked, setChecked] = useState(false)
-  const [note, setNote] = useState('')
   const [adoption, setAdoption] = useState<any>(null)
   const [adoptionConflict, setAdoptionConflict] = useState(false)
   const mounted = useRef(true)
@@ -247,7 +244,7 @@ function GenerationCard({
         <strong className="truncate font-semibold text-zinc-100">
           {job.shotId == null ? '资产图片' : `镜头 #${job.shotId}`} · {job.provider}
         </strong>
-        <Badge variant="secondary">
+        <Badge variant={job.status === 'SUCCEEDED' ? 'success' : job.status === 'FAILED' ? 'destructive' : 'secondary'}>
           {(GENERATION_STATUS_LABEL as Record<string, string>)[job.status] || job.status}
         </Badge>
       </header>
@@ -260,7 +257,14 @@ function GenerationCard({
       </small>
 
       {job.cancelRequested && <p className="text-zinc-400">已撤销结果采用，供应商可能继续执行。</p>}
-      {job.errorMessage && <p role="status" className="text-red-300">{job.errorMessage}</p>}
+      {job.errorMessage && (
+        <p
+          role="status"
+          className={GENERATION_TERMINAL.has(job.status) ? 'text-red-300' : 'text-zinc-400'}
+        >
+          {job.errorMessage}
+        </p>
+      )}
       {job.reconciliationNote && <p className="text-zinc-300">核对说明：{job.reconciliationNote}</p>}
 
       {inlineImage && onImageRegenerate && (
@@ -334,26 +338,15 @@ function GenerationCard({
       )}
 
       {job.status === 'UNKNOWN' && (
-        <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-          <p className="text-amber-200">系统不会自动重新提交。请在供应商核对执行结果，再结束平台等待。</p>
-          <label className="flex cursor-pointer items-center gap-2 text-zinc-200">
-            <input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} />
-            <span>我已核对供应商，理解此操作不会退款或远程取消</span>
-          </label>
-          <Textarea
-            rows={2}
-            maxLength={2000}
-            placeholder="核对说明（请勿填写密钥）"
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-          />
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+          <p className="text-amber-200">该历史作业停留在旧版待核对状态，可直接关闭释放队列。</p>
           <Button
             variant="secondary"
             size="sm"
-            disabled={busy || !checked || !note.trim()}
-            onClick={() => { void act(() => acknowledgeUnknownJob(accessToken, job.jobId, note)) }}
+            disabled={busy}
+            onClick={() => { void act(() => acknowledgeUnknownJob(accessToken, job.jobId, '关闭历史异常任务')) }}
           >
-            记录核对并结束等待
+            关闭异常任务
           </Button>
         </div>
       )}

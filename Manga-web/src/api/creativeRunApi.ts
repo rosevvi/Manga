@@ -75,10 +75,10 @@ export function getCreativeRun(accessToken: string, runId: string) {
 }
 
 /** 按持久化事件序号读取安全时间线。 */
-export function getCreativeRunTimeline(accessToken: string, runId: string, afterSequence = 0) {
+export function getCreativeRunTimeline(accessToken: string, runId: string, afterSequence = 0, limit = 2000) {
   return authorizedRequest(
     accessToken,
-    `${CREATIVE_RUN_ENDPOINT}/${encodeURIComponent(runId)}/timeline?afterSequence=${afterSequence}&limit=100`,
+    `${CREATIVE_RUN_ENDPOINT}/${encodeURIComponent(runId)}/timeline?afterSequence=${afterSequence}&limit=${limit}`,
   )
 }
 

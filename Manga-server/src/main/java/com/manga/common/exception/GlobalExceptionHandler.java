@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -81,6 +82,14 @@ public class GlobalExceptionHandler {
         log.warn("File upload exceeded max size");
         return ResponseEntity.badRequest()
                 .body(ApiResponse.failure(CommonResponseCode.VALIDATION_ERROR, UPLOAD_REQUEST_TOO_LARGE));
+    }
+
+    /**
+     * 忽略客户端主动断开 SSE 或异步连接产生的异常，避免向已关闭流回写 JSON 响应。
+     */
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleAsyncRequestNotUsable(AsyncRequestNotUsableException exception) {
+        log.debug("Client disconnected from async/SSE stream: {}", exception.getMessage());
     }
 
     /**

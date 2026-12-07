@@ -189,6 +189,50 @@ class AiProviderModelListTests {
                 FIXTURE_KEY, apiVersion, "after_id=claude-fixture-1");
     }
 
+    /** Agnes 支持任意合法网关地址，模型列表不按硬编码白名单过滤，连接测试请求用户配置地址。 */
+    @Test
+    void listsAndProbesAgnesCustomBaseUrlWithoutAllowlist() throws Exception {
+        server.createContext(ExternalHttpEndpointConstants.OPENAI_MODELS_PATH, exchange -> {
+            requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+            requests.add(exchange.getRequestHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+            respond(exchange, 200, """
+                    {"data":[
+                      {"id":"agnes-image-custom","name":"Agnes Custom Image"},
+                      {"id":"agnes-video-custom","name":"Agnes Custom Video"}
+                    ]}
+                    """);
+        });
+
+        String customBaseUrl = upstream + "/v1";
+        mvc.perform(post(MODEL_LIST_PATH).contentType(MediaType.APPLICATION_JSON).content("""
+                {"providerType":"AGNES","modelType":"IMAGE","baseUrl":"%s","apiKey":"%s"}
+                """.formatted(customBaseUrl, FIXTURE_KEY)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].id").value("agnes-image-custom"))
+                .andExpect(jsonPath("$.data[1].id").value("agnes-video-custom"));
+
+        mvc.perform(post("/api/v1/ai-provider-configs/test-connection").contentType(MediaType.APPLICATION_JSON).content("""
+                {"providerType":"AGNES","modelType":"IMAGE","baseUrl":"%s","defaultModel":"agnes-image-custom","apiKey":"%s"}
+                """.formatted(customBaseUrl, FIXTURE_KEY)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reachable").value(true))
+                .andExpect(jsonPath("$.data.httpStatus").value(200));
+
+        mvc.perform(post("/api/v1/ai-provider-configs/test-connection").contentType(MediaType.APPLICATION_JSON).content("""
+                {"providerType":"AGNES","modelType":"IMAGE","baseUrl":"%s","defaultModel":"missing-model","apiKey":"%s"}
+                """.formatted(customBaseUrl, FIXTURE_KEY)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reachable").value(false))
+                .andExpect(jsonPath("$.data.httpStatus").value(200));
+
+        String authorization = AiProviderConstants.BEARER_PREFIX + FIXTURE_KEY;
+        assertThat(requests).containsExactly(
+                "GET /v1/models", authorization,
+                "GET /v1/models", authorization,
+                "GET /v1/models", authorization);
+    }
+
     /** 返回稳定的上游错误码，避免把错误对象当作模型选项。 */
     @Test
     void rejectsInvalidAndRateLimitedCatalogs() throws Exception {

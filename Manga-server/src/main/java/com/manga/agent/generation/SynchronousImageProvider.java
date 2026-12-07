@@ -2,10 +2,12 @@ package com.manga.agent.generation;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.common.constant.AiProviderConstants;
+import com.manga.common.enums.ModelCallTimeout;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.GenerationJob;
 import com.manga.integration.ai.AiProviderProxySettings;
@@ -15,12 +17,15 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.json.Jackson2JsonDecoder;
 import reactor.core.publisher.Mono;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 
 /** 同步图片提交共用凭据快照校验、有界响应读取和失败归类。 */
 @RequiredArgsConstructor
 abstract class SynchronousImageProvider implements GenerationProvider {
+    /** 同步 HTTP 生图在“不限制”模式下使用的安全单次等待上限。 */
+    static final Duration UNLIMITED_SYNC_HTTP_TIMEOUT = Duration.ofHours(2);
     private final ImageGenerationConfigService imageConfigs;
     private final ExternalHttpClientFactory clients;
     private final GenerationProperties properties;
@@ -50,12 +55,13 @@ abstract class SynchronousImageProvider implements GenerationProvider {
                 Objects.requireNonNullElse(config.proxyPort(), 0), config.proxyUsername(), config.proxyPassword());
         String base = config.baseUrl().replaceAll("/+$", "");
         if (!base.endsWith("/v1")) base += "/v1";
+        Duration requestTimeout = resolveRequestTimeout(config.callTimeout(), properties.httpTimeout());
         ImageResponse result;
         try {
             ObjectMapper boundedMapper = mapper.copy();
             boundedMapper.getFactory().setStreamReadConstraints(StreamReadConstraints.builder()
                     .maxStringLength(properties.maxMediaBytes() * 2).build());
-            result = clients.createBoundedWebClient(base, proxy.toExternalProxySettings(), properties.httpTimeout(),
+            result = clients.createBoundedWebClient(base, proxy.toExternalProxySettings(), requestTimeout,
                             properties.maxMediaBytes() * 2)
                     .mutate().codecs(configurer -> configurer.defaultCodecs().jackson2JsonDecoder(new Jackson2JsonDecoder(boundedMapper))).build()
                     .post().uri(request.path())
@@ -72,13 +78,24 @@ abstract class SynchronousImageProvider implements GenerationProvider {
                             case 400, 404, 422 -> GenerationError.REJECTED;
                             default -> GenerationError.SUBMISSION_UNKNOWN;
                         };
-                        return response.releaseBody().then(Mono.error(new GenerationException(error)));
-                    }).block(properties.httpTimeout());
+                        return response.bodyToMono(String.class)
+                                .defaultIfEmpty("")
+                                .onErrorReturn("")
+                                .flatMap(body -> Mono.error(new GenerationException(error,
+                                        GenerationErrorFormatter.fromHttpResponse(status, body))));
+                    }).block(requestTimeout);
         } catch (GenerationException exception) { throw exception; }
-        catch (RuntimeException exception) { throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN); }
+        catch (RuntimeException exception) {
+            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN,
+                    GenerationErrorFormatter.fromThrowable(exception));
+        }
         if (Objects.isNull(result) || Objects.isNull(result.data()) || result.data().size() != 1
                 || Objects.isNull(result.data().getFirst())) {
-            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN);
+            String detail = Objects.isNull(result)
+                    ? "供应商返回空响应，未收到图片结果"
+                    : GenerationErrorFormatter.fromProviderPayload("供应商未返回有效的图片结果",
+                            result.message(), result.error());
+            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN, detail);
         }
         return new GenerationSubmission(null, toSnapshot(result.data().getFirst()));
     }
@@ -107,6 +124,13 @@ abstract class SynchronousImageProvider implements GenerationProvider {
         return new GenerationSnapshot(GenerationJobStatus.MATERIALIZING, null, base64, null);
     }
 
+    /** 按模型配置的最大调用时限计算同步图片单次请求超时；未配置时沿用全局 httpTimeout。 */
+    static Duration resolveRequestTimeout(ModelCallTimeout callTimeout, Duration fallback) {
+        if (Objects.isNull(callTimeout)) return fallback;
+        Duration configured = callTimeout.duration();
+        return configured.isZero() || configured.isNegative() ? UNLIMITED_SYNC_HTTP_TIMEOUT : configured;
+    }
+
     /** 剥离可能附带的 Data URI Base64 前缀，保证底层只落库纯 Base64 内容。 */
     protected static String stripDataUriPrefix(String value) {
         if (Objects.isNull(value)) return null;
@@ -122,9 +146,12 @@ abstract class SynchronousImageProvider implements GenerationProvider {
 
     protected record ImageRequest(String path, MediaType contentType, Object body) {}
 
-    /** 只提取媒体，忽略不需要的供应商字段。 */
+    /** 只提取媒体及可选错误摘要，忽略不需要的供应商字段。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record ImageResponse(/** 单张结果列表。 */ List<ImageData> data) { }
+    private record ImageResponse(
+            /** 单张结果列表。 */ List<ImageData> data,
+            /** 供应商可选错误说明。 */ String message,
+            /** 供应商可选错误对象或文本。 */ JsonNode error) { }
     /** 图片结果不暴露给公共接口。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     protected record ImageData(

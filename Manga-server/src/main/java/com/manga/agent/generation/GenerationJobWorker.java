@@ -104,10 +104,10 @@ public class GenerationJobWorker {
                 lifecycle.accept(job, new GenerationSubmission(job.getProviderJobId(), provider.query(job)));
             }
         } catch (GenerationException exception) {
-            recordFailure(job, exception.error());
+            recordFailure(job, exception.error(), exception.displayMessage());
         } catch (PessimisticLockingFailureException exception) {
             log.warn("Generation database lock contention jobId={} phase={}", id, job == null ? "CLAIM" : job.getStatus());
-            recordFailure(job, GenerationError.DATABASE_BUSY);
+            recordFailure(job, GenerationError.DATABASE_BUSY, null);
         } catch (RuntimeException exception) {
             // 不输出供应商异常正文，避免密钥或完整媒体响应进入日志。
             log.warn("Generation worker interrupted jobId={} exceptionType={}", id, exception.getClass().getSimpleName());
@@ -117,16 +117,16 @@ public class GenerationJobWorker {
                     case MATERIALIZING -> GenerationError.STORAGE;
                     default -> GenerationError.TRANSIENT;
                 };
-                recordFailure(job, error);
+                recordFailure(job, error, GenerationErrorFormatter.fromThrowable(exception));
             }
         }
     }
 
     /** 如果故障状态也被行锁阻塞，保留租约，由扫描接回原阶段。 */
-    private void recordFailure(GenerationJob job, GenerationError error) {
+    private void recordFailure(GenerationJob job, GenerationError error, String detail) {
         if (job == null) return;
         try {
-            lifecycle.failed(job, error);
+            lifecycle.failed(job, error, detail);
         } catch (PessimisticLockingFailureException exception) {
             log.warn("Generation failure update deferred jobId={} phase={} error={}",
                     job.getJobId(), job.getStatus(), error.code());

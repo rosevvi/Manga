@@ -90,6 +90,8 @@ export default function MangaAssistant({
   const pagingMessages = useRef(false)
   const scopeRef = useRef(0)
   const historyVersion = useRef(0)
+  const lastReportedRunRef = useRef<string | null>(null)
+  const modelLoadedTokenRef = useRef('')
   const dialogRef = useRef<HTMLElement>(null)
   const selectionKey = SELECTION_STORAGE_PREFIX + userId
   const hasBackgroundTasks = useCreativeTaskActivity(token, activityVersion)
@@ -108,6 +110,7 @@ export default function MangaAssistant({
     selectedRef.current = id
     pagingMessages.current = false
     historyVersion.current += 1
+    lastReportedRunRef.current = null
     setConversationId(id)
     setTaskProjectId(null)
     if (boundProject !== undefined) setWorkspace(boundProject)
@@ -170,11 +173,14 @@ export default function MangaAssistant({
     const scope = ++scopeRef.current
     void onOpened?.()
     void refreshList().catch((failure: Error) => { if (scope === scopeRef.current) setError(failure.message) })
-    void listAssistantModels(token).then((items: any[]) => {
-      if (scope !== scopeRef.current) return
-      setModelOptions(items)
-      setSelectedModel((value) => (items.some((model) => String(model.configId) === value) ? value : ''))
-    }).catch((failure: Error) => { if (scope === scopeRef.current) setError(failure.message) })
+    if (modelLoadedTokenRef.current !== token) {
+      void listAssistantModels(token).then((items: any[]) => {
+        if (scope !== scopeRef.current) return
+        modelLoadedTokenRef.current = token
+        setModelOptions(items)
+        setSelectedModel((value) => (items.some((model) => String(model.configId) === value) ? value : ''))
+      }).catch((failure: Error) => { if (scope === scopeRef.current) setError(failure.message) })
+    }
     return () => { scopeRef.current += 1 }
   }, [token, onOpened, open, refreshList])
 
@@ -335,11 +341,30 @@ export default function MangaAssistant({
         className={cn(
           'assistant-toggle fixed bottom-5 right-5 z-50 inline-flex h-12 w-12 cursor-pointer items-center justify-center rounded-full border shadow-[0_12px_36px_rgba(0,0,0,0.65)] transition-all duration-150 hover:scale-105 active:scale-95',
           hasBackgroundTasks
-            ? 'border-white/50 bg-white text-zinc-950 ring-4 ring-white/15'
+            ? 'border-emerald-400/60 bg-white text-zinc-950 ring-4 ring-emerald-400/20'
             : 'border-white/[0.16] bg-[#16161a] text-zinc-100 hover:border-white/30 hover:bg-[#1f1f25]',
         )}
       >
-        {open ? <X size={19} /> : <Bot size={21} />}
+        {hasBackgroundTasks && !open && (
+          <>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-1 rounded-full border border-emerald-400/45 animate-ping [animation-duration:2s]"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-[3px] rounded-full border-2 border-transparent border-t-emerald-400 border-r-emerald-400/50 animate-spin [animation-duration:1.4s]"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-3 w-3 items-center justify-center"
+            >
+              <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#09090b]" />
+            </span>
+          </>
+        )}
+        {open ? <X size={19} /> : <Bot size={21} className={cn(hasBackgroundTasks && 'animate-pulse')} />}
       </button>
 
       {open && (
@@ -487,11 +512,19 @@ export default function MangaAssistant({
                       onChanged={(run) => {
                         if (linkedRunId) setLinkedSnapshot(run)
                         else if (selectedRef.current === conversationId && conversationId) {
-                          if (CREATIVE_TERMINAL_STATUSES.has(run.status)) setLastRunId(run.runId)
-                          setActiveRun(CREATIVE_TERMINAL_STATUSES.has(run.status) ? null : run)
-                          void refreshHistory(conversationId).catch((f: Error) => {
-                            if (selectedRef.current === conversationId) setError(f.message)
-                          })
+                          const isTerminal = CREATIVE_TERMINAL_STATUSES.has(run.status)
+                          if (isTerminal) setLastRunId(run.runId)
+                          setActiveRun(isTerminal ? null : run)
+                          const signature = `${run.runId}:${run.status}`
+                          if (lastReportedRunRef.current !== signature) {
+                            const previous = lastReportedRunRef.current
+                            lastReportedRunRef.current = signature
+                            if (previous !== null || (isTerminal && !assistantFallback)) {
+                              void refreshHistory(conversationId).catch((f: Error) => {
+                                if (selectedRef.current === conversationId) setError(f.message)
+                              })
+                            }
+                          }
                         }
                       }}
                       onRunChanged={showOperation}

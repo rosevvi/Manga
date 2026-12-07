@@ -17,6 +17,8 @@ import com.manga.agent.state.AgentStateSessionService;
 import com.manga.entity.CreativeApproval;
 import com.manga.entity.CreativeChangeSet;
 import com.manga.entity.CreativeRun;
+import com.manga.entity.CreativeStep;
+import com.manga.agent.domain.CreativeStepStatus;
 import com.manga.repository.CreativeApprovalRepository;
 import com.manga.repository.CreativeChangeSetRepository;
 import com.manga.repository.CreativeDispatchOutboxRepository;
@@ -70,6 +72,36 @@ class ChangeSetApprovalServiceTests {
             verify(fixture.events(), never()).append(anyString(), anyString(), eq(CreativeEventType.APPROVAL_REQUIRED),
                     anyString(), anyString(), any());
         }
+    }
+
+    @Test
+    void autoApprovesDirectSystemStoryboardTaskWithoutWaitingForApproval() throws Exception {
+        var fixture = createFixture(CreativeRunTriggerSource.MANUAL, CreativeOperationType.GENERATE_CHAPTER_STORYBOARD,
+                ChangeSetKind.STORYBOARD, true, false);
+        when(fixture.application().apply(eq(fixture.proposal()), eq(USER_ID), anyString(),
+                eq(ChangeSetConstants.DIRECT_STORYBOARD_GENERATION_COMMENT)))
+                .thenReturn(new ApprovalResult(fixture.proposal().getChangeSetId(), ApprovalStatus.APPROVED,
+                        ChangeSetConstants.DIRECT_STORYBOARD_GENERATION_COMMENT, List.of(101L)));
+
+        boolean suspended = fixture.service().suspendIfProposed(fixture.claim());
+
+        assertThat(suspended).isTrue();
+        assertThat(fixture.proposal().getStatus()).isEqualTo(ChangeSetStatus.APPLIED);
+        assertThat(fixture.proposal().getResultJson()).contains(ApprovalSource.DIRECT_STORYBOARD.name());
+        verify(fixture.application()).apply(eq(fixture.proposal()), eq(USER_ID), anyString(),
+                eq(ChangeSetConstants.DIRECT_STORYBOARD_GENERATION_COMMENT));
+        verify(fixture.generationJobs(), never()).await(any(), anyString(), anyString());
+        verify(fixture.events(), never()).append(anyString(), anyString(), eq(CreativeEventType.APPROVAL_REQUIRED),
+                anyString(), anyString(), any());
+
+        // 对话请求批准模式调起的分镜任务（autoApplyChanges=false）仍须等待审批
+        var askStoryboard = createFixture(CreativeRunTriggerSource.MANUAL, CreativeOperationType.GENERATE_CHAPTER_STORYBOARD,
+                ChangeSetKind.STORYBOARD, false, false);
+        assertThat(askStoryboard.service().suspendIfProposed(askStoryboard.claim())).isTrue();
+        assertThat(askStoryboard.proposal().getStatus()).isEqualTo(ChangeSetStatus.PENDING);
+        verify(askStoryboard.application(), never()).apply(any(), anyLong(), anyString(), anyString());
+        verify(askStoryboard.events()).append(eq("run-1"), eq("step-1"), eq(CreativeEventType.APPROVAL_REQUIRED),
+                anyString(), eq("cs-1"), any());
     }
 
     @Test
@@ -138,9 +170,23 @@ class ChangeSetApprovalServiceTests {
                 .status(ChangeSetStatus.DRAFT).createdBy("user:9").updatedBy("user:9")
                 .build();
 
+        var identifiers = mock(CreativeIdentifierGenerator.class);
+        var runtimeProperties = mock(CreativeRuntimeProperties.class);
+        var step = CreativeStep.builder()
+                .stepId("step-1").runId("run-1")
+                .stepType(kind == ChangeSetKind.STORYBOARD ? CreativeStepType.AGENT_INVOCATION : CreativeStepType.ASSET_IMAGE_PROPOSAL)
+                .status(CreativeStepStatus.WAITING_APPROVAL)
+                .scheduleVersion(1L)
+                .build();
+
         when(runs.lockByRunId("run-1")).thenReturn(run);
         when(proposals.findByStep("step-1")).thenReturn(Optional.of(proposal));
         when(steps.pauseOwned(eq("step-1"), eq("node-1"), eq(1L), any(LocalDateTime.class), anyString())).thenReturn(true);
+        when(steps.findByStepId("step-1")).thenReturn(Optional.of(step));
+        when(steps.resumeApproval(eq("step-1"), any(), anyString(), eq(ChangeSetConstants.RESUME_MAX_ATTEMPTS),
+                anyString(), eq(CreativeStepStatus.WAITING_APPROVAL))).thenReturn(true);
+        when(identifiers.nextStateSessionId()).thenReturn("session-next");
+        when(runtimeProperties.executionTimeout(any())).thenReturn(Duration.ofMinutes(5));
 
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var codec = new ChangeSetCodec(new ObjectMapper(), factory.getValidator());
@@ -155,8 +201,8 @@ class ChangeSetApprovalServiceTests {
                     application,
                     codec,
                     new ApprovalProperties(Duration.ofHours(1), 20),
-                    mock(CreativeRuntimeProperties.class),
-                    mock(CreativeIdentifierGenerator.class),
+                    runtimeProperties,
+                    identifiers,
                     mock(ApplicationEventPublisher.class),
                     generationJobs,
                     mock(DirectorProjectTaskService.class));

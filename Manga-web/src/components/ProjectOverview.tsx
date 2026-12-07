@@ -64,6 +64,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
+import { queryClient, queryKeys } from '@/lib/queryClient'
 import { cn } from '@/lib/utils'
 
 const OVERVIEW_POLL_MS = 4000
@@ -98,8 +99,9 @@ export default function ProjectOverview({
 }: ProjectOverviewProps) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language
-  const [overview, setOverview] = useState<ProjectOverviewSnapshot | null>(null)
-  const [loading, setLoading] = useState(true)
+  const initialCachedOverview = queryClient.getQueryData<ProjectOverviewSnapshot>(queryKeys.projects.overview(projectId)) ?? null
+  const [overview, setOverview] = useState<ProjectOverviewSnapshot | null>(() => initialCachedOverview)
+  const [loading, setLoading] = useState(() => !initialCachedOverview)
   const [error, setError] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const [descExpanded, setDescExpanded] = useState(false)
@@ -114,13 +116,17 @@ export default function ProjectOverview({
   const importInputRef = useRef<HTMLInputElement>(null)
   const assetSectionRef = useRef<HTMLElement>(null)
   const requestScope = useRef(0)
-  const hasLoadedRef = useRef(false)
+  const hasLoadedRef = useRef(Boolean(initialCachedOverview))
 
-  const loadOverview = useCallback(async (silent = false) => {
+  const loadOverview = useCallback(async (silent = false, force = true) => {
     const version = ++requestScope.current
     if (!silent && !hasLoadedRef.current) setLoading(true)
     try {
-      const data: ProjectOverviewSnapshot = await getProjectOverview(accessToken, projectId)
+      const data: ProjectOverviewSnapshot = await queryClient.fetchQuery({
+        queryKey: queryKeys.projects.overview(projectId),
+        queryFn: () => getProjectOverview(accessToken, projectId),
+        ...(force ? { staleTime: 0 } : {}),
+      })
       if (version === requestScope.current) {
         hasLoadedRef.current = true
         setOverview(data)
@@ -136,15 +142,16 @@ export default function ProjectOverview({
   }, [accessToken, projectId])
 
   useEffect(() => {
-    hasLoadedRef.current = false
-    setOverview(null)
-    setLoading(true)
+    const cached = queryClient.getQueryData<ProjectOverviewSnapshot>(queryKeys.projects.overview(projectId)) ?? null
+    hasLoadedRef.current = Boolean(cached)
+    setOverview(cached)
+    setLoading(!cached)
     setError('')
     setAssetFilter('ALL')
     setDescExpanded(false)
-    void loadOverview()
+    void loadOverview(Boolean(cached), false)
     return () => { requestScope.current += 1 }
-  }, [loadOverview])
+  }, [projectId, loadOverview])
 
   useEffect(() => {
     const refresh = (event: Event) => {

@@ -48,7 +48,7 @@ public class CreativeTimelineQueryService {
     public CreativeTimelinePage find(String runId, long userId, long afterSequence, int limit) {
         var run = runs.findOwned(runId, userId).orElseThrow(() ->
                 new BusinessException(CommonResponseCode.FORBIDDEN, HttpStatus.FORBIDDEN));
-        int pageSize = Math.clamp(limit, 1, 200);
+        int pageSize = Math.clamp(limit, 1, 2000);
         var rows = events.findBatchAfter(runId, Math.max(0, afterSequence), pageSize + 1);
         var page = rows.stream().limit(pageSize).toList();
         var items = mapEvents(run, page);
@@ -58,12 +58,18 @@ public class CreativeTimelineQueryService {
 
     /** SSE 和分页复用同一白名单映射；每批固定次数读取，Worker 正文不再被隐藏。 */
     public List<CreativeTimelinePage.Item> publicEvents(String runId, List<CreativeEvent> page) {
+        if (page.isEmpty()) {
+            return List.of();
+        }
         var run = runs.findByRunId(runId).orElseThrow();
         return mapEvents(run, page);
     }
 
     /** 元数据按批次装载，避免每条事件回查步骤和计划。 */
     private List<CreativeTimelinePage.Item> mapEvents(CreativeRun run, List<CreativeEvent> page) {
+        if (page.isEmpty()) {
+            return List.of();
+        }
         Map<String, Integer> rounds = graph.plans(run.getRunId()).stream()
                 .collect(Collectors.toMap(plan -> plan.getPlanId(), plan -> plan.getRoundNo()));
         Map<String, CreativeStep> byId = steps.findByRunId(run.getRunId()).stream()

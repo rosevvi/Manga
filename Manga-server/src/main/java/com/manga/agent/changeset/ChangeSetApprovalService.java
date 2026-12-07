@@ -125,11 +125,18 @@ public class ChangeSetApprovalService {
             long userId = run.getUserId();
             boolean directMediaTask = run.getTriggerSource() == CreativeRunTriggerSource.MANUAL
                     && run.getOperationType().isMediaGeneration();
+            boolean directStoryboardTask = run.getTriggerSource() == CreativeRunTriggerSource.MANUAL
+                    && run.getOperationType() == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD
+                    && proposal.getKind() == ChangeSetKind.STORYBOARD;
             String comment = directMediaTask
                     ? ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT
-                    : fullAccess ? ChangeSetConstants.FULL_ACCESS_APPROVAL_COMMENT : ChangeSetConstants.AUTO_APPLIED_COMMENT;
+                    : directStoryboardTask
+                            ? ChangeSetConstants.DIRECT_STORYBOARD_GENERATION_COMMENT
+                            : fullAccess ? ChangeSetConstants.FULL_ACCESS_APPROVAL_COMMENT : ChangeSetConstants.AUTO_APPLIED_COMMENT;
             ApprovalResult result = application.apply(proposal, userId, CreativeActor.user(userId), comment);
-            ApprovalSource source = directMediaTask ? ApprovalSource.DIRECT_MEDIA : ApprovalSource.PREAUTHORIZED;
+            ApprovalSource source = directMediaTask
+                    ? ApprovalSource.DIRECT_MEDIA
+                    : directStoryboardTask ? ApprovalSource.DIRECT_STORYBOARD : ApprovalSource.PREAUTHORIZED;
             finish(proposal, approval, run, result.status(), comment, userId, result.resourceIds(), result.taskRunId(), true, source);
             return true;
         }

@@ -26,7 +26,10 @@ export const APPROVAL_DECISION = Object.freeze({ APPROVE: 'APPROVE', REJECT: 'RE
 export const APPROVAL_STATUS = Object.freeze({ APPROVED: 'APPROVED' } as const)
 
 /** 审批结果的稳定来源标识。 */
-export const APPROVAL_SOURCE = Object.freeze({ DIRECT_MEDIA: 'DIRECT_MEDIA' } as const)
+export const APPROVAL_SOURCE = Object.freeze({
+  DIRECT_MEDIA: 'DIRECT_MEDIA',
+  DIRECT_STORYBOARD: 'DIRECT_STORYBOARD',
+} as const)
 
 /** 人工保存时使用的版本冲突编码。 */
 export const REVISION_CONFLICT_CODE = 'REVISION_CONFLICT'

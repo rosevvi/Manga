@@ -90,14 +90,23 @@ class DirectorProjectTaskServiceTests {
         var fullAccessContext = directorContext("director-full", true, true);
         service.start(task, fullAccessContext);
 
+        // 2.5 助手对话调起分镜生成任务时，遵循会话的常规自动应用设置（ASK 需审批，ASSISTED 自动应用分镜）
+        var storyboardTask = new DirectorProjectTask(DirectorProjectTask.Operation.GENERATE_CHAPTER_STORYBOARD, TARGET, "生成本章分镜", null);
+        service.start(storyboardTask, directorContext("director-ask-sb", false, false));
+        service.start(storyboardTask, directorContext("director-assisted-sb", true, false));
+
         var commands = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
-        verify(admission, times(2)).admit(commands.capture());
+        verify(admission, times(4)).admit(commands.capture());
         assertThat(commands.getAllValues().get(0).autoApplyChanges()).isFalse();
         assertThat(commands.getAllValues().get(0).autoApproveRiskyChanges()).isFalse();
         assertThat(commands.getAllValues().get(1).autoApplyChanges()).isTrue();
         assertThat(commands.getAllValues().get(1).autoApproveRiskyChanges()).isTrue();
+        assertThat(commands.getAllValues().get(2).autoApplyChanges()).isFalse();
+        assertThat(commands.getAllValues().get(2).autoApproveRiskyChanges()).isFalse();
+        assertThat(commands.getAllValues().get(3).autoApplyChanges()).isTrue();
+        assertThat(commands.getAllValues().get(3).autoApproveRiskyChanges()).isFalse();
 
-        // 3. 系统任务直接发起图片或视频生成默认免审批，非媒体任务仍保持需审批
+        // 3. 系统任务直接发起图片、视频和分镜生成默认免审批，剧本生成仍保持需审批
         var directAssetImage = StartCreativeRunCommand.manual(USER, "req-asset", PROJECT,
                 CreativeOperationType.GENERATE_ASSET_IMAGE,
                 new CreativeResourceReference(CreativeResourceType.ASSET_VISUAL, TARGET),
@@ -116,6 +125,10 @@ class DirectorProjectTaskServiceTests {
                 CreativeOperationType.GENERATE_CHAPTER_STORYBOARD,
                 new CreativeResourceReference(CreativeResourceType.CHAPTER, TARGET),
                 AgentPermissionPolicy.PROPOSE_CHANGES, "生成分镜");
+        var manualScriptChapter = StartCreativeRunCommand.manual(USER, "req-script-chapter", PROJECT,
+                CreativeOperationType.GENERATE_SCRIPT_CHAPTER,
+                new CreativeResourceReference(CreativeResourceType.PROJECT, PROJECT),
+                AgentPermissionPolicy.PROPOSE_CHANGES, "生成新章节");
 
         assertThat(directAssetImage.autoApplyChanges()).isTrue();
         assertThat(directAssetImage.autoApproveRiskyChanges()).isTrue();
@@ -123,8 +136,10 @@ class DirectorProjectTaskServiceTests {
         assertThat(directShotImage.autoApproveRiskyChanges()).isTrue();
         assertThat(directShotVideo.autoApplyChanges()).isTrue();
         assertThat(directShotVideo.autoApproveRiskyChanges()).isTrue();
-        assertThat(manualStoryboard.autoApplyChanges()).isFalse();
+        assertThat(manualStoryboard.autoApplyChanges()).isTrue();
         assertThat(manualStoryboard.autoApproveRiskyChanges()).isFalse();
+        assertThat(manualScriptChapter.autoApplyChanges()).isFalse();
+        assertThat(manualScriptChapter.autoApproveRiskyChanges()).isFalse();
     }
 
     @Test

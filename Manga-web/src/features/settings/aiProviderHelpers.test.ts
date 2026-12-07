@@ -25,11 +25,24 @@ describe('aiProviderHelpers webSearchMode', () => {
       name: 'Image Gen',
       providerType: 'OPENAI',
       modelType: 'IMAGE',
+      callTimeout: 'MINUTES_60',
       webSearchMode: 'AUTO',
       baseUrl: 'https://api.openai.com',
       defaultModel: 'gpt-image-1',
     })
     expect(imagePayload.webSearchMode).toBe(DEFAULT_MODEL_WEB_SEARCH_MODE)
+    expect(imagePayload.callTimeout).toBe('MINUTES_60')
+
+    const videoPayload = buildConfigPayload({
+      ...EMPTY_AI_FORM,
+      name: 'Video Gen',
+      providerType: 'AGNES',
+      modelType: 'VIDEO',
+      callTimeout: 'HOURS_2',
+      baseUrl: 'https://apihub.agnes-ai.com',
+      defaultModel: 'agnes-video-2.5-flash',
+    })
+    expect(videoPayload.callTimeout).toBe('HOURS_2')
   })
 
   it('maps webSearchMode cleanly in formFromConfig with DISABLED default', () => {

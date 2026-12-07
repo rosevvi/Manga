@@ -18,7 +18,9 @@ import com.manga.agent.event.CreativeEventSources;
 import com.manga.agent.execution.CreativeDispatchSignal;
 import com.manga.agent.execution.CreativeRuntimeInstanceIdentity;
 import com.manga.agent.state.AgentStateSessionService;
+import com.manga.common.enums.ModelCallTimeout;
 import com.manga.common.exception.BusinessException;
+import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.CreativeChangeSet;
 import com.manga.entity.CreativeDispatchOutbox;
@@ -139,7 +141,8 @@ public class GenerationJobService {
         long previous = job.getOwnerEpoch();
         if (run.getStatus().isTerminal() || run.getStatus() == CreativeRunStatus.CANCEL_REQUESTED) job.setCancelRequested(true);
         if (job.getStatus() == GenerationJobStatus.SUBMITTING && !providers.require(job).idempotentSubmission()) {
-            unknown(job, GenerationError.SUBMISSION_UNKNOWN); jobs.save(job, previous); emit(job, CreativeEventType.JOB_PROGRESS); return null;
+            terminal(job, GenerationJobStatus.FAILED, GenerationError.SUBMISSION_UNKNOWN, "提交请求执行中断或超时，未收到供应商结果");
+            jobs.save(job, previous); jobs.submission(id, SubmissionStatus.DONE, actor()); finish(job); return null;
         }
         if (job.getStatus() == GenerationJobStatus.PENDING_SUBMISSION) {
             if (Boolean.TRUE.equals(job.getCancelRequested())) {
@@ -152,13 +155,18 @@ public class GenerationJobService {
             transition(job, GenerationJobStatus.SUBMITTING); job.setSubmittedAt(now);
             jobs.submission(id, SubmissionStatus.CLAIMED, actor());
             emit(job, CreativeEventType.JOB_SUBMITTED);
-        } else if (Objects.nonNull(job.getSubmittedAt()) && job.getSubmittedAt().plus(properties.maxAge()).isBefore(now)) {
-            if (job.getStatus() == GenerationJobStatus.MATERIALIZING) {
-                terminal(job, GenerationJobStatus.FAILED, GenerationError.STORAGE); jobs.save(job, previous); finish(job); return null;
+        } else if (Objects.nonNull(job.getSubmittedAt())) {
+            Duration maxWait = resolveMaxWait(job);
+            if (job.getSubmittedAt().plus(maxWait).isBefore(now)) {
+                GenerationError timeoutError = job.getStatus() == GenerationJobStatus.MATERIALIZING
+                        ? GenerationError.STORAGE : GenerationError.TIMEOUT;
+                String detail = job.getStatus() == GenerationJobStatus.MATERIALIZING
+                        ? null
+                        : "生成已超过模型最大调用时限（" + formatDuration(maxWait) + "），已停止等待";
+                terminal(job, GenerationJobStatus.FAILED, timeoutError, detail); jobs.save(job, previous); finish(job); return null;
             }
-            unknown(job, GenerationError.TIMEOUT); jobs.save(job, previous); emit(job, CreativeEventType.JOB_PROGRESS); return null;
         }
-        job.setOwnerEpoch(previous + 1); job.setOwnerInstanceId(identity.value()); job.setLeaseUntil(now.plus(properties.lease()));
+        job.setOwnerEpoch(previous + 1); job.setOwnerInstanceId(identity.value()); job.setLeaseUntil(now.plus(resolveLease(job)));
         job.setAttempts(job.getAttempts() + 1); job.setUpdatedBy(actor()); jobs.save(job, previous);
         return job;
     }
@@ -172,12 +180,15 @@ public class GenerationJobService {
         GenerationSnapshot snapshot = result.snapshot();
         if (job.getStatus() == GenerationJobStatus.SUBMITTING) jobs.submission(job.getJobId(), SubmissionStatus.DONE, actor());
         job.setProviderJobId(result.providerJobId()); job.setProgress(snapshot.progress());
+        String snapshotMessage = Objects.nonNull(snapshot.errorMessage()) && !snapshot.errorMessage().isBlank()
+                ? GenerationErrorFormatter.truncate(snapshot.errorMessage())
+                : Objects.isNull(snapshot.error()) ? null : snapshot.error().message();
         job.setErrorCode(Objects.isNull(snapshot.error()) ? null : snapshot.error().code());
-        job.setErrorMessage(Objects.isNull(snapshot.error()) ? null : snapshot.error().message());
+        job.setErrorMessage(snapshotMessage);
         if (Boolean.TRUE.equals(job.getCancelRequested()) && snapshot.status() == GenerationJobStatus.MATERIALIZING) {
             terminal(job, GenerationJobStatus.CANCELLED, null);
         } else if (snapshot.status().isTerminal()) {
-            terminal(job, snapshot.status(), snapshot.error());
+            terminal(job, snapshot.status(), snapshot.error(), snapshotMessage);
         } else {
             transition(job, snapshot.status()); job.setResultBase64(snapshot.imageBase64()); job.setResultUrl(snapshot.resultUrl());
         }
@@ -227,22 +238,28 @@ public class GenerationJobService {
                 .createdBy(actor()).updatedBy(actor()).build());
     }
 
-    /** 提交失败按确定性分类；查询/转存故障只退避当前阶段，不回到生成提交。 */
+    /** 提交失败直接进入 FAILED 终态并展示具体原因（不自动重提，也不卡人工核对）；查询/转存故障按当前阶段退避。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void failed(GenerationJob claim, GenerationError error) {
+        failed(claim, error, null);
+    }
+
+    /** 记录带脱敏详情的失败结果；提交阶段直接终态失败，查询/转存暂态错误只退避当前阶段。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void failed(GenerationJob claim, GenerationError error, String detail) {
         runs.lockByRunId(claim.getRunId());
         GenerationJob job = jobs.lock(claim.getJobId());
         if (!owned(job, claim)) return;
         if (job.getStatus() == GenerationJobStatus.SUBMITTING) {
-            if (error == GenerationError.AUTHENTICATION || error == GenerationError.REJECTED || error == GenerationError.RATE_LIMIT
-                    || error == GenerationError.REFERENCE_UNAVAILABLE || error == GenerationError.REFERENCES_UNSUPPORTED) {
-                terminal(job, GenerationJobStatus.FAILED, error); jobs.submission(job.getJobId(), SubmissionStatus.DONE, actor());
-            } else unknown(job, GenerationError.SUBMISSION_UNKNOWN);
+            terminal(job, GenerationJobStatus.FAILED, error, detail);
+            jobs.submission(job.getJobId(), SubmissionStatus.DONE, actor());
         } else if (job.getStatus() == GenerationJobStatus.MATERIALIZING
                 && (error == GenerationError.PROTOCOL || error == GenerationError.RESULT_EXPIRED)) {
-            terminal(job, GenerationJobStatus.FAILED, error);
+            terminal(job, GenerationJobStatus.FAILED, error, detail);
         } else {
-            job.setErrorCode(error.code()); job.setErrorMessage(error.message()); release(job);
+            job.setErrorCode(error.code());
+            job.setErrorMessage(transientRetryMessage(job.getStatus()));
+            release(job);
             long multiplier = 1L << Math.min(job.getAttempts(), 10);
             job.setNextActionAt(LocalDateTime.now().plus(Duration.ofMillis(Math.min(properties.maxBackoff().toMillis(), properties.pollInterval().toMillis() * multiplier))));
         }
@@ -300,16 +317,62 @@ public class GenerationJobService {
         job.setOwnerInstanceId(null); job.setLeaseUntil(null); job.setUpdatedBy(actor());
         job.setNextActionAt(job.getStatus() == GenerationJobStatus.MATERIALIZING ? LocalDateTime.now() : LocalDateTime.now().plus(properties.pollInterval()));
     }
-    /** 未知请求保留风险容量和人工核对责任。 */
-    private void unknown(GenerationJob job, GenerationError error) {
-        transition(job, GenerationJobStatus.UNKNOWN); job.setErrorCode(error.code()); job.setErrorMessage(error.message()); release(job);
-        jobs.submission(job.getJobId(), SubmissionStatus.UNKNOWN, actor());
-    }
     /** 终态撤销执行权，清除暂存媒体，避免长期重复保留大对象。 */
     private void terminal(GenerationJob job, GenerationJobStatus status, GenerationError error) {
+        terminal(job, status, error, null);
+    }
+    /** 终态保存脱敏后的可读错误详情，便于界面直接向用户展示原因。 */
+    private void terminal(GenerationJob job, GenerationJobStatus status, GenerationError error, String detail) {
         transition(job, status); job.setFinishedAt(LocalDateTime.now()); job.setResultBase64(null); job.setResultUrl(null);
-        job.setErrorCode(Objects.isNull(error) ? null : error.code()); job.setErrorMessage(Objects.isNull(error) ? null : error.message()); release(job);
+        job.setErrorCode(Objects.isNull(error) ? null : error.code());
+        job.setErrorMessage(resolveMessage(error, detail)); release(job);
         if (status == GenerationJobStatus.SUCCEEDED) job.setProgress(100);
+    }
+    private static String resolveMessage(GenerationError error, String detail) {
+        if (Objects.nonNull(detail) && !detail.isBlank()) return GenerationErrorFormatter.truncate(detail);
+        return Objects.isNull(error) ? null : error.message();
+    }
+    /** 作业仍在后台执行或保存时，用温和的自然语言说明进度同步波动，不误导为任务失败。 */
+    private static String transientRetryMessage(GenerationJobStatus status) {
+        if (status == GenerationJobStatus.MATERIALIZING) {
+            return "内容已生成，下载稍有波动，正在自动重试保存";
+        }
+        return "模型仍在生成中，进度同步稍慢，请耐心等待";
+    }
+    /** 读取用户配置的模型最大调用时限：图片控制同步请求与租约，视频控制整笔任务最长等待时间。 */
+    private ModelCallTimeout resolveCallTimeout(GenerationJob job) {
+        if (Objects.isNull(job.getConfigId()) || Objects.isNull(job.getUserId())) return null;
+        try {
+            ResolvedAiProviderConfig resolved = job.getMediaKind() == ChangeSetKind.VIDEO_GENERATION
+                    ? videoConfigs.resolve(job.getConfigId(), job.getUserId())
+                    : imageConfigs.resolve(job.getProvider(), job.getConfigId(), job.getUserId());
+            return Objects.isNull(resolved) ? null : resolved.callTimeout();
+        } catch (RuntimeException exception) {
+            return null;
+        }
+    }
+    /** 按模型配置计算异步生成最长等待时长；“不限制”时沿用平台治理上限（默认 24 小时）。 */
+    private Duration resolveMaxWait(GenerationJob job) {
+        ModelCallTimeout configured = resolveCallTimeout(job);
+        if (Objects.isNull(configured) || configured == ModelCallTimeout.UNLIMITED) return properties.maxAge();
+        Duration duration = configured.duration();
+        return duration.isZero() || duration.isNegative() ? properties.maxAge() : duration;
+    }
+    /** 同步生图若配置了更长的模型调用时限，同步拉长单次执行租约防止中途误判超时。 */
+    private Duration resolveLease(GenerationJob job) {
+        Duration baseLease = properties.lease();
+        if (job.getStatus() != GenerationJobStatus.SUBMITTING || job.getMediaKind() == ChangeSetKind.VIDEO_GENERATION) {
+            return baseLease;
+        }
+        ModelCallTimeout configured = resolveCallTimeout(job);
+        if (Objects.isNull(configured)) return baseLease;
+        Duration needed = SynchronousImageProvider.resolveRequestTimeout(configured, properties.httpTimeout()).plusMinutes(2);
+        return needed.compareTo(baseLease) > 0 ? needed : baseLease;
+    }
+    private static String formatDuration(Duration duration) {
+        long minutes = duration.toMinutes();
+        if (minutes >= 60 && minutes % 60 == 0) return (minutes / 60) + " 小时";
+        return Math.max(1, minutes) + " 分钟";
     }
     /** 事件和恢复命令携带同一安全摘要。 */
     private GenerationJobEvent summary(GenerationJob job) {

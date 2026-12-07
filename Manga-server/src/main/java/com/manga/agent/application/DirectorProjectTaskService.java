@@ -62,7 +62,10 @@ public class DirectorProjectTaskService {
         boolean autoApproveMedia = task.operationType().runtimeType().isMediaGeneration()
                 && Boolean.TRUE.equals(run.getAutoApplyChanges())
                 && Boolean.TRUE.equals(run.getAutoApproveRiskyChanges());
-        return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task, autoApproveMedia);
+        boolean autoApproveStoryboard = task.operationType() == DirectorProjectTask.Operation.GENERATE_CHAPTER_STORYBOARD
+                && Boolean.TRUE.equals(run.getAutoApplyChanges());
+        return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task,
+                autoApproveMedia || autoApproveStoryboard, autoApproveMedia);
     }
 
     /** 恢复首版工具调用时保留已受理子任务的原幂等标识。 */
@@ -167,7 +170,7 @@ public class DirectorProjectTaskService {
                 .filter(run -> !run.getStatus().isTerminal())
                 .map(run -> new CreativeRunStartResult(run.getRunId(), run.getConversationId(), run.getProjectId(),
                         run.getStatus(), run.getStartedAt(), run.getFinishedAt(), run.getErrorCode(), run.getErrorMessage()))
-                .orElseGet(() -> admit(userId, projectId, changeSetId, task, false));
+                .orElseGet(() -> admit(userId, projectId, changeSetId, task, false, false));
     }
 
     /** 资产读取与写入任务的结果只对同项目、同用户公开。 */
@@ -235,7 +238,7 @@ public class DirectorProjectTaskService {
     }
 
     private CreativeRunStartResult admit(long userId, long projectId, String source, DirectorProjectTask task,
-            boolean autoApproveMedia) {
+            boolean autoApplyChanges, boolean autoApproveRiskyChanges) {
         var operation = task.operationType();
         String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes((source + ":" + operation.name() + ":" + task.resourceId())
                 .getBytes(StandardCharsets.UTF_8));
@@ -247,6 +250,6 @@ public class DirectorProjectTaskService {
         };
         return admission.getObject().admit(StartCreativeRunCommand.manual(userId, requestId, projectId, operation.runtimeType(),
                 new CreativeResourceReference(operation.getTargetType(), task.resourceId()), operation.getPermission(), instruction,
-                autoApproveMedia, autoApproveMedia));
+                autoApplyChanges, autoApproveRiskyChanges));
     }
 }

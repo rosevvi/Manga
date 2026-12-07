@@ -6,9 +6,11 @@ import {
   AudioLines,
   ChevronLeft,
   ChevronRight,
+  Clock,
   FileText,
   Film,
   Image as ImageIcon,
+  LoaderCircle,
   MessageSquare,
   Pencil,
   Plus,
@@ -25,14 +27,23 @@ import {
   reorderStoryboardShots,
   updateStoryboardShot,
 } from '@/api/projectApi'
-import { createManualRun } from '@/api/creativeRunApi'
+import { createManualRun, listProjectCreativeRuns } from '@/api/creativeRunApi'
 import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { PROJECT_LIMITS, STORYBOARD_SHOT_STATUS } from '@/constants/project'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { DEFAULT_VIDEO_SETTINGS, VIDEO_SECONDS_RANGE } from '@/constants/generation'
+import { queryClient, queryKeys } from '@/lib/queryClient'
 import { toast } from '@/stores/toastStore'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
-import { openCreativeTask } from './creativeTaskEvents'
+import { OPEN_CREATIVE_TASK, openCreativeTask } from './creativeTaskEvents'
+import {
+  extractActiveChapterStoryboardRuns,
+  findCompletedStoryboardRunIds,
+  mergeChapterStoryboardRuns,
+  pruneObservedOptimisticRuns,
+  storyboardRunDisplay,
+  type ChapterStoryboardRun,
+} from './storyboardChapterRuns'
 import useUnsavedChanges, { useConfirmCreativeNavigation } from './useUnsavedChanges'
 import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import { pushWorkspaceHistory, replaceWorkspaceHistory } from './workspaceHistory'
@@ -105,6 +116,9 @@ const SHOT_METADATA_FIELDS = [
 const ALL = 'all'
 const UNASSIGNED = 'unassigned'
 const UNNAMED_SCENE = '未命名场景'
+const ACTIVE_STORYBOARD_RUN_POLL_MS = 3000
+const WAITING_STORYBOARD_RUN_POLL_MS = 6000
+const IDLE_STORYBOARD_RUN_POLL_MS = 8000
 const STORYBOARD_SIDE_PANEL = { VIDEO: 'video', ASSETS: 'assets' } as const
 const STORYBOARD_SIDE_TABS = [
   [STORYBOARD_SIDE_PANEL.VIDEO, '视频'],
@@ -145,16 +159,27 @@ export default function StoryboardModule({
   const { t } = useTranslation()
   const confirm = useWorkspaceConfirm()
   const confirmCreativeNavigation = useConfirmCreativeNavigation()
-  const [project, setProject] = useState<any>(null)
-  const [shots, setShots] = useState<any[]>([])
-  const [chapters, setChapters] = useState<any[]>([])
+  const initialWorkspace = projectId
+    ? queryClient.getQueryData<any>(queryKeys.projects.workspace(projectId))
+    : undefined
+  const initialShots = projectId
+    ? queryClient.getQueryData<any[]>(queryKeys.projects.storyboards(projectId))
+    : undefined
+  const initialManualRuns = projectId
+    ? queryClient.getQueryData<any>(queryKeys.projects.manualRuns(projectId))
+    : undefined
+  const initialActiveRuns = initialManualRuns ? extractActiveChapterStoryboardRuns(initialManualRuns) : {}
+
+  const [project, setProject] = useState<any>(() => initialWorkspace?.project ?? null)
+  const [shots, setShots] = useState<any[]>(() => initialShots ?? [])
+  const [chapters, setChapters] = useState<any[]>(() => initialWorkspace?.script?.chapters ?? [])
   const [selection, setSelection] = useState(restoredSelection)
   const [form, setForm] = useState<ShotFormState>(EMPTY_SHOT)
   const [baseline, setBaseline] = useState(JSON.stringify(EMPTY_SHOT))
   const [creating, setCreating] = useState(false)
   const [editingShotId, setEditingShotId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => Boolean(projectId && (!initialWorkspace || !initialShots)))
   const [error, setError] = useState('')
   const [mobileView, setMobileView] = useState<'directory' | 'content' | 'media'>(
     () => (stage === 'GENERATION' ? 'media' : 'content'),
@@ -162,6 +187,9 @@ export default function StoryboardModule({
   const [sidePanel, setSidePanel] = useState<'video' | 'assets'>(STORYBOARD_SIDE_PANEL.VIDEO)
   const [railStatus, setRailStatus] = useState<string>(ALL)
   const [videoSettings, setVideoSettings] = useState<{ seconds: number; aspectRatio: string }>(DEFAULT_VIDEO_SETTINGS)
+  const [serverChapterRuns, setServerChapterRuns] = useState<Record<string, ChapterStoryboardRun>>(() => initialActiveRuns)
+  const [optimisticChapterRuns, setOptimisticChapterRuns] = useState<Record<string, ChapterStoryboardRun>>({})
+  const [revealChapterSignal, setRevealChapterSignal] = useState<{ chapterId: string; version: number } | null>(null)
 
   const filmstrip = useRef<HTMLDivElement>(null)
   const shotDetails = useRef<HTMLFormElement>(null)
@@ -169,7 +197,17 @@ export default function StoryboardModule({
   const readVersion = useRef(0)
   const editContext = useRef(0)
   const current = useRef(false)
+  const previousActiveRunsRef = useRef<Record<string, ChapterStoryboardRun>>(initialActiveRuns)
+  const optimisticRunsRef = useRef<Record<string, ChapterStoryboardRun>>({})
+  const pollChapterRunsRef = useRef<(() => void) | null>(null)
+  const loadRef = useRef<((force?: boolean) => Promise<void>) | null>(null)
   const dirty = JSON.stringify(form) !== baseline
+
+  optimisticRunsRef.current = optimisticChapterRuns
+  const activeChapterRuns = useMemo(
+    () => mergeChapterStoryboardRuns(serverChapterRuns, optimisticChapterRuns),
+    [serverChapterRuns, optimisticChapterRuns],
+  )
 
   useUnsavedChanges(dirty)
   current.current = dirty
@@ -254,14 +292,26 @@ export default function StoryboardModule({
     return () => window.removeEventListener('popstate', pop)
   }, [])
 
-  const load = async () => {
+  const load = async (force = false) => {
     const version = ++readVersion.current
     if (!projectId) return
-    setLoading(true)
+    const hasCached = Boolean(
+      queryClient.getQueryData(queryKeys.projects.storyboards(projectId))
+      && queryClient.getQueryData(queryKeys.projects.workspace(projectId)),
+    )
+    if (!hasCached) setLoading(true)
     try {
       const [items, workspace] = await Promise.all([
-        getStoryboardShots(accessToken, projectId, { videoPreview: true }),
-        getProjectWorkspace(accessToken, projectId),
+        queryClient.fetchQuery({
+          queryKey: queryKeys.projects.storyboards(projectId),
+          queryFn: () => getStoryboardShots(accessToken, projectId, { videoPreview: true }),
+          ...(force ? { staleTime: 0 } : {}),
+        }),
+        queryClient.fetchQuery({
+          queryKey: queryKeys.projects.workspace(projectId),
+          queryFn: () => getProjectWorkspace(accessToken, projectId),
+          ...(force ? { staleTime: 0 } : {}),
+        }),
       ])
       if (version !== readVersion.current) return
       setProject(workspace.project)
@@ -274,17 +324,105 @@ export default function StoryboardModule({
       if (version === readVersion.current) setLoading(false)
     }
   }
+  loadRef.current = load
 
   useEffect(() => {
-    setCreating(false); setEditingShotId(null); setForm(EMPTY_SHOT); setBaseline(JSON.stringify(EMPTY_SHOT))
-    setSelection(restoredSelection()); void load()
+    setCreating(false); setEditingShotId(null)
+    setSelection(restoredSelection()); void load(false)
     return () => { readVersion.current += 1; editContext.current += 1 }
+  }, [accessToken, projectId])
+
+  useEffect(() => {
+    const cachedRunsPage = projectId
+      ? queryClient.getQueryData<any>(queryKeys.projects.manualRuns(projectId))
+      : undefined
+    const seededRuns = cachedRunsPage ? extractActiveChapterStoryboardRuns(cachedRunsPage) : {}
+    setServerChapterRuns(seededRuns)
+    setOptimisticChapterRuns({})
+    previousActiveRunsRef.current = seededRuns
+    if (!accessToken || !projectId) {
+      pollChapterRunsRef.current = null
+      return undefined
+    }
+    let disposed = false
+    let pending = false
+    let pollAgain = false
+    let timer: number | undefined
+
+    async function poll() {
+      window.clearTimeout(timer)
+      if (disposed || document.hidden) return
+      if (pending) {
+        pollAgain = true
+        return
+      }
+      pending = true
+      let delay = IDLE_STORYBOARD_RUN_POLL_MS
+      try {
+        const page = await listProjectCreativeRuns(accessToken, projectId)
+        if (disposed) return
+        queryClient.setQueryData(queryKeys.projects.manualRuns(projectId), page)
+        const nextServer = extractActiveChapterStoryboardRuns(page)
+        const nextOptimistic = pruneObservedOptimisticRuns(optimisticRunsRef.current, page)
+        const nextCombined = mergeChapterStoryboardRuns(nextServer, nextOptimistic)
+        const completedIds = findCompletedStoryboardRunIds(previousActiveRunsRef.current, nextCombined, page)
+        previousActiveRunsRef.current = nextCombined
+        optimisticRunsRef.current = nextOptimistic
+        setServerChapterRuns(nextServer)
+        setOptimisticChapterRuns(nextOptimistic)
+        if (completedIds.length > 0) {
+          void loadRef.current?.(true)
+        }
+        const liveRuns = Object.values(nextCombined)
+        if (liveRuns.some((item) => item.status !== 'WAITING')) {
+          delay = ACTIVE_STORYBOARD_RUN_POLL_MS
+        } else if (liveRuns.length > 0) {
+          delay = WAITING_STORYBOARD_RUN_POLL_MS
+        }
+      } catch {
+        // 保留上次任务快照，等待下次轮询恢复。
+      } finally {
+        pending = false
+        if (!disposed && !document.hidden) {
+          if (pollAgain) {
+            pollAgain = false
+            void poll()
+          } else {
+            timer = window.setTimeout(() => { void poll() }, delay)
+          }
+        }
+      }
+    }
+
+    const handleWake = () => {
+      if (!document.hidden) void poll()
+    }
+    const handleProjectEvent = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      if (!detail?.projectId || String(detail.projectId) === String(projectId)) {
+        void poll()
+      }
+    }
+
+    pollChapterRunsRef.current = () => { void poll() }
+    void poll()
+    document.addEventListener('visibilitychange', handleWake)
+    window.addEventListener(OPEN_CREATIVE_TASK, handleProjectEvent)
+    window.addEventListener(CREATIVE_PROJECT_CHANGED, handleProjectEvent)
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      pollChapterRunsRef.current = null
+      document.removeEventListener('visibilitychange', handleWake)
+      window.removeEventListener(OPEN_CREATIVE_TASK, handleProjectEvent)
+      window.removeEventListener(CREATIVE_PROJECT_CHANGED, handleProjectEvent)
+    }
   }, [accessToken, projectId])
 
   useEffect(() => {
     const refresh = (event: Event) => {
       const detail = (event as CustomEvent).detail
-      if (String(detail?.projectId) === String(projectId)) void load()
+      if (String(detail?.projectId) === String(projectId)) void load(true)
     }
     window.addEventListener(CREATIVE_PROJECT_CHANGED, refresh)
     return () => window.removeEventListener(CREATIVE_PROJECT_CHANGED, refresh)
@@ -372,7 +510,7 @@ export default function StoryboardModule({
       if (railStatus !== ALL && saved.status !== railStatus) setRailStatus(ALL)
       const query = new URLSearchParams({ chapter: chapterOf(saved), shot: String(saved.id) })
       replaceWorkspaceHistory(`${window.location.pathname}?${query}`)
-      await load()
+      await load(true)
     } catch (failure) {
       if (version === editContext.current) {
         const message = failure instanceof Error ? failure.message : String(failure)
@@ -395,7 +533,7 @@ export default function StoryboardModule({
     try {
       await deleteStoryboardShot(accessToken, projectId, selectedShot.id)
       setForm(EMPTY_SHOT); setBaseline(JSON.stringify(EMPTY_SHOT))
-      await load()
+      await load(true)
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure)
       setError(message)
@@ -417,7 +555,9 @@ export default function StoryboardModule({
       const updatedShots = await reorderStoryboardShots(accessToken, projectId, reordered.map((shot) => shot.id))
       setShots((currentShots) => {
         const previews = new Map(currentShots.map((shot) => [shot.id, shot.videoPreview]))
-        return updatedShots.map((shot: any) => ({ ...shot, videoPreview: previews.get(shot.id) }))
+        const merged = updatedShots.map((shot: any) => ({ ...shot, videoPreview: previews.get(shot.id) }))
+        queryClient.setQueryData(queryKeys.projects.storyboards(projectId), merged)
+        return merged
       })
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure)
@@ -429,20 +569,41 @@ export default function StoryboardModule({
   }
 
   const generateChapter = async () => {
-    if (!chapterId || saving || dirty) return
+    if (!chapterId || saving) return
+    const chapterKey = String(chapterId)
+    const activeRun = activeChapterRuns[chapterKey]
+    if (activeRun) {
+      openCreativeTask(activeRun.runId, projectId)
+      return
+    }
+    if (dirty) return
     setSaving(true)
     try {
-      const chapter = chapters.find((item) => String(item.id) === String(chapterId))
+      const chapter = chapters.find((item) => String(item.id) === chapterKey)
       const run = await createManualRun(accessToken, {
         requestId: globalThis.crypto.randomUUID(),
         projectId,
         operationType: CREATIVE_OPERATION.GENERATE_CHAPTER_STORYBOARD,
         permissionPolicy: CREATIVE_PERMISSION.PROPOSE_CHANGES,
         target: { resourceType: CREATIVE_RESOURCE.CHAPTER, resourceId: chapterId },
-        instruction: `为章节《${chapter?.title || chapterId}》生成分镜提案，等待批准后保存。`,
+        instruction: `为章节《${chapter?.title || chapterId}》生成分镜并自动保存。`,
       })
+      const createdRun: ChapterStoryboardRun = {
+        runId: run.runId,
+        chapterId: chapterKey,
+        status: run.status || 'QUEUED',
+      }
+      const nextOptimistic = { ...optimisticRunsRef.current, [chapterKey]: createdRun }
+      optimisticRunsRef.current = nextOptimistic
+      setOptimisticChapterRuns(nextOptimistic)
+      previousActiveRunsRef.current = { ...previousActiveRunsRef.current, [chapterKey]: createdRun }
+      setRevealChapterSignal({ chapterId: chapterKey, version: Date.now() })
+      pollChapterRunsRef.current?.()
       openCreativeTask(run.runId, projectId)
-    } catch (failure) {
+    } catch (failure: any) {
+      if (failure?.code === 'ACTIVE_RUN_CONFLICT') {
+        pollChapterRunsRef.current?.()
+      }
       const message = failure instanceof Error ? failure.message : String(failure)
       setError(message)
       toast.error(message, '生成分镜失败')
@@ -453,6 +614,8 @@ export default function StoryboardModule({
 
   const currentIndex = shots.findIndex((shot) => shot.id === selectedShot?.id)
   const openedChapter = chapters.find((item) => String(item.id) === String(chapterId))
+  const openedChapterRun = chapterId ? activeChapterRuns[String(chapterId)] : undefined
+  const openedChapterRunMeta = openedChapterRun ? storyboardRunDisplay(openedChapterRun.status) : null
   const railFilters = [[ALL, '全部'], ...Object.entries(SHOT_STATUS_LABELS)]
 
   const hideDirectoryOnMobile = mobileView !== 'directory' ? 'hidden lg:flex' : 'flex'
@@ -460,7 +623,7 @@ export default function StoryboardModule({
   const hideMediaOnMobile = mobileView !== 'media' ? 'hidden lg:flex' : 'flex'
 
   return (
-    <section className="flex w-full flex-col gap-2.5 text-[13px] animate-studio-fade lg:h-[var(--studio-viewport-height,100dvh)] lg:overflow-hidden">
+    <section className="flex w-full flex-col gap-2.5 text-[13px] lg:h-[var(--studio-viewport-height,100dvh)] lg:overflow-hidden">
       <ProjectStudioHeader
         project={project}
         projectId={projectId}
@@ -479,12 +642,26 @@ export default function StoryboardModule({
         <Button
           variant="secondary"
           size="sm"
-          disabled={!chapterId || saving || dirty}
-          title={openedChapter ? `为《${openedChapter.title}》生成分镜` : '请选择剧本章节'}
+          disabled={!chapterId || saving || (!openedChapterRun && dirty)}
+          title={
+            openedChapterRunMeta
+              ? `${openedChapter ? `《${openedChapter.title}》` : '当前章节'}${openedChapterRunMeta.label}，点击查看任务`
+              : openedChapter
+                ? `为《${openedChapter.title}》生成分镜`
+                : '请选择剧本章节'
+          }
           onClick={() => { void generateChapter() }}
         >
-          <WandSparkles size={14} />
-          <span>生成分镜</span>
+          {openedChapterRunMeta ? (
+            openedChapterRunMeta.spinning ? (
+              <LoaderCircle size={14} className="animate-spin" />
+            ) : (
+              <Clock size={14} className="text-amber-300" />
+            )
+          ) : (
+            <WandSparkles size={14} />
+          )}
+          <span>{openedChapterRunMeta ? openedChapterRunMeta.headerLabel : '生成分镜'}</span>
         </Button>
         <Button size="sm" disabled={!project || saving} onClick={() => { void create() }}>
           <Plus size={14} />
@@ -535,6 +712,9 @@ export default function StoryboardModule({
           chapter={selection.chapter}
           selectedShot={selectedShot}
           chapterOf={chapterOf}
+          activeChapterRuns={activeChapterRuns}
+          revealChapterSignal={revealChapterSignal}
+          onOpenChapterRun={(runId) => openCreativeTask(runId, projectId)}
           onChapterChange={chooseChapter}
           onShotChange={chooseShot}
           onCreate={create}
@@ -674,16 +854,47 @@ export default function StoryboardModule({
           <div
             className={cn(
               hideContentOnMobile,
-              'min-w-0 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/[0.1] bg-[#111113] py-20 text-center lg:h-full lg:min-h-0 lg:overflow-y-auto',
+              'min-w-0 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/[0.1] bg-[#111113] px-6 py-20 text-center lg:h-full lg:min-h-0 lg:overflow-y-auto',
             )}
           >
-            <Film size={32} className="text-zinc-500" />
-            <h2 className="text-base font-semibold text-zinc-100">让文字变成镜头</h2>
-            <p className="text-xs text-zinc-400">选择章节生成分镜提案，或手动添加第一个镜头。</p>
-            <Button size="sm" disabled={!project || saving} onClick={() => { void create() }}>
-              <Plus size={14} />
-              <span>新增镜头</span>
-            </Button>
+            {openedChapterRun && openedChapterRunMeta ? (
+              <>
+                {openedChapterRunMeta.spinning ? (
+                  <LoaderCircle size={32} className="animate-spin text-zinc-300" />
+                ) : (
+                  <Clock size={32} className="text-amber-300" />
+                )}
+                <h2 className="text-base font-semibold text-zinc-100">
+                  {openedChapterRunMeta.emptyTitle(openedChapter?.title)}
+                </h2>
+                <p className="max-w-sm text-xs text-zinc-400">
+                  {openedChapterRunMeta.emptyDescription}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openCreativeTask(openedChapterRun.runId, projectId)}
+                  >
+                    <span>{openedChapterRunMeta.emptyActionLabel}</span>
+                  </Button>
+                  <Button size="sm" disabled={!project || saving} onClick={() => { void create() }}>
+                    <Plus size={14} />
+                    <span>新增镜头</span>
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <Film size={32} className="text-zinc-500" />
+                <h2 className="text-base font-semibold text-zinc-100">让文字变成镜头</h2>
+                <p className="text-xs text-zinc-400">选择章节生成分镜提案，或手动添加第一个镜头。</p>
+                <Button size="sm" disabled={!project || saving} onClick={() => { void create() }}>
+                  <Plus size={14} />
+                  <span>新增镜头</span>
+                </Button>
+              </>
+            )}
           </div>
         )}
 

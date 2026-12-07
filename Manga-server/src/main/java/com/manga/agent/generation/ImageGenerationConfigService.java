@@ -58,7 +58,7 @@ public class ImageGenerationConfigService {
                 input.width(), input.height(), snapshot);
     }
 
-    /** 官方 OpenAI 编辑端点与官方 Agnes 网关均支持接收参考图，其余兼容网关继续按文生图能力运行。 */
+    /** 官方 OpenAI 编辑端点与 Agnes 网关均支持接收参考图，其余兼容网关继续按文生图能力运行。 */
     public boolean supportsReferences(GenerationProviderKey provider, GenerationConfigSnapshot snapshot) {
         return snapshot != null && supportsReferences(provider, snapshot.baseUrl());
     }
@@ -87,7 +87,8 @@ public class ImageGenerationConfigService {
 
     /** 配置列表和作业执行使用相同的供应商识别规则。 */
     private GenerationProviderKey route(AiProviderType type, String model, String address) {
-        if (type == AiProviderType.AGNES && AgnesEndpoint.supports(address) && AgnesImageModel.find(model).isPresent()) {
+        if (type == AiProviderType.AGNES && AgnesEndpoint.supports(address)
+                && Objects.nonNull(model) && !model.isBlank()) {
             return GenerationProviderKey.AGNES;
         }
         if (Objects.isNull(type) || !COMPATIBLE_TYPES.contains(type) || !GenerationConstants.OPENAI_MODEL.equals(model)

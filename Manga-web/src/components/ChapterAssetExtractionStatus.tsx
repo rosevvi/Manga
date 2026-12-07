@@ -6,6 +6,7 @@ import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/co
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { CHAPTER_EXTRACTION_STARTED, openCreativeTask, RUN_STATUS_LABEL } from './creativeTaskEvents'
+import { queryClient, queryKeys } from '@/lib/queryClient'
 import { cn } from '@/lib/utils'
 
 const STATUS_POLL_INTERVAL_MS = 3000
@@ -26,17 +27,20 @@ export default function ChapterAssetExtractionStatus({
   chapterId,
   onComplete,
 }: ChapterAssetExtractionStatusProps) {
-  const [attempt, setAttempt] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
+  const initialCached = queryClient.getQueryData<any>(queryKeys.projects.chapterExtraction(projectId, chapterId))
+  const [attempt, setAttempt] = useState<any>(() => initialCached ?? null)
+  const [loading, setLoading] = useState(() => initialCached === undefined)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
-  const completed = useRef<string | null>(null)
+  const completed = useRef<string | null>(initialCached?.status === 'COMPLETED' ? initialCached.runId : null)
+  const sawActive = useRef<boolean>(Boolean(initialCached && !CREATIVE_TERMINAL_STATUSES.has(initialCached.status)))
 
   useEffect(() => {
     const onRetry = (event: Event) => {
       const detail = (event as CustomEvent).detail
       if (String(detail?.projectId) === String(projectId) && String(detail?.chapterId) === String(chapterId)) {
+        sawActive.current = true
         setReload((value) => value + 1)
       }
     }
@@ -49,19 +53,29 @@ export default function ChapterAssetExtractionStatus({
     let timer: number | undefined
     let failedReads = 0
 
-    async function check() {
+    async function check(force = false) {
       try {
-        const latest = await getChapterExtraction(accessToken, projectId, chapterId)
+        const latest = await queryClient.fetchQuery({
+          queryKey: queryKeys.projects.chapterExtraction(projectId, chapterId),
+          queryFn: () => getChapterExtraction(accessToken, projectId, chapterId),
+          ...(force ? { staleTime: 0 } : {}),
+        })
         if (!active) return
         failedReads = 0
         setAttempt(latest)
         setError('')
         if (latest && !CREATIVE_TERMINAL_STATUSES.has(latest.status)) {
-          timer = window.setTimeout(check, STATUS_POLL_INTERVAL_MS)
-        } else if (latest?.status === 'COMPLETED' && completed.current !== latest.runId) {
-          completed.current = latest.runId
-          void onComplete()
-          notifyCreativeProjectChanged(projectId)
+          sawActive.current = true
+          timer = window.setTimeout(() => { void check(true) }, STATUS_POLL_INTERVAL_MS)
+        } else if (latest?.status === 'COMPLETED') {
+          if (sawActive.current && completed.current !== latest.runId) {
+            sawActive.current = false
+            completed.current = latest.runId
+            void onComplete()
+            notifyCreativeProjectChanged(projectId)
+          } else {
+            completed.current = latest.runId
+          }
         }
       } catch (failure: any) {
         if (!active) return
@@ -69,7 +83,7 @@ export default function ChapterAssetExtractionStatus({
         if (transient && failedReads < STATUS_RETRY_LIMIT) {
           failedReads += 1
           setError('暂时无法读取识别状态，正在重试。')
-          timer = window.setTimeout(check, STATUS_RETRY_INTERVAL_MS)
+          timer = window.setTimeout(() => { void check(true) }, STATUS_RETRY_INTERVAL_MS)
         } else {
           setError(failure?.message || String(failure))
         }
@@ -78,7 +92,7 @@ export default function ChapterAssetExtractionStatus({
       }
     }
 
-    void check()
+    void check(reload > 0 || sawActive.current)
     return () => { active = false; window.clearTimeout(timer) }
   }, [accessToken, projectId, chapterId, reload, onComplete])
 
@@ -94,10 +108,15 @@ export default function ChapterAssetExtractionStatus({
         target: { resourceType: CREATIVE_RESOURCE.CHAPTER, resourceId: chapterId },
         instruction: '识别当前章节资产并登记。',
       })
+      sawActive.current = true
+      queryClient.setQueryData(queryKeys.projects.chapterExtraction(projectId, chapterId), run)
       setAttempt(run)
       setReload((value) => value + 1)
     } catch (failure: any) {
-      if (failure?.code === 'ACTIVE_RUN_CONFLICT') setReload((value) => value + 1)
+      if (failure?.code === 'ACTIVE_RUN_CONFLICT') {
+        sawActive.current = true
+        setReload((value) => value + 1)
+      }
       else setError(failure?.message || String(failure))
     } finally {
       setStarting(false)

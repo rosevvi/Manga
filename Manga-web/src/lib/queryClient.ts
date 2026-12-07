@@ -35,8 +35,15 @@ export const queryKeys = {
     all: ['projects'] as const,
     list: (token: string) => ['projects', 'list', token] as const,
     workspace: (projectId: number | string) => ['projects', 'workspace', String(projectId)] as const,
+    overview: (projectId: number | string) => ['projects', 'overview', String(projectId)] as const,
+    storyboards: (projectId: number | string) => ['projects', 'storyboards', String(projectId)] as const,
+    manualRuns: (projectId: number | string) => ['projects', 'manual-runs', String(projectId)] as const,
     chapter: (projectId: number | string, chapterId: number | string) =>
       ['projects', 'chapter', String(projectId), String(chapterId)] as const,
+    chapterAssets: (projectId: number | string, chapterId: number | string) =>
+      ['projects', 'chapter-assets', String(projectId), String(chapterId)] as const,
+    chapterExtraction: (projectId: number | string, chapterId: number | string) =>
+      ['projects', 'chapter-extraction', String(projectId), String(chapterId)] as const,
   },
   tasks: {
     active: (token: string) => ['tasks', 'active', token] as const,

@@ -165,7 +165,7 @@ class MangaApplicationTests {
                         "生成本章分镜", null, true)
                 : StartCreativeRunCommand.manual(userId, requestId, projectId,
                 CreativeOperationType.GENERATE_CHAPTER_STORYBOARD, new CreativeResourceReference(CreativeResourceType.CHAPTER, chapterId),
-                AgentPermissionPolicy.PROPOSE_CHANGES, "生成本章分镜"));
+                AgentPermissionPolicy.PROPOSE_CHANGES, "生成本章分镜", false, false));
         awaitRunStatus(started.runId(), autoApply ? CreativeRunStatus.COMPLETED : CreativeRunStatus.WAITING);
         if (!autoApply) {
             assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_storyboard_shot WHERE project_id = ?", Integer.class, projectId)).isZero();
@@ -414,12 +414,12 @@ class MangaApplicationTests {
         String authorization = "Bearer " + tokenService.issue(userId, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
         String name = "agnes-image-" + UUID.randomUUID();
         String config = """
-                {"name":"%s","providerType":"AGNES","modelType":"IMAGE","baseUrl":"https://apihub.agnes-ai.com/v1",
+                {"name":"%s","providerType":"AGNES","modelType":"IMAGE","baseUrl":"https://api.agnes-ai.cn/v1",
                  "defaultModel":"agnes-image-2.5-flash","apiKey":"test-only","enabled":true}
                 """.formatted(name);
         String configPath = "/api/v1/ai-provider-configs";
         mockMvc.perform(post(configPath).header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON)
-                        .content(config.replace("agnes-image-2.5-flash", "agnes-video-2.5-flash")))
+                        .content(config.replace("\"IMAGE\"", "\"TEXT\"")))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(post(configPath).header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON).content(config))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.modelType").value("IMAGE"));

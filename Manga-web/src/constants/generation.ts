@@ -24,9 +24,9 @@ export const GENERATION_STATUS_LABEL: Readonly<Record<string, string>> = Object.
   RUNNING: '供应商执行中',
   MATERIALIZING: '转存平台产物',
   SUCCEEDED: '产物已保存',
-  FAILED: '未完成',
+  FAILED: '生成失败',
   CANCELLED: '已取消结果采用',
-  UNKNOWN: '提交结果待核对',
+  UNKNOWN: '历史异常任务',
 })
 
 /** 作业终态集合。 */

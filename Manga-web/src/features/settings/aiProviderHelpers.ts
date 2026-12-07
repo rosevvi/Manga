@@ -133,7 +133,7 @@ export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigP
     name: form.name,
     providerType: form.providerType,
     modelType: form.modelType,
-    callTimeout: form.modelType === 'TEXT' ? form.callTimeout : null,
+    callTimeout: form.callTimeout,
     webSearchMode: form.modelType === 'TEXT' ? form.webSearchMode : DEFAULT_MODEL_WEB_SEARCH_MODE,
     baseUrl: form.baseUrl,
     defaultModel: form.defaultModel,

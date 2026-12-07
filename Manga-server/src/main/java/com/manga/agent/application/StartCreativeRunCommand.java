@@ -88,7 +88,8 @@ public record StartCreativeRunCommand(
         }
         validateScope(triggerSource, operationType, conversationId, projectId, target);
         boolean autoScopeAllowed = triggerSource == CreativeRunTriggerSource.CONVERSATION
-                || operationType.isMediaGeneration();
+                || operationType.isMediaGeneration()
+                || operationType == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD;
         if (Objects.nonNull(shotImage) && (triggerSource != CreativeRunTriggerSource.MANUAL
                 || operationType != CreativeOperationType.GENERATE_SHOT_IMAGE)) {
             throw new IllegalArgumentException(CreativeRuntimeMessages.REQUEST_SCOPE_INVALID);
@@ -115,16 +116,18 @@ public record StartCreativeRunCommand(
         return manual(userId, requestId, null, projectId, operationType, target, permissionPolicy, instruction, null);
     }
 
-    /** 页面媒体参数可直接执行，历史文本镜头生图请求沿用提案审批。 */
+    /** 页面媒体生成与章节分镜系统任务可直接执行，历史文本镜头生图请求沿用提案审批。 */
     public static StartCreativeRunCommand manual(long userId, String requestId, String conversationId, Long projectId,
             CreativeOperationType operationType, CreativeResourceReference target,
             AgentPermissionPolicy permissionPolicy, String instruction, ShotImageGenerationInput shotImage) {
+        boolean allowPropose = permissionPolicy != null && permissionPolicy.allows(AgentPermissionPolicy.PROPOSE_CHANGES);
         boolean autoMedia = (operationType == CreativeOperationType.GENERATE_SHOT_VIDEO
                 || operationType == CreativeOperationType.GENERATE_ASSET_IMAGE || shotImage != null)
-                && permissionPolicy != null && permissionPolicy.allows(AgentPermissionPolicy.PROPOSE_CHANGES);
+                && allowPropose;
+        boolean autoStoryboard = operationType == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD && allowPropose;
         return new StartCreativeRunCommand(userId, requestId, CreativeRunTriggerSource.MANUAL,
                 operationType, conversationId, projectId, target, permissionPolicy, instruction, null,
-                autoMedia, autoMedia, shotImage);
+                autoMedia || autoStoryboard, autoMedia, shotImage);
     }
 
     /** 创建显式指定审批授权的手动运行命令，供项目助手对话按用户本轮选择调度媒体任务。 */

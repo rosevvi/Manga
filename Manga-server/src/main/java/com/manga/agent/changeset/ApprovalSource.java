@@ -7,5 +7,7 @@ public enum ApprovalSource {
     /** 按本轮授权自动批准。 */
     PREAUTHORIZED,
     /** 页面媒体任务直接提交生成。 */
-    DIRECT_MEDIA
+    DIRECT_MEDIA,
+    /** 页面分镜系统任务直接生成并保存。 */
+    DIRECT_STORYBOARD
 }

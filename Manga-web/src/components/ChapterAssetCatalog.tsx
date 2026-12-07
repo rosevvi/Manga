@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Box, ChevronDown, Image as ImageIcon, Mountain, Plus, Star, UserRound, UsersRound } from 'lucide-react'
+import { Box, ChevronDown, Image as ImageIcon, LoaderCircle, Mountain, Plus, Star, UserRound, UsersRound } from 'lucide-react'
 import { listChapterAssets } from '@/api/projectAssetApi'
 import { CHAPTER_ASSET_CATEGORY } from '@/constants/project'
 import ChapterAssetImage from './ChapterAssetImage'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
+import { OPEN_CREATIVE_TASK } from './creativeTaskEvents'
 import {
   chapterAssetView,
   flattenChapterImageGroups,
@@ -13,6 +14,7 @@ import {
 } from './scriptChapterAssetImages'
 import WorkspaceSelect from './WorkspaceSelect'
 import { Badge } from '@/components/ui/badge'
+import { queryClient, queryKeys } from '@/lib/queryClient'
 import { cn } from '@/lib/utils'
 
 const ASSET_REFRESH_INTERVAL_MS = 3000
@@ -57,7 +59,9 @@ export function useChapterAssetCatalog(
   chapterId: number | string,
 ): ChapterAssetCatalogState {
   const [selection, setSelection] = useState<{ category: string; assetId: number | null }>(initialAssetSelection)
-  const [chapterAssets, setChapterAssets] = useState<any[] | null>(null)
+  const [chapterAssets, setChapterAssets] = useState<any[] | null>(
+    () => queryClient.getQueryData<any[]>(queryKeys.projects.chapterAssets(projectId, chapterId)) ?? null,
+  )
   const [error, setError] = useState('')
   const request = useRef(0)
 
@@ -82,10 +86,14 @@ export function useChapterAssetCatalog(
 
   const select = (value: string, assetId: number | null = null) => setSelection({ category: value, assetId })
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = true) => {
     const stamp = ++request.current
     try {
-      const result = await listChapterAssets(accessToken, projectId, chapterId)
+      const result = await queryClient.fetchQuery({
+        queryKey: queryKeys.projects.chapterAssets(projectId, chapterId),
+        queryFn: () => listChapterAssets(accessToken, projectId, chapterId),
+        ...(force ? { staleTime: 0 } : {}),
+      })
       if (stamp === request.current) {
         setChapterAssets(result)
         setError('')
@@ -98,17 +106,21 @@ export function useChapterAssetCatalog(
   }, [accessToken, projectId, chapterId])
 
   useEffect(() => {
-    void refresh()
+    const cached = queryClient.getQueryData<any[]>(queryKeys.projects.chapterAssets(projectId, chapterId)) ?? null
+    setChapterAssets(cached)
+    void refresh(false)
     const onProjectChange = (event: Event) => {
       const detail = (event as CustomEvent).detail
-      if (String(detail?.projectId) === String(projectId)) void refresh()
+      if (String(detail?.projectId) === String(projectId)) void refresh(true)
     }
     window.addEventListener(CREATIVE_PROJECT_CHANGED, onProjectChange)
+    window.addEventListener(OPEN_CREATIVE_TASK, onProjectChange)
     return () => {
       request.current += 1
       window.removeEventListener(CREATIVE_PROJECT_CHANGED, onProjectChange)
+      window.removeEventListener(OPEN_CREATIVE_TASK, onProjectChange)
     }
-  }, [projectId, refresh])
+  }, [projectId, chapterId, refresh])
 
   useEffect(() => {
     if (!hasPending) return undefined
@@ -250,13 +262,25 @@ function AssetInformation({
             type="button"
             aria-label={`查看图片 ${asset.name}`}
             onClick={() => onOpen(coverGroup, cover)}
-            className="relative grid aspect-square w-full cursor-pointer place-items-center overflow-hidden rounded-lg border border-white/[0.1] bg-[#0b0b0d] transition-colors hover:border-white/35"
+            className={cn(
+              'relative grid aspect-square w-full cursor-pointer place-items-center overflow-hidden rounded-lg border bg-[#0b0b0d] transition-colors',
+              asset.generating
+                ? 'border-amber-400/45 ring-1 ring-amber-400/20'
+                : 'border-white/[0.1] hover:border-white/35',
+            )}
           >
-            <ChapterAssetImage preview={cover.preview} />
+            <ChapterAssetImage preview={cover.preview} busy={asset.generating} compact />
           </button>
         ) : (
-          <div className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#0b0b0d]">
-            <ChapterAssetImage preview={asset.preview} />
+          <div
+            className={cn(
+              'relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg border bg-[#0b0b0d]',
+              asset.generating
+                ? 'border-amber-400/45 bg-amber-500/[0.06] ring-1 ring-amber-400/20'
+                : 'border-white/[0.08]',
+            )}
+          >
+            <ChapterAssetImage preview={asset.preview} busy={asset.generating} compact />
           </div>
         )}
         <dl className="min-w-0 space-y-1 text-[11px] leading-relaxed">
@@ -295,6 +319,7 @@ function AssetImageGroup({
   onAdd?: (group: ChapterImageGroup) => void
   nested?: boolean
 }) {
+  const groupBusy = group.busy || Boolean(group.sections?.some((section) => section.busy))
   const gallery = group.images.length || onAdd ? (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(86px,100%),1fr))] gap-2 pt-2">
       {group.images.map((image) => {
@@ -312,16 +337,18 @@ function AssetImageGroup({
               data-baseline={isBaseline || undefined}
               className={cn(
                 'relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-lg border bg-[#0b0b0d] transition-colors',
-                isBaseline
-                  ? 'border-white/60 ring-1 ring-white/25'
-                  : 'border-white/[0.09] group-hover:border-white/35',
+                image.busy
+                  ? 'border-amber-400/45 bg-amber-500/[0.06] ring-1 ring-amber-400/20'
+                  : isBaseline
+                    ? 'border-white/60 ring-1 ring-white/25'
+                    : 'border-white/[0.09] group-hover:border-white/35',
               )}
             >
-              <ChapterAssetImage preview={image.preview} />
+              <ChapterAssetImage preview={image.preview} busy={Boolean(image.busy)} compact />
               {isBaseline && (
                 <span
                   title="基准图"
-                  className="absolute left-1 top-1 inline-flex h-[17px] w-[17px] items-center justify-center rounded bg-white text-zinc-950 shadow"
+                  className="absolute left-1 top-1 z-[2] inline-flex h-[17px] w-[17px] items-center justify-center rounded bg-white text-zinc-950 shadow"
                 >
                   <Star size={10} aria-hidden="true" className="fill-current" />
                 </span>
@@ -329,7 +356,10 @@ function AssetImageGroup({
             </span>
             <span className="truncate text-[11px] font-medium leading-tight text-zinc-200">{image.label}</span>
             {image.busy ? (
-              <small className="text-[10px] leading-tight text-amber-300">生成任务处理中</small>
+              <small className="inline-flex items-center justify-center gap-1 text-[10px] leading-tight text-amber-300">
+                <LoaderCircle size={10} aria-hidden="true" className="shrink-0 animate-spin" />
+                <span>生成中…</span>
+              </small>
             ) : !image.preview ? (
               <small className="text-[10px] leading-tight text-zinc-500">待生成</small>
             ) : null}
@@ -342,10 +372,25 @@ function AssetImageGroup({
           aria-label={`${group.title} 添加生成`}
           aria-haspopup="dialog"
           onClick={() => onAdd(group)}
-          className="flex aspect-[4/3] min-w-0 cursor-pointer flex-col items-center justify-center gap-1 self-start rounded-lg border border-dashed border-white/[0.16] bg-[#101014] p-1 text-[11px] text-zinc-400 transition-colors hover:border-white/35 hover:bg-white/[0.04] hover:text-zinc-100"
+          className={cn(
+            'flex aspect-[4/3] min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 self-start rounded-lg border border-dashed p-1 text-[11px] transition-colors',
+            group.busy
+              ? 'border-amber-400/45 bg-amber-500/[0.08] text-amber-200 hover:border-amber-300/65 hover:bg-amber-500/[0.12]'
+              : 'border-white/[0.16] bg-[#101014] text-zinc-400 hover:border-white/35 hover:bg-white/[0.04] hover:text-zinc-100',
+          )}
         >
-          <Plus size={15} aria-hidden="true" />
-          <span>添加生成</span>
+          {group.busy ? (
+            <>
+              <LoaderCircle size={15} aria-hidden="true" className="animate-spin text-amber-300" />
+              <span>添加生成</span>
+              <small className="text-[10px] leading-none text-amber-300/85">生成中…</small>
+            </>
+          ) : (
+            <>
+              <Plus size={15} aria-hidden="true" />
+              <span>添加生成</span>
+            </>
+          )}
         </button>
       )}
     </div>
@@ -356,7 +401,10 @@ function AssetImageGroup({
   if (nested) {
     return (
       <section className="mt-2.5 border-t border-white/[0.07] pt-2.5">
-        <h4 className="text-[11px] font-medium text-zinc-400">{group.title}</h4>
+        <h4 className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+          <span>{group.title}</span>
+          {group.busy && <LoaderCircle size={11} aria-hidden="true" className="animate-spin text-amber-300" />}
+        </h4>
         {gallery}
       </section>
     )
@@ -368,6 +416,7 @@ function AssetImageGroup({
         <ImageIcon size={14} aria-hidden="true" className="shrink-0 text-zinc-400" />
         <span>{group.title}</span>
         <small className="text-[11px] font-normal text-zinc-500">{group.images.length}</small>
+        {groupBusy && <LoaderCircle size={12} aria-hidden="true" className="animate-spin text-amber-300" />}
         <ChevronDown
           size={14}
           aria-hidden="true"

@@ -30,6 +30,7 @@ import {
   type ChapterVisualItem,
 } from './scriptChapterAssetImages'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 interface ScriptChapterWorkspaceProps {
   chapter: any
@@ -339,16 +340,22 @@ function OverviewAssetList({
               className="group flex min-w-0 cursor-pointer flex-col items-stretch gap-1 bg-transparent p-0 text-center transition-opacity hover:opacity-95"
             >
               <span
-                className={
-                  isScene
-                    ? 'relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-lg border border-white/[0.09] bg-[#0b0b0d] transition-colors group-hover:border-white/35'
-                    : 'relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg border border-white/[0.09] bg-[#0b0b0d] transition-colors group-hover:border-white/35'
-                }
+                className={cn(
+                  'relative grid w-full place-items-center overflow-hidden rounded-lg border transition-colors',
+                  isScene ? 'aspect-[4/3]' : 'aspect-square',
+                  item.generating
+                    ? 'border-amber-400/45 bg-amber-500/[0.06] ring-1 ring-amber-400/20'
+                    : 'border-white/[0.09] bg-[#0b0b0d] group-hover:border-white/35',
+                )}
               >
-                <ChapterAssetImage preview={item.preview} />
+                <ChapterAssetImage preview={item.preview} busy={item.generating} compact />
               </span>
               <strong className="truncate text-[11px] font-medium leading-tight text-zinc-200">{item.name}</strong>
-              {item.role && <small className="truncate text-[10px] leading-tight text-zinc-500">{item.role}</small>}
+              {item.generating ? (
+                <small className="truncate text-[10px] leading-tight text-amber-300">生成中…</small>
+              ) : item.role ? (
+                <small className="truncate text-[10px] leading-tight text-zinc-500">{item.role}</small>
+              ) : null}
             </button>
           ))}
         </div>

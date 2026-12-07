@@ -33,7 +33,7 @@ import java.util.Set;
  * Agnes 同步生图协议：
  * - 纯文生图继续提交 {@code size + ratio + return_base64=true}；
  * - 关联参考图时按 Agnes 官方图生图 / 多图融合契约，通过 {@code extra_body.image}（Data URI Base64 数组）与
- *   {@code extra_body.response_format="b64_json"} 提交至 {@code /v1/images/generations}，并兼容受控官方图片 URL 兜底下载。
+ *   {@code extra_body.response_format="b64_json"} 提交至 {@code /v1/images/generations}，并兼容图片 URL 兜底下载。
  */
 @Component
 @Slf4j
@@ -44,11 +44,6 @@ public class AgnesImageProvider extends SynchronousImageProvider {
     private static final String PNG_DATA_URI_PREFIX = "data:" + GeneratedMediaFormat.PNG.mimeType() + ";base64,";
     /** Agnes 图生图响应 Base64 协议值。 */
     private static final String BASE64_RESPONSE_FORMAT = "b64_json";
-    /** 允许兜底下载的 Agnes 官方产物域名白名单。 */
-    private static final Set<String> RESULT_HOSTS = Set.of("platform-outputs.agnes-ai.space", "apihub.agnes-ai.com");
-    /** Agnes 官方文档示例使用的 Google Cloud Storage 共享域名与专用存储桶前缀。 */
-    private static final String GCS_HOST = "storage.googleapis.com";
-    private static final String AGNES_GCS_BUCKET_PREFIX = "/agnes-aigc/";
     /** Agnes 适配器允许接收的原始图片格式（PNG 透传，JPEG 转码为 PNG）。 */
     private static final Set<String> SUPPORTED_IMAGE_FORMATS =
             Set.of(GenerationConstants.FORMAT.toLowerCase(Locale.ROOT), "jpeg", "jpg");
@@ -133,7 +128,7 @@ public class AgnesImageProvider extends SynchronousImageProvider {
         return new ImageRequest(GenerationConstants.IMAGE_PATH, MediaType.APPLICATION_JSON, body);
     }
 
-    /** 优先接收 Base64（若上游图生图返回 JPEG 则就地归一化为 PNG），无 Base64 时允许白名单官方地址转存兜底。 */
+    /** 优先接收 Base64（若上游图生图返回 JPEG 则就地归一化为 PNG），无 Base64 时允许图片地址转存兜底。 */
     @Override
     protected GenerationSnapshot toSnapshot(ImageData item) {
         String base64 = stripDataUriPrefix(item.base64());
@@ -148,7 +143,7 @@ public class AgnesImageProvider extends SynchronousImageProvider {
         throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN);
     }
 
-    /** 当上游仅返回白名单官方图片链接时，有界下载（不携带鉴权头）并确保输出为合法 PNG；明确失效链接立即终态失败。 */
+    /** 当上游仅返回图片链接时，有界下载（不携带鉴权头）并确保输出为合法 PNG；明确失效链接立即终态失败。 */
     @Override
     public byte[] download(GenerationJob job) {
         URI uri = resultUri(job.getResultUrl());
@@ -157,8 +152,8 @@ public class AgnesImageProvider extends SynchronousImageProvider {
                 Objects.requireNonNullElse(config.proxyPort(), 0), config.proxyUsername(), config.proxyPassword());
         byte[] bytes;
         try {
-            bytes = clients.createBoundedWebClient(AgnesEndpoint.BASE_URL, proxy.toExternalProxySettings(),
-                            properties.httpTimeout(), properties.maxMediaBytes())
+            bytes = clients.createBoundedWebClient(AgnesEndpoint.rootBaseUrl(config.baseUrl()),
+                            proxy.toExternalProxySettings(), properties.httpTimeout(), properties.maxMediaBytes())
                     .get().uri(uri)
                     .exchangeToMono(response -> {
                         int status = response.statusCode().value();
@@ -171,7 +166,10 @@ public class AgnesImageProvider extends SynchronousImageProvider {
                         };
                         log.warn("Agnes image download failed jobId={} httpStatus={} error={}",
                                 job.getJobId(), status, error.code());
-                        return response.releaseBody().then(Mono.error(new GenerationException(error)));
+                        String detail = error == GenerationError.RESULT_EXPIRED
+                                ? "供应商返回的图片链接已失效（HTTP " + status + "），请重新发起生成"
+                                : GenerationErrorFormatter.fromHttpResponse(status, "");
+                        return response.releaseBody().then(Mono.error(new GenerationException(error, detail)));
                     })
                     .block(properties.httpTimeout());
         } catch (GenerationException exception) {
@@ -181,50 +179,30 @@ public class AgnesImageProvider extends SynchronousImageProvider {
                     ? GenerationError.PROTOCOL : GenerationError.STORAGE;
             log.warn("Agnes image download failed jobId={} exceptionType={} causeType={} error={}",
                     job.getJobId(), exception.getClass().getSimpleName(), rootCauseType(exception), error.code());
-            throw new GenerationException(error);
+            throw new GenerationException(error, GenerationErrorFormatter.fromThrowable(exception));
         }
         return normalizeImageBytesToPng(bytes);
     }
 
-    /** 校验结果下载地址属于 Agnes 官方白名单来源（共享 GCS 域名额外锁定专用存储桶路径），防止 SSRF 或越桶下载。 */
-    private static URI resultUri(String value) {
-        if (value == null || value.length() > 4096) throw new GenerationException(GenerationError.PROTOCOL);
+    /** 校验图片结果下载地址为合法的 HTTP/HTTPS 地址（不含凭据和锚点），具体图片格式与像素上限由下载后解码校验。 */
+    static URI resultUri(String value) {
+        if (value == null || value.isBlank() || value.length() > 4096) {
+            throw new GenerationException(GenerationError.PROTOCOL);
+        }
         try {
             URI uri = URI.create(value.strip());
-            if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getPort() != -1
-                    || uri.getUserInfo() != null || uri.getFragment() != null) {
+            boolean supportedScheme = "http".equalsIgnoreCase(uri.getScheme())
+                    || "https".equalsIgnoreCase(uri.getScheme());
+            if (!supportedScheme || uri.getHost() == null || uri.getHost().isBlank()
+                    || uri.getRawUserInfo() != null || uri.getRawFragment() != null) {
                 throw new GenerationException(GenerationError.PROTOCOL);
             }
-            String host = uri.getHost().toLowerCase(Locale.ROOT);
-            String rawPath = uri.getRawPath();
-            String normalizedPath = uri.normalize().getPath();
-            if (rawPath == null || normalizedPath == null) {
-                throw new GenerationException(GenerationError.PROTOCOL);
-            }
-            String lowerRawPath = rawPath.toLowerCase(Locale.ROOT);
-            if (lowerRawPath.contains("..") || lowerRawPath.contains("\\")
-                    || lowerRawPath.contains("%2e") || lowerRawPath.contains("%2f") || lowerRawPath.contains("%5c")) {
-                throw new GenerationException(GenerationError.PROTOCOL);
-            }
-            String lowerPath = normalizedPath.toLowerCase(Locale.ROOT);
-            boolean allowedImageExt = lowerPath.endsWith(".png") || lowerPath.endsWith(".jpg") || lowerPath.endsWith(".jpeg");
-            if (!allowedImageExt) {
-                throw new GenerationException(GenerationError.PROTOCOL);
-            }
-            if (RESULT_HOSTS.contains(host)) {
-                return uri;
-            }
-            if (GCS_HOST.equals(host) && rawPath.startsWith(AGNES_GCS_BUCKET_PREFIX)
-                    && normalizedPath.startsWith(AGNES_GCS_BUCKET_PREFIX)
-                    && normalizedPath.length() > AGNES_GCS_BUCKET_PREFIX.length()) {
-                return uri;
-            }
+            return uri;
         } catch (GenerationException exception) {
             throw exception;
         } catch (IllegalArgumentException exception) {
             throw new GenerationException(GenerationError.PROTOCOL);
         }
-        throw new GenerationException(GenerationError.PROTOCOL);
     }
 
     private static boolean isPayloadLimitExceeded(Throwable failure) {

@@ -22,12 +22,12 @@ public class VideoGenerationConfigService {
     private final AiProviderConfigRepository repository;
     private final AiProviderConfigService configs;
 
-    /** 默认配置由仓储排序优先返回，列表只包含当前支持的视频模型。 */
+    /** 默认配置由仓储排序优先返回，列表包含当前可用的 Agnes 视频配置。 */
     public List<ImageGenerationOption> options(long userId) {
         return repository.findAllOwnedBy(userId).stream()
                 .filter(config -> config.getModelType() == AiModelType.VIDEO && config.getProviderType() == AiProviderType.AGNES)
                 .filter(config -> Boolean.TRUE.equals(config.getEnabled()) && config.getApiKeyCiphertext() != null)
-                .filter(config -> AgnesEndpoint.supports(config.getBaseUrl()) && AgnesVideoModel.find(config.getDefaultModel()).isPresent())
+                .filter(config -> AgnesEndpoint.supports(config.getBaseUrl()) && hasText(config.getDefaultModel()))
                 .map(config -> new ImageGenerationOption(GenerationProviderKey.AGNES, config.getId(),
                         config.getName(), config.getDefaultModel(), List.of()))
                 .toList();
@@ -43,12 +43,16 @@ public class VideoGenerationConfigService {
                 config.defaultModel(), GenerationConfigSnapshot.from(config));
     }
 
-    /** 运行时校验类型、归属、启用和官方端点，不允许将 Agnes 密钥发送到自填域名。 */
+    /** 运行时校验类型、归属、启用状态、模型与网关地址格式。 */
     public ResolvedAiProviderConfig resolve(long configId, long userId) {
         return configs.resolveOwned(userId, configId, AiModelType.VIDEO)
                 .filter(value -> value.providerType() == AiProviderType.AGNES && AgnesEndpoint.supports(value.baseUrl()))
-                .filter(value -> AgnesVideoModel.find(value.defaultModel()).isPresent() && value.apiKey() != null && !value.apiKey().isBlank())
+                .filter(value -> hasText(value.defaultModel()) && hasText(value.apiKey()))
                 .orElseThrow(() -> new BusinessException(GenerationError.AUTHENTICATION));
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
 }

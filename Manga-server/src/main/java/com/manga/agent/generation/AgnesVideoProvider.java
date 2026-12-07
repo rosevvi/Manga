@@ -2,6 +2,7 @@ package com.manga.agent.generation;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.dto.ResolvedAiProviderConfig;
@@ -11,29 +12,30 @@ import com.manga.integration.ai.AiProviderProxySettings;
 import com.manga.integration.http.ExternalHttpClientFactory;
 import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.Objects;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /** Agnes 视频协议适配。生成提交只发一次，状态查询及结果下载可以重试。 */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class AgnesVideoProvider implements GenerationProvider {
     private static final String CREATE_PATH = "/v1/videos";
     private static final String QUERY_PATH = "/agnesapi";
     private static final String TEXT_MODE = "text";
     private static final int RESPONSE_LIMIT = 64 * 1024;
-    private static final Duration API_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration API_TIMEOUT = Duration.ofSeconds(90);
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
-    private static final Set<String> RESULT_HOSTS = Set.of("platform-outputs.agnes-ai.space", "apihub.agnes-ai.com");
     private static final int MP4_FILE_TYPE_BOX = 0x66747970;
 
     private final VideoGenerationConfigService videoConfigs;
@@ -66,9 +68,14 @@ public class AgnesVideoProvider implements GenerationProvider {
         var request = new VideoRequest(input.model(), input.prompt(), TEXT_MODE,
                 Integer.toString(input.seconds()), AgnesVideoModel.SIZE, input.aspectRatio());
         VideoResponse response = exchange(client(config).post().uri(CREATE_PATH)
-                .contentType(MediaType.APPLICATION_JSON).bodyValue(request), true);
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(request), job.getJobId(), true);
         if (response.videoId() == null || !VIDEO_ID.matcher(response.videoId()).matches()) {
-            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN);
+            log.warn("Agnes video submit invalid videoId jobId={} videoIdPresent={} videoIdLength={} status={}",
+                    job.getJobId(), response.videoId() != null,
+                    response.videoId() == null ? 0 : response.videoId().length(), safeStatus(response.status()));
+            String detail = GenerationErrorFormatter.fromProviderPayload("供应商未返回有效的 video_id",
+                    response.message(), response.error());
+            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN, detail);
         }
         return new GenerationSubmission(response.videoId(), snapshot(response, job.getStatus()));
     }
@@ -82,7 +89,8 @@ public class AgnesVideoProvider implements GenerationProvider {
             throw new GenerationException(GenerationError.PROTOCOL);
         }
         VideoResponse response = exchange(client(config).get().uri(builder -> builder.path(QUERY_PATH)
-                .queryParam("video_id", job.getProviderJobId()).queryParam("model_name", input.model()).build()), false);
+                .queryParam("video_id", job.getProviderJobId()).queryParam("model_name", input.model()).build()),
+                job.getJobId(), false);
         return snapshot(response, job.getStatus());
     }
 
@@ -90,18 +98,25 @@ public class AgnesVideoProvider implements GenerationProvider {
     @Override
     public void cancel(GenerationJob job) { }
 
-    /** 有界下载可信媒体来源，不发送 API Key、不重定向，校验 MP4 容器标识。 */
+    /** 有界下载媒体产物，不发送 API Key、不重定向，并校验 MP4 容器标识。 */
     @Override
     public byte[] download(GenerationJob job) {
         URI uri = resultUri(job.getResultUrl());
         ResolvedAiProviderConfig config = resolve(job);
         byte[] bytes;
         try {
-            bytes = clients.createBoundedWebClient(AgnesEndpoint.BASE_URL, proxy(config).toExternalProxySettings(),
-                            properties.httpTimeout(), properties.maxMediaBytes())
+            bytes = clients.createBoundedWebClient(AgnesEndpoint.rootBaseUrl(config.baseUrl()),
+                            proxy(config).toExternalProxySettings(), properties.httpTimeout(), properties.maxMediaBytes())
                     .get().uri(uri).retrieve().bodyToMono(byte[].class).block(properties.httpTimeout());
+        } catch (WebClientResponseException exception) {
+            int status = exception.getStatusCode().value();
+            log.warn("Agnes video download failed jobId={} httpStatus={} error={}",
+                    job.getJobId(), status, GenerationError.STORAGE.code());
+            throw new GenerationException(GenerationError.STORAGE, GenerationErrorFormatter.fromHttpResponse(status, ""));
         } catch (RuntimeException exception) {
-            throw new GenerationException(GenerationError.STORAGE);
+            log.warn("Agnes video download failed jobId={} exceptionType={} causeType={} error={}",
+                    job.getJobId(), exception.getClass().getSimpleName(), rootCauseType(exception), GenerationError.STORAGE.code());
+            throw new GenerationException(GenerationError.STORAGE, GenerationErrorFormatter.fromThrowable(exception));
         }
         if (bytes == null || bytes.length < 16 || ByteBuffer.wrap(bytes).getInt(4) != MP4_FILE_TYPE_BOX) {
             throw new GenerationException(GenerationError.PROTOCOL);
@@ -109,15 +124,23 @@ public class AgnesVideoProvider implements GenerationProvider {
         return bytes;
     }
 
-    /** 限定下载到供应商媒体域名，禁止重定向到内部地址。 */
+    /** 校验视频结果下载地址为合法的 HTTP/HTTPS 地址（不含凭据和锚点），下载后继续校验 MP4 容器头。 */
     static URI resultUri(String value) {
-        if (value == null || value.length() > 4096) throw new GenerationException(GenerationError.PROTOCOL);
+        if (value == null || value.isBlank() || value.length() > 4096) {
+            throw new GenerationException(GenerationError.PROTOCOL);
+        }
         try {
-            URI uri = URI.create(value);
-            if ("https".equals(uri.getScheme()) && uri.getHost() != null && RESULT_HOSTS.contains(uri.getHost())
-                    && uri.getPort() == -1 && uri.getUserInfo() == null && uri.getFragment() == null
-                    && uri.getPath() != null && uri.getPath().endsWith(".mp4")) return uri;
+            URI uri = URI.create(value.strip());
+            boolean supportedScheme = "http".equalsIgnoreCase(uri.getScheme())
+                    || "https".equalsIgnoreCase(uri.getScheme());
+            if (supportedScheme && uri.getHost() != null && !uri.getHost().isBlank()
+                    && uri.getRawUserInfo() == null && uri.getRawFragment() == null) {
+                return uri;
+            }
+            log.warn("Agnes video result URL rejected scheme={} hostPresent={} port={}",
+                    uri.getScheme(), uri.getHost() != null && !uri.getHost().isBlank(), uri.getPort());
         } catch (IllegalArgumentException exception) {
+            log.warn("Agnes video result URL malformed exceptionType={}", exception.getClass().getSimpleName());
             throw new GenerationException(GenerationError.PROTOCOL);
         }
         throw new GenerationException(GenerationError.PROTOCOL);
@@ -132,9 +155,14 @@ public class AgnesVideoProvider implements GenerationProvider {
             case "in_progress", "processing", "running" -> new GenerationSnapshot(GenerationJobStatus.RUNNING, progress, null, null);
             case "completed", "succeeded" -> new GenerationSnapshot(GenerationJobStatus.MATERIALIZING, progress, null, null,
                     resultUri(result.url()).toString());
-            case "failed" -> new GenerationSnapshot(GenerationJobStatus.FAILED, progress, null, GenerationError.FAILED);
+            case "failed" -> new GenerationSnapshot(GenerationJobStatus.FAILED, progress, null, GenerationError.FAILED, null,
+                    GenerationErrorFormatter.fromProviderPayload("供应商视频生成失败", result.message(), result.error()));
             case "cancelled", "canceled" -> new GenerationSnapshot(GenerationJobStatus.CANCELLED, progress, null, null);
-            default -> throw new GenerationException(GenerationError.PROTOCOL);
+            default -> {
+                log.warn("Agnes video unknown status status={}", safeStatus(result.status()));
+                throw new GenerationException(GenerationError.PROTOCOL,
+                        "供应商返回未知视频任务状态：" + safeStatus(result.status()));
+            }
         };
     }
 
@@ -150,10 +178,11 @@ public class AgnesVideoProvider implements GenerationProvider {
         throw new GenerationException(GenerationError.AUTHENTICATION);
     }
 
-    /** 同一个官方网关处理认证请求，不向媒体下载传递认证头。 */
+    /** 使用当前配置对应的网关地址发送认证请求，不向媒体下载传递认证头。 */
     private WebClient client(ResolvedAiProviderConfig config) {
-        return clients.createBoundedWebClient(AgnesEndpoint.BASE_URL, proxy(config).toExternalProxySettings(),
-                API_TIMEOUT, RESPONSE_LIMIT).mutate().defaultHeaders(headers -> headers.setBearerAuth(config.apiKey())).build();
+        return clients.createBoundedWebClient(AgnesEndpoint.rootBaseUrl(config.baseUrl()),
+                        proxy(config).toExternalProxySettings(), API_TIMEOUT, RESPONSE_LIMIT)
+                .mutate().defaultHeaders(headers -> headers.setBearerAuth(config.apiKey())).build();
     }
 
     /** 复用该用户保存的出站代理配置。 */
@@ -162,27 +191,50 @@ public class AgnesVideoProvider implements GenerationProvider {
                 Objects.requireNonNullElse(config.proxyPort(), 0), config.proxyUsername(), config.proxyPassword());
     }
 
-    /** 提交不确定时进入 UNKNOWN，轮询网络失败仅退避。 */
-    private VideoResponse exchange(WebClient.RequestHeadersSpec<?> request, boolean submitting) {
+    /** 提交或查询失败时提取脱敏后的供应商原因，不再静默吞掉具体错误。 */
+    private VideoResponse exchange(WebClient.RequestHeadersSpec<?> request, String jobId, boolean submitting) {
+        String action = submitting ? "submit" : "query";
         GenerationError fallback = submitting ? GenerationError.SUBMISSION_UNKNOWN : GenerationError.TRANSIENT;
         try {
             VideoResponse value = request.exchangeToMono(response -> {
+                int status = response.statusCode().value();
                 if (response.statusCode().is2xxSuccessful()) return response.bodyToMono(VideoResponse.class);
-                GenerationError error = switch (response.statusCode().value()) {
+                GenerationError error = switch (status) {
                     case 401, 403 -> GenerationError.AUTHENTICATION;
                     case 429 -> GenerationError.RATE_LIMIT;
                     case 400, 404, 422 -> submitting ? GenerationError.REJECTED : fallback;
                     default -> fallback;
                 };
-                return response.releaseBody().then(Mono.error(new GenerationException(error)));
+                log.warn("Agnes video {} failed jobId={} httpStatus={} error={}", action, jobId, status, error.code());
+                return response.bodyToMono(String.class)
+                        .defaultIfEmpty("")
+                        .onErrorReturn("")
+                        .flatMap(body -> Mono.error(new GenerationException(error,
+                                GenerationErrorFormatter.fromHttpResponse(status, body))));
             }).block(API_TIMEOUT);
             if (value != null) return value;
         } catch (GenerationException exception) {
             throw exception;
         } catch (RuntimeException exception) {
-            throw new GenerationException(fallback);
+            log.warn("Agnes video {} failed jobId={} exceptionType={} causeType={} error={}",
+                    action, jobId, exception.getClass().getSimpleName(), rootCauseType(exception), fallback.code());
+            throw new GenerationException(fallback, GenerationErrorFormatter.fromThrowable(exception));
         }
-        throw new GenerationException(fallback);
+        log.warn("Agnes video {} returned empty body jobId={} error={}", action, jobId, fallback.code());
+        throw new GenerationException(fallback, "供应商返回空响应，未收到有效任务结果");
+    }
+
+    private static String rootCauseType(Throwable failure) {
+        Throwable current = failure;
+        while (current.getCause() != null && current.getCause() != current) {
+            current = current.getCause();
+        }
+        return current.getClass().getSimpleName();
+    }
+
+    private static String safeStatus(String status) {
+        if (status == null) return "null";
+        return status.length() <= 32 ? status : status.substring(0, 32);
     }
 
     /** 出站 JSON 只包含此版本开放的生成参数。 */
@@ -200,5 +252,7 @@ public class AgnesVideoProvider implements GenerationProvider {
             /** 查询标识。 */ @JsonProperty("video_id") String videoId,
             /** 对外状态。 */ String status,
             /** 对外进度。 */ Integer progress,
-            /** 完成后的下载地址。 */ String url) { }
+            /** 完成后的下载地址。 */ String url,
+            /** 供应商可选错误说明。 */ String message,
+            /** 供应商可选错误对象或文本。 */ JsonNode error) { }
 }

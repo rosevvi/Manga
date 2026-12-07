@@ -176,7 +176,9 @@ export default function CreativeRunDetails({
         ? '重新识别当前章节资产并登记。'
         : run.operationType === CREATIVE_OPERATION.GENERATE_ASSET_IMAGE
           ? '生成资产图片'
-          : proposal?.kind === CHANGE_SET_KIND.VIDEO_GENERATION
+          : run.operationType === CREATIVE_OPERATION.GENERATE_CHAPTER_STORYBOARD
+            ? '重新为当前章节生成分镜并自动保存。'
+            : proposal?.kind === CHANGE_SET_KIND.VIDEO_GENERATION
           ? JSON.stringify(proposal.proposed)
           : proposal?.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed.shotId != null
             ? imageProposalInstruction(proposal.proposed)
@@ -317,6 +319,7 @@ export default function CreativeRunDetails({
         accessToken={accessToken}
         runId={runId}
         wakeSequence={approval}
+        terminal={terminal}
         onDecided={() => refreshRef.current?.()}
         onOpenTask={onOpenTask}
         onRegenerate={terminal ? regenerate : undefined}

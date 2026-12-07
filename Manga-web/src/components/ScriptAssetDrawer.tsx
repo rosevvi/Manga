@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Copy, Image as ImageIcon, Maximize2, Plus, RotateCw, Star, Trash2, UserRound, X } from 'lucide-react'
+import { Copy, Image as ImageIcon, LoaderCircle, Maximize2, Plus, RotateCw, Star, Trash2, UserRound, X } from 'lucide-react'
 import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { toast } from '@/stores/toastStore'
 import ChapterAssetImage from './ChapterAssetImage'
@@ -275,7 +275,13 @@ export default function ScriptAssetDrawer({
                       onClick={() => setPreviewExpanded(true)}
                       className="relative h-full w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <ChapterAssetImage preview={image.preview} alt={image.label} className="object-contain" />
+                      <ChapterAssetImage
+                        preview={image.preview}
+                        alt={image.label}
+                        busy={waiting}
+                        busyLabel="正在生成图片…"
+                        className="object-contain"
+                      />
                     </button>
                     <button
                       type="button"
@@ -287,6 +293,11 @@ export default function ScriptAssetDrawer({
                       <Maximize2 size={14} aria-hidden="true" />
                     </button>
                   </>
+                ) : waiting ? (
+                  <span role="status" className="inline-flex flex-col items-center gap-2 text-xs text-amber-300">
+                    <LoaderCircle size={24} aria-hidden="true" className="animate-spin" />
+                    正在生成图片…
+                  </span>
                 ) : (
                   <span className="inline-flex flex-col items-center gap-2 text-xs text-zinc-500">
                     <ImageIcon size={24} aria-hidden="true" />
@@ -489,8 +500,8 @@ export default function ScriptAssetDrawer({
                   disabled={waiting || !selected || !size || !draft.prompt.trim()}
                   onClick={() => { void submit(true) }}
                 >
-                  <RotateCw size={13} />
-                  <span>{image?.busy ? '生成处理中' : image?.preview ? '重新生成' : '生成图片'}</span>
+                  {waiting ? <LoaderCircle size={13} className="animate-spin" /> : <RotateCw size={13} />}
+                  <span>{waiting ? '生成处理中' : image?.preview ? '重新生成' : '生成图片'}</span>
                 </Button>
                 {creating ? (
                   <Button size="sm" disabled={waiting} onClick={() => { void submit(false) }}>

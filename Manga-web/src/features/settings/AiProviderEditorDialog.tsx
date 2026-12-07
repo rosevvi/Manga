@@ -305,7 +305,7 @@ export default function AiProviderEditorDialog({
       ...current,
       providerType,
       modelType,
-      baseUrl: canApplyDefaultUrl || providerType === 'AGNES'
+      baseUrl: canApplyDefaultUrl
         ? nextProvider?.baseUrl ?? ''
         : current.baseUrl,
       defaultModel: providerType === current.providerType ? current.defaultModel : '',
@@ -333,7 +333,7 @@ export default function AiProviderEditorDialog({
         modelType,
         apiKey: provider.value === current.providerType ? current.apiKey : '',
         name: current.name || provider.label,
-        baseUrl: canApplyDefaultUrl || provider.value === 'AGNES'
+        baseUrl: canApplyDefaultUrl
           ? provider.baseUrl ?? ''
           : current.baseUrl,
         defaultModel: provider.value === current.providerType ? current.defaultModel : '',
@@ -343,9 +343,6 @@ export default function AiProviderEditorDialog({
 
   const selectModelType = (modelType: AiCapability) => {
     if (modelType === form.modelType) return
-    if (form.providerType === 'AGNES') {
-      resetFetchedModels()
-    }
     setForm((current) => ({
       ...current,
       modelType,
@@ -735,26 +732,31 @@ export default function AiProviderEditorDialog({
                   )}
                 </div>
 
-                {form.modelType === 'TEXT' ? (
-                  <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3">
-                    <div className="space-y-1">
-                      <Label className="text-xs">{t('aiConfig.callTimeout')}</Label>
-                      <WorkspaceSelect
-                        label={t('aiConfig.callTimeout')}
-                        value={form.callTimeout}
-                        options={MODEL_CALL_TIMEOUTS.map(([value, key]) => ({
-                          value,
-                          label: ['2h', 'unlimited'].includes(key)
-                            ? t(`aiConfig.callTimeout.${key}`)
-                            : t('aiConfig.callTimeout.minutes', { count: key }),
-                        }))}
-                        onChange={(value) => updateForm('callTimeout', value as AiCallTimeout)}
-                      />
-                      {form.callTimeout === 'UNLIMITED' && (
-                        <p className="text-[10px] leading-tight text-muted-foreground">{t('aiConfig.callTimeout.hint')}</p>
-                      )}
-                    </div>
+                <div
+                  className={cn(
+                    'grid grid-cols-1 gap-3 sm:col-span-2',
+                    form.modelType === 'TEXT' ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
+                  )}
+                >
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t('aiConfig.callTimeout')}</Label>
+                    <WorkspaceSelect
+                      label={t('aiConfig.callTimeout')}
+                      value={form.callTimeout}
+                      options={MODEL_CALL_TIMEOUTS.map(([value, key]) => ({
+                        value,
+                        label: ['2h', 'unlimited'].includes(key)
+                          ? t(`aiConfig.callTimeout.${key}`)
+                          : t('aiConfig.callTimeout.minutes', { count: key }),
+                      }))}
+                      onChange={(value) => updateForm('callTimeout', value as AiCallTimeout)}
+                    />
+                    {form.callTimeout === 'UNLIMITED' && (
+                      <p className="text-[10px] leading-tight text-muted-foreground">{t('aiConfig.callTimeout.hint')}</p>
+                    )}
+                  </div>
 
+                  {form.modelType === 'TEXT' && (
                     <div className="space-y-1">
                       <Label className="inline-flex items-center gap-1.5 text-xs">
                         <Globe className="h-3 w-3 text-muted-foreground" />
@@ -770,27 +772,9 @@ export default function AiProviderEditorDialog({
                         onChange={(value) => updateForm('webSearchMode', value as AiWebSearchMode)}
                       />
                     </div>
+                  )}
 
-                    <div className="space-y-1">
-                      <Label className="inline-flex items-center gap-1.5 text-xs">
-                        <Network className="h-3 w-3 text-muted-foreground" />
-                        {t('aiConfig.proxy.title')}
-                      </Label>
-                      <WorkspaceSelect
-                        label={t('aiConfig.proxy.title')}
-                        value={form.proxyType}
-                        options={AI_PROXY_OPTIONS.map((option) => ({
-                          value: option.value,
-                          label: t(option.labelKey),
-                        }))}
-                        onChange={(proxyType) =>
-                          setForm((current) => ({ ...current, ...proxyDefaults(proxyType as AiProxyType) }))
-                        }
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-1 sm:col-span-2">
+                  <div className="space-y-1">
                     <Label className="inline-flex items-center gap-1.5 text-xs">
                       <Network className="h-3 w-3 text-muted-foreground" />
                       {t('aiConfig.proxy.title')}
@@ -807,7 +791,7 @@ export default function AiProviderEditorDialog({
                       }
                     />
                   </div>
-                )}
+                </div>
 
                 {proxyEnabled && (
                   <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#151519] p-2.5 sm:col-span-2">

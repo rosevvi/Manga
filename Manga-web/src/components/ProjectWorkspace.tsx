@@ -21,6 +21,7 @@ import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import { REVISION_CONFLICT_CODE } from '@/constants/changeSet'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { PROJECT_LIMITS } from '@/constants/project'
+import { queryClient, queryKeys } from '@/lib/queryClient'
 import { toast } from '@/stores/toastStore'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -53,13 +54,23 @@ export default function ProjectWorkspace({
   const { t } = useTranslation()
   const confirm = useWorkspaceConfirm()
   const confirmDiscard = useDiscardChangesConfirmation()
-  const [workspace, setWorkspace] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
+  const initialCachedWorkspace = queryClient.getQueryData<any>(queryKeys.projects.workspace(projectId)) ?? null
+  const initialStageResolved = initialChapterId ? 'SCRIPT_CHAPTER' : initialStage
+  const initialEditorStage = initialStageResolved === 'SCRIPT' || initialStageResolved === 'SCRIPT_CHAPTER'
+  const initialSelectedChapterId = initialEditorStage
+    ? initialChapterId ?? initialCachedWorkspace?.script?.chapters?.[0]?.id ?? null
+    : null
+  const initialCachedChapter = initialSelectedChapterId != null
+    ? queryClient.getQueryData<any>(queryKeys.projects.chapter(projectId, initialSelectedChapterId)) ?? null
+    : null
+
+  const [workspace, setWorkspace] = useState<any>(() => initialCachedWorkspace)
+  const [loading, setLoading] = useState(() => !initialCachedWorkspace)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [chapter, setChapter] = useState<any>(null)
-  const [title, setTitle] = useState('')
-  const [text, setText] = useState('')
+  const [chapter, setChapter] = useState<any>(() => initialCachedChapter)
+  const [title, setTitle] = useState(() => initialCachedChapter?.title || '')
+  const [text, setText] = useState(() => initialCachedChapter?.rawContent || '')
   const [conflict, setConflict] = useState(false)
   const [showGeneration, setShowGeneration] = useState(false)
   const [instruction, setInstruction] = useState('')
@@ -84,10 +95,16 @@ export default function ProjectWorkspace({
 
   useUnsavedChanges(dirty)
 
-  const loadWorkspace = useCallback(async () => {
+  const loadWorkspace = useCallback(async (force = false) => {
     const version = ++scope.current
+    const cached = queryClient.getQueryData<any>(queryKeys.projects.workspace(projectId))
+    if (!cached) setLoading(true)
     try {
-      const result = await getProjectWorkspace(accessToken, projectId)
+      const result = await queryClient.fetchQuery({
+        queryKey: queryKeys.projects.workspace(projectId),
+        queryFn: () => getProjectWorkspace(accessToken, projectId),
+        ...(force ? { staleTime: 0 } : {}),
+      })
       if (version === scope.current) {
         setWorkspace(result)
         setError('')
@@ -102,17 +119,32 @@ export default function ProjectWorkspace({
   }, [accessToken, projectId])
 
   useEffect(() => {
-    void loadWorkspace()
+    void loadWorkspace(false)
     return () => { scope.current += 1 }
   }, [loadWorkspace])
 
   useEffect(() => {
     let stopped = false
-    setChapter(null); setTitle(''); setText(''); setConflict(false); setEditingSource(false)
-    if (!selectedChapterId) return undefined
+    setConflict(false); setEditingSource(false)
+    if (!selectedChapterId) {
+      setChapter(null); setTitle(''); setText('')
+      return undefined
+    }
+    const cached = queryClient.getQueryData<any>(queryKeys.projects.chapter(projectId, selectedChapterId)) ?? null
+    if (cached) {
+      setChapter(cached)
+      setTitle(cached.title || '')
+      setText(cached.rawContent || '')
+    } else {
+      setChapter(null); setTitle(''); setText('')
+    }
     setScriptView(SCRIPT_VIEW.OVERVIEW)
     setMobileView('content')
-    getProjectChapter(accessToken, projectId, selectedChapterId)
+    queryClient
+      .fetchQuery({
+        queryKey: queryKeys.projects.chapter(projectId, selectedChapterId),
+        queryFn: () => getProjectChapter(accessToken, projectId, selectedChapterId),
+      })
       .then((result) => {
         if (!stopped) {
           setChapter(result)
@@ -128,11 +160,15 @@ export default function ProjectWorkspace({
     const refresh = async (event: Event) => {
       const detail = (event as CustomEvent).detail
       if (String(detail?.projectId) !== String(projectId)) return
-      void loadWorkspace()
+      void loadWorkspace(true)
       const before = current.current
       if (!before.chapter) return
       try {
-        const latest = await getProjectChapter(accessToken, projectId, before.chapter.id)
+        const latest = await queryClient.fetchQuery({
+          queryKey: queryKeys.projects.chapter(projectId, before.chapter.id),
+          queryFn: () => getProjectChapter(accessToken, projectId, before.chapter.id),
+          staleTime: 0,
+        })
         const editor = current.current
         if (editor.chapter?.id !== latest.id) return
         const edited = editor.title !== (editor.chapter.title || '') || editor.text !== (editor.chapter.rawContent || '')
@@ -154,7 +190,7 @@ export default function ProjectWorkspace({
     let stopped = false
     let timer: number | undefined
     const poll = async () => {
-      await loadWorkspace()
+      await loadWorkspace(true)
       if (!stopped) timer = window.setTimeout(poll, 3000)
     }
     timer = window.setTimeout(poll, 3000)
@@ -187,16 +223,18 @@ export default function ProjectWorkspace({
         scenes: chapter.scenes || [],
         expectedRevision: chapter.revision,
       })
+      queryClient.setQueryData(queryKeys.projects.chapter(projectId, chapter.id), result)
       setChapter(result); setTitle(result.title || ''); setText(result.rawContent || '')
       setConflict(false); setEditingSource(false)
     } else {
       const imported = await importProjectChapter(accessToken, projectId, { title, rawContent: text, sourceType: 'MANUAL' })
+      queryClient.setQueryData(queryKeys.projects.chapter(projectId, imported.id), imported)
       setTitle(''); setText(''); setShowImport(false)
-      await loadWorkspace()
+      await loadWorkspace(true)
       await onNavigateChapter?.(imported.id)
       return
     }
-    await loadWorkspace()
+    await loadWorkspace(true)
   })
 
   const importFull = (event: ChangeEvent<HTMLInputElement>) => {
@@ -208,7 +246,7 @@ export default function ProjectWorkspace({
       if (!dirty) setShowImport(false)
       toast.success('剧本导入任务已提交')
       notifyCreativeProjectChanged(projectId)
-      await loadWorkspace()
+      await loadWorkspace(true)
     })
   }
 
@@ -265,8 +303,9 @@ export default function ProjectWorkspace({
     }))) return
     void execute(async () => {
       await deleteProjectChapter(accessToken, projectId, chapter.id)
+      queryClient.removeQueries({ queryKey: queryKeys.projects.chapter(projectId, chapter.id) })
       setChapter(null); setTitle(''); setText('')
-      await loadWorkspace()
+      await loadWorkspace(true)
       void onNavigateStage?.('SCRIPT')
     })
   }
@@ -294,7 +333,7 @@ export default function ProjectWorkspace({
   const hideContentOnMobile = mobileView !== 'content' ? 'hidden lg:flex' : 'flex'
 
   return (
-    <section className="flex w-full flex-col gap-2.5 text-[13px] animate-studio-fade lg:h-[var(--studio-viewport-height,100dvh)] lg:overflow-hidden">
+    <section className="flex w-full flex-col gap-2.5 text-[13px] lg:h-[var(--studio-viewport-height,100dvh)] lg:overflow-hidden">
       <ProjectStudioHeader
         project={project}
         projectId={projectId}
@@ -369,7 +408,7 @@ export default function ProjectWorkspace({
           onNavigateChapter={onNavigateChapter}
           onImportScript={importFull}
           onOpenNewChapter={() => { void openNewChapter() }}
-          onProjectUpdated={loadWorkspace}
+          onProjectUpdated={() => loadWorkspace(true)}
         />
       ) : (
         <>
@@ -508,7 +547,11 @@ export default function ProjectWorkspace({
                             onClick={async () => {
                               if (!(await confirmDiscard(t('confirm.reloadChapter')))) return
                               void execute(async () => {
-                                const latest = await getProjectChapter(accessToken, projectId, chapter.id)
+                                const latest = await queryClient.fetchQuery({
+                                  queryKey: queryKeys.projects.chapter(projectId, chapter.id),
+                                  queryFn: () => getProjectChapter(accessToken, projectId, chapter.id),
+                                  staleTime: 0,
+                                })
                                 setChapter(latest); setTitle(latest.title || ''); setText(latest.rawContent || ''); setConflict(false)
                               })
                             }}

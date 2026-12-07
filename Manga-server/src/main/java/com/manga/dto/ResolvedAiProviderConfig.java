@@ -2,6 +2,7 @@ package com.manga.dto;
 
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiProxyType;
+import com.manga.common.enums.ModelCallTimeout;
 
 /** 向未来 AI 调用层提供已解密但不对外序列化的接入配置。 */
 public record ResolvedAiProviderConfig(
@@ -24,13 +25,31 @@ public record ResolvedAiProviderConfig(
         /** 出站代理认证用户名。 */
         String proxyUsername,
         /** 出站代理密码明文，仅在请求处理中短暂使用。 */
-        String proxyPassword
+        String proxyPassword,
+        /** 模型最大调用时长配置。 */
+        ModelCallTimeout callTimeout
 ) {
+    /** 兼容未传调用时限的构造调用，默认使用 30 分钟。 */
+    public ResolvedAiProviderConfig(
+            Long id,
+            AiProviderType providerType,
+            String baseUrl,
+            String defaultModel,
+            String apiKey,
+            AiProxyType proxyType,
+            String proxyHost,
+            Integer proxyPort,
+            String proxyUsername,
+            String proxyPassword) {
+        this(id, providerType, baseUrl, defaultModel, apiKey, proxyType, proxyHost, proxyPort,
+                proxyUsername, proxyPassword, ModelCallTimeout.DEFAULT);
+    }
+
     /** 返回不包含密钥明文的日志字符串。 */
     @Override
     public String toString() {
-        return "ResolvedAiProviderConfig[id=%s, providerType=%s, baseUrl=%s, defaultModel=%s, apiKeyPresent=%s, proxyType=%s, proxyPasswordPresent=%s]"
+        return "ResolvedAiProviderConfig[id=%s, providerType=%s, baseUrl=%s, defaultModel=%s, apiKeyPresent=%s, proxyType=%s, proxyPasswordPresent=%s, callTimeout=%s]"
                 .formatted(id, providerType, baseUrl, defaultModel, apiKey != null && !apiKey.isBlank(),
-                        proxyType, proxyPassword != null && !proxyPassword.isBlank());
+                        proxyType, proxyPassword != null && !proxyPassword.isBlank(), callTimeout);
     }
 }
