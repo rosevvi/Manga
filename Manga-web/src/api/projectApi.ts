@@ -32,6 +32,13 @@ export function uploadProjectImage(accessToken: string, file: File | Blob, subDi
   return authorizedFormRequest(accessToken, PROJECT_ENDPOINTS.imageUploads, formData)
 }
 
+export function uploadProjectAudio(accessToken: string, file: File | Blob, subDir = 'audios') {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('subDir', subDir)
+  return authorizedFormRequest(accessToken, PROJECT_ENDPOINTS.audioUploads, formData)
+}
+
 export function createProject(accessToken: string, project: object) {
   return authorizedRequest(accessToken, PROJECT_ENDPOINTS.projects, {
     method: 'POST',

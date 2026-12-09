@@ -13,8 +13,14 @@ public record MediaUploadProperties(
         /** 媒体文件公开访问路径前缀。 */
         String publicPath,
         /** 允许上传的最大图片大小。 */
-        DataSize maxImageSize
+        DataSize maxImageSize,
+        /** 允许上传的最大音频大小。 */
+        DataSize maxAudioSize
 ) {
+
+    public MediaUploadProperties(Path directory, String publicPath, DataSize maxImageSize) {
+        this(directory, publicPath, maxImageSize, DataSize.ofMegabytes(15));
+    }
 
     public MediaUploadProperties {
         if (directory == null) {
@@ -25,6 +31,9 @@ public record MediaUploadProperties(
         }
         if (maxImageSize == null) {
             maxImageSize = DataSize.ofMegabytes(8);
+        }
+        if (maxAudioSize == null) {
+            maxAudioSize = DataSize.ofMegabytes(15);
         }
     }
 }

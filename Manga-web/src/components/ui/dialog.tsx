@@ -59,6 +59,35 @@ const DialogContent = React.forwardRef<
 ))
 DialogContent.displayName = 'DialogContent'
 
+const DrawerContent = React.forwardRef<
+  React.ElementRef<typeof RadixDialog.Content>,
+  DialogContentProps
+>(({ className, children, hideClose = false, closeLabel = 'Close', overlayClassName, ...props }, ref) => (
+  <DialogPortal>
+    <DialogOverlay className={cn('bg-black/65 backdrop-blur-[3px]', overlayClassName)} />
+    <RadixDialog.Content
+      ref={ref}
+      className={cn(
+        'fixed inset-y-0 right-0 z-[125] flex h-dvh w-full max-w-[560px] flex-col overflow-hidden border-l border-white/[0.11] bg-[#121215] text-zinc-100 shadow-[-24px_0_72px_rgba(0,0,0,0.72)] animate-studio-drawer-right focus:outline-none',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      {!hideClose && (
+        <RadixDialog.Close
+          type="button"
+          aria-label={closeLabel}
+          className="absolute right-4 top-3.5 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-transparent text-zinc-400 transition-colors hover:border-white/[0.12] hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X className="h-4 w-4" />
+        </RadixDialog.Close>
+      )}
+    </RadixDialog.Content>
+  </DialogPortal>
+))
+DrawerContent.displayName = 'DrawerContent'
+
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div className={cn('flex flex-col gap-1.5 text-left', className)} {...props} />
 )
@@ -100,6 +129,7 @@ export {
   DialogTrigger,
   DialogClose,
   DialogContent,
+  DrawerContent,
   DialogHeader,
   DialogFooter,
   DialogTitle,

@@ -197,6 +197,8 @@ export default function StoryboardModule({
   const readVersion = useRef(0)
   const editContext = useRef(0)
   const current = useRef(false)
+  const shotsRef = useRef(shots)
+  shotsRef.current = shots
   const previousActiveRunsRef = useRef<Record<string, ChapterStoryboardRun>>(initialActiveRuns)
   const optimisticRunsRef = useRef<Record<string, ChapterStoryboardRun>>({})
   const pollChapterRunsRef = useRef<(() => void) | null>(null)
@@ -245,20 +247,21 @@ export default function StoryboardModule({
     ? selectedShot?.chapterId
     : /^\d+$/.test(selection.chapter) ? Number(selection.chapter) : null
   const assetChapterId = editing ? form.chapterId : chapterId
-  const promptScope = `${projectId}:${selectedShot?.id ?? 'new'}:${form.chapterId ?? UNASSIGNED}`
-  const promptTarget = editing ? {
-    chapterId: form.chapterId,
+  const promptSource = editing ? form : selectedShot
+  const promptScope = `${projectId}:${selectedShot?.id ?? 'new'}:${promptSource?.chapterId ?? UNASSIGNED}`
+  const promptTarget = promptSource ? {
+    chapterId: promptSource.chapterId ?? null,
     shotId: selectedShot?.id,
     shot: {
-      title: form.title,
-      sceneName: form.sceneName,
-      shotType: form.shotType,
-      cameraMovement: form.cameraMovement,
-      durationSeconds: form.durationSeconds,
-      content: form.content,
-      dialogue: form.dialogue,
-      soundEffect: form.soundEffect,
-      videoPrompt: form.videoPrompt ?? undefined,
+      title: promptSource.title ?? '',
+      sceneName: promptSource.sceneName ?? '',
+      shotType: promptSource.shotType ?? '',
+      cameraMovement: promptSource.cameraMovement ?? '',
+      durationSeconds: Number(promptSource.durationSeconds ?? 0),
+      content: promptSource.content ?? '',
+      dialogue: promptSource.dialogue ?? '',
+      soundEffect: promptSource.soundEffect ?? '',
+      videoPrompt: promptSource.videoPrompt ?? undefined,
     },
   } : null
 
@@ -472,6 +475,59 @@ export default function StoryboardModule({
   }
 
   const update = (field: string, value: any) => setForm((previous) => ({ ...previous, [field]: value }))
+
+  const applyDraftPatch = (patch: Partial<ShotFormState>) => {
+    if (editing) {
+      setForm((currentForm) => ({ ...currentForm, ...patch }))
+      return
+    }
+    if (!selectedShot) return
+    const latestShot = shotsRef.current.find((item) => item.id === selectedShot.id) ?? selectedShot
+    const base = shotForm(latestShot)
+    setBaseline(JSON.stringify(base))
+    setForm({ ...base, ...patch })
+    setCreating(false)
+    setEditingShotId(selectedShot.id)
+  }
+
+  const applyAndSaveDraftPatch = async (patch: Partial<ShotFormState>) => {
+    if (!selectedShot || saving) return false
+    const targetId = selectedShot.id
+    const latestShot = shotsRef.current.find((item) => item.id === targetId) ?? selectedShot
+    const base = shotForm(latestShot)
+    const nextForm: ShotFormState = { ...base, ...patch }
+    if (!nextForm.title.trim()) {
+      toast.warning('镜头标题不能为空，请先编辑补全标题')
+      return false
+    }
+    setSaving(true)
+    setError('')
+    const version = editContext.current
+    try {
+      const payload = { ...nextForm, durationSeconds: Number(nextForm.durationSeconds) }
+      const saved = await updateStoryboardShot(accessToken, projectId, targetId, payload)
+      if (version !== editContext.current) return false
+      const normalized = shotForm(saved)
+      setForm(normalized)
+      setBaseline(JSON.stringify(normalized))
+      setShots((items) => {
+        const merged = items.map((item) => (item.id === saved.id ? { ...saved, videoPreview: item.videoPreview } : item))
+        queryClient.setQueryData(queryKeys.projects.storyboards(projectId), merged)
+        return merged
+      })
+      toast.success('已替换并保存')
+      return true
+    } catch (failure) {
+      if (version === editContext.current) {
+        const message = failure instanceof Error ? failure.message : String(failure)
+        setError(message)
+        toast.error(message, '保存镜头失败')
+      }
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const create = async () => {
     if (saving || !(await confirmCreativeNavigation())) return
@@ -831,8 +887,9 @@ export default function StoryboardModule({
               chapters={chapters}
               editing={editing}
               saving={saving}
-              onChange={update}
-              onChangePatch={(patch) => setForm((currentForm) => ({ ...currentForm, ...patch }))}
+              onChange={(field, value) => applyDraftPatch({ [field]: value })}
+              onChangePatch={applyDraftPatch}
+              onSaveDraftPatch={selectedShot ? applyAndSaveDraftPatch : undefined}
               accessToken={accessToken}
               projectId={projectId}
               promptScope={promptScope}
@@ -939,6 +996,7 @@ export default function StoryboardModule({
               key={selectedShot?.id}
               accessToken={accessToken}
               projectId={projectId}
+              chapterId={assetChapterId}
               shot={selectedShot}
               loading={loading}
               prompt={shotVideoPrompt(selectedShot)}
@@ -1097,6 +1155,7 @@ function ShotDetailsFields({
   saving,
   onChange,
   onChangePatch,
+  onSaveDraftPatch,
   accessToken,
   projectId,
   promptScope,
@@ -1110,6 +1169,7 @@ function ShotDetailsFields({
   saving: boolean
   onChange: (field: string, value: any) => void
   onChangePatch: (patch: Partial<ShotFormState>) => void
+  onSaveDraftPatch?: (patch: Partial<ShotFormState>) => Promise<boolean>
   accessToken: string
   projectId: number | string
   promptScope: string
@@ -1222,7 +1282,7 @@ function ShotDetailsFields({
           const isBilingualField = draftField === PROMPT_DRAFT_FIELD.VIDEO_PROMPT
           return (
             <PromptDraftControl
-              key={`${promptScope}:${editing}:${field}`}
+              key={`${promptScope}:${field}`}
               accessToken={accessToken}
               projectId={projectId}
               request={request}
@@ -1231,6 +1291,8 @@ function ShotDetailsFields({
               zhValue={isBilingualField ? (shot.videoPromptZh ?? '') : undefined}
               disabled={saving}
               readOnly={!editing}
+              allowDraftInReadOnly={Boolean(shotId)}
+              instructionMode={editing ? undefined : 'collapsible'}
               bilingual={isBilingualField}
               field={draftField}
               shotId={isBilingualField ? (shotId ?? null) : null}
@@ -1239,6 +1301,13 @@ function ShotDetailsFields({
               onApplyChinese={isBilingualField ? (zh) => onChange('videoPromptZh', zh) : undefined}
               onApplyBilingual={isBilingualField
                 ? (en, zh) => onChangePatch({ videoPrompt: en, videoPromptZh: zh })
+                : undefined}
+              onApplyAndSave={!editing && onSaveDraftPatch
+                ? (en, zh) => onSaveDraftPatch(
+                  isBilingualField
+                    ? { videoPrompt: en, videoPromptZh: zh ?? '' }
+                    : { [field]: en },
+                )
                 : undefined}
             >
               {(trigger: ReactNode, feedback: ReactNode, binding, instructionBar: ReactNode) => (

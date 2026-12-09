@@ -1,5 +1,6 @@
 package com.manga.agent.generation;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.application.CreativeEventService;
 import com.manga.agent.application.CreativeIdentifierGenerator;
@@ -13,6 +14,7 @@ import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiProxyType;
 import com.manga.common.enums.ModelCallTimeout;
+import com.manga.common.exception.BusinessException;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.AiProviderConfig;
 import com.manga.entity.CreativeRun;
@@ -26,21 +28,26 @@ import com.manga.repository.CreativeStepRepository;
 import com.manga.repository.GenerationJobRepository;
 import com.manga.repository.GenerationMediaObjectRepository;
 import com.manga.service.AiProviderConfigService;
+import com.manga.service.MediaStorageService;
 import com.manga.service.ProjectAssetService;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.http.client.reactive.MockClientHttpRequest;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -87,7 +94,7 @@ class AgnesVideoProviderTests {
                     config.defaultModel(), snapshot);
             var job = GenerationJob.builder().userId(USER_ID).configId(CONFIG_ID).status(GenerationJobStatus.SUBMITTING)
                     .configSnapshotJson(codec.write(snapshot)).requestJson(codec.write(request)).build();
-            var provider = new AgnesVideoProvider(videoConfigs, clients, null, codec);
+            var provider = new AgnesVideoProvider(videoConfigs, clients, null, codec, null);
             assertThat(provider.idempotentSubmission()).isFalse();
             var submitted = provider.submit(job);
             assertThat(submitted.providerJobId()).isEqualTo("video_test");
@@ -105,7 +112,7 @@ class AgnesVideoProviderTests {
     void submitsAndPollsUsingConfiguredCustomGatewayAndModel() {
         var repository = mock(AiProviderConfigRepository.class);
         var aiConfigs = mock(AiProviderConfigService.class);
-        var videoConfigs = new VideoGenerationConfigService(repository, aiConfigs);
+        var videoConfigs = new VideoGenerationConfigService(repository, aiConfigs, null);
         var clients = mock(ExternalHttpClientFactory.class);
         String customBaseUrl = "https://api.agnes-ai.cn/v1";
         String customRootUrl = "https://api.agnes-ai.cn";
@@ -146,7 +153,7 @@ class AgnesVideoProviderTests {
                     customModel, snapshot);
             var job = GenerationJob.builder().userId(USER_ID).configId(CONFIG_ID).status(GenerationJobStatus.SUBMITTING)
                     .configSnapshotJson(codec.write(snapshot)).requestJson(codec.write(request)).build();
-            var provider = new AgnesVideoProvider(videoConfigs, clients, null, codec);
+            var provider = new AgnesVideoProvider(videoConfigs, clients, null, codec, null);
             var submitted = provider.submit(job);
             job.setStatus(GenerationJobStatus.SUBMITTED);
             job.setProviderJobId(submitted.providerJobId());
@@ -197,7 +204,7 @@ class AgnesVideoProviderTests {
                     .ownerInstanceId("node-1").ownerEpoch(1L).leaseUntil(LocalDateTime.now().plusMinutes(5)).attempts(1)
                     .configSnapshotJson(codec.write(snapshot)).requestJson(codec.write(request))
                     .build();
-            var provider = new AgnesVideoProvider(videoConfigs, clients, null, codec);
+            var provider = new AgnesVideoProvider(videoConfigs, clients, null, codec, null);
 
             GenerationException caught = null;
             try {
@@ -299,5 +306,155 @@ class AgnesVideoProviderTests {
             assertThat(savingJob.getStatus()).isEqualTo(GenerationJobStatus.MATERIALIZING);
             assertThat(savingJob.getErrorMessage()).isEqualTo("内容已生成，下载稍有波动，正在自动重试保存");
         }
+    }
+
+    @Test
+    void submitsKeyframeAndMultimodalReferenceRequestsWithResolvedMedia() throws Exception {
+        var videoConfigs = mock(VideoGenerationConfigService.class);
+        var clients = mock(ExternalHttpClientFactory.class);
+        var mediaStorage = mock(MediaStorageService.class);
+        var config = new ResolvedAiProviderConfig(CONFIG_ID, AiProviderType.AGNES, "https://api.agnes-ai.cn/v1",
+                AgnesVideoModel.FLASH.id(), "cn-key", AiProxyType.NONE, null, null, null, null);
+        when(videoConfigs.resolve(CONFIG_ID, USER_ID)).thenReturn(config);
+
+        when(mediaStorage.resolveExternalMediaForProvider(eq("/uploads/video-keyframes/start.png"), eq(USER_ID), eq(false), anyInt()))
+                .thenReturn(new MediaStorageService.ResolvedProviderMedia("data:image/png;base64,U1RBUlQ=", 128));
+        when(mediaStorage.resolveExternalMediaForProvider(eq("https://cdn.example.com/end.jpg"), eq(USER_ID), eq(false), anyInt()))
+                .thenReturn(new MediaStorageService.ResolvedProviderMedia("https://cdn.example.com/end.jpg", 0));
+        when(mediaStorage.resolveExternalMediaForProvider(eq("/uploads/video-refs/hero.png"), eq(USER_ID), eq(false), anyInt()))
+                .thenReturn(new MediaStorageService.ResolvedProviderMedia("data:image/png;base64,SEVSTw==", 256));
+        when(mediaStorage.resolveExternalMediaForProvider(eq("/uploads/video-audios/voice.mp3"), eq(USER_ID), eq(true), anyInt()))
+                .thenReturn(new MediaStorageService.ResolvedProviderMedia("data:audio/mpeg;base64,Vk9JQ0U=", 512));
+
+        var capturedBodies = new ArrayList<String>();
+        var client = WebClient.builder().baseUrl("https://api.agnes-ai.cn").exchangeFunction(request -> {
+            var mockRequest = new MockClientHttpRequest(request.method(), request.url());
+            var bodyRef = new AtomicReference<String>("");
+            request.body().insert(mockRequest, new org.springframework.web.reactive.function.BodyInserter.Context() {
+                @Override
+                public List<org.springframework.http.codec.HttpMessageWriter<?>> messageWriters() {
+                    return org.springframework.web.reactive.function.client.ExchangeStrategies.withDefaults().messageWriters();
+                }
+
+                @Override
+                public Optional<org.springframework.http.server.reactive.ServerHttpRequest> serverRequest() {
+                    return Optional.empty();
+                }
+
+                @Override
+                public java.util.Map<String, Object> hints() {
+                    return java.util.Map.of();
+                }
+            }).block();
+            String bodyText = DataBufferUtils.join(mockRequest.getBody())
+                    .map(buffer -> {
+                        byte[] bytes = new byte[buffer.readableByteCount()];
+                        buffer.read(bytes);
+                        DataBufferUtils.release(buffer);
+                        return new String(bytes, StandardCharsets.UTF_8);
+                    }).defaultIfEmpty("").block();
+            bodyRef.set(bodyText);
+            capturedBodies.add(bodyRef.get());
+            return Mono.just(ClientResponse.create(HttpStatus.OK).header(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .body("{\"video_id\":\"video_multi\",\"status\":\"queued\",\"progress\":0}").build());
+        }).build();
+        when(clients.createBoundedWebClient(eq("https://api.agnes-ai.cn"), any(), any(), anyInt())).thenReturn(client);
+
+        try (var validatorFactory = Validation.buildDefaultValidatorFactory()) {
+            var mapper = new ObjectMapper();
+            var codec = new ChangeSetCodec(mapper, validatorFactory.getValidator());
+            var snapshot = GenerationConfigSnapshot.from(config);
+            var provider = new AgnesVideoProvider(videoConfigs, clients, null, codec, mediaStorage);
+
+            // 1. 首尾帧模式：发送 mode=keyframe + first_frame + last_frame，不含 images/audios
+            var keyframeChange = new VideoGenerationChange(2L, CONFIG_ID, "Smooth morph", 5, "16:9",
+                    config.defaultModel(), snapshot, VideoGenerationMode.KEYFRAME,
+                    "/uploads/video-keyframes/start.png", "https://cdn.example.com/end.jpg", null, null);
+            var keyframeJob = GenerationJob.builder().jobId("job-kf").userId(USER_ID).configId(CONFIG_ID)
+                    .status(GenerationJobStatus.SUBMITTING)
+                    .configSnapshotJson(codec.write(snapshot)).requestJson(codec.write(keyframeChange)).build();
+            assertThat(provider.submit(keyframeJob).providerJobId()).isEqualTo("video_multi");
+
+            // 2. 普通参考图 + 参考音频模式：发送 mode=reference + images + audios，不含 first_frame/last_frame
+            var refChange = new VideoGenerationChange(2L, CONFIG_ID, "Animate <Picture 1> with <Audio 1>", 8, "16:9",
+                    config.defaultModel(), snapshot, VideoGenerationMode.REFERENCE,
+                    null, null, List.of("/uploads/video-refs/hero.png"), List.of("/uploads/video-audios/voice.mp3"));
+            var refJob = GenerationJob.builder().jobId("job-ref").userId(USER_ID).configId(CONFIG_ID)
+                    .status(GenerationJobStatus.SUBMITTING)
+                    .configSnapshotJson(codec.write(snapshot)).requestJson(codec.write(refChange)).build();
+            assertThat(provider.submit(refJob).providerJobId()).isEqualTo("video_multi");
+
+            assertThat(capturedBodies).hasSize(2);
+            JsonNode kfJson = mapper.readTree(capturedBodies.get(0));
+            assertThat(kfJson.path("mode").asText()).isEqualTo("keyframe");
+            assertThat(kfJson.path("first_frame").asText()).isEqualTo("data:image/png;base64,U1RBUlQ=");
+            assertThat(kfJson.path("last_frame").asText()).isEqualTo("https://cdn.example.com/end.jpg");
+            assertThat(kfJson.has("images")).isFalse();
+            assertThat(kfJson.has("audios")).isFalse();
+
+            JsonNode refJson = mapper.readTree(capturedBodies.get(1));
+            assertThat(refJson.path("mode").asText()).isEqualTo("reference");
+            assertThat(refJson.path("images").get(0).asText()).isEqualTo("data:image/png;base64,SEVSTw==");
+            assertThat(refJson.path("audios").get(0).asText()).isEqualTo("data:audio/mpeg;base64,Vk9JQ0U=");
+            assertThat(refJson.has("first_frame")).isFalse();
+            assertThat(refJson.has("last_frame")).isFalse();
+        }
+    }
+
+    @Test
+    void enforcesVideoModeMutualExclusivityAndMediaLimits() {
+        var repository = mock(AiProviderConfigRepository.class);
+        var aiConfigs = mock(AiProviderConfigService.class);
+        var videoConfigs = new VideoGenerationConfigService(repository, aiConfigs, null);
+        var flashConfig = new ResolvedAiProviderConfig(CONFIG_ID, AiProviderType.AGNES, "https://api.agnes-ai.cn/v1",
+                AgnesVideoModel.FLASH.id(), "key", AiProxyType.NONE, null, null, null, null);
+        var stdConfig = new ResolvedAiProviderConfig(CONFIG_ID + 1, AiProviderType.AGNES, "https://api.agnes-ai.cn/v1",
+                AgnesVideoModel.STANDARD.id(), "key", AiProxyType.NONE, null, null, null, null);
+        when(aiConfigs.resolveOwned(USER_ID, CONFIG_ID, AiModelType.VIDEO)).thenReturn(Optional.of(flashConfig));
+        when(aiConfigs.resolveOwned(USER_ID, CONFIG_ID + 1, AiModelType.VIDEO)).thenReturn(Optional.of(stdConfig));
+
+        // 历史纯文本提案保持兼容相等
+        var legacy = new VideoGenerationChange(2L, CONFIG_ID, "Pure text", 5, "16:9",
+                flashConfig.defaultModel(), GenerationConfigSnapshot.from(flashConfig));
+        assertThat(videoConfigs.canonicalize(legacy, USER_ID)).isEqualTo(legacy);
+
+        // 首尾帧和参考素材混用必须拒绝
+        var mixed = new VideoGenerationChange(2L, CONFIG_ID, "Mixed", 5, "16:9", null, null,
+                VideoGenerationMode.KEYFRAME, "/uploads/a.png", null, List.of("/uploads/b.png"), null);
+        assertThatThrownBy(() -> videoConfigs.canonicalize(mixed, USER_ID)).isInstanceOf(BusinessException.class);
+
+        // 首尾帧模式缺少首尾帧必须拒绝
+        var emptyKeyframe = new VideoGenerationChange(2L, CONFIG_ID, "Empty kf", 5, "16:9", null, null,
+                VideoGenerationMode.KEYFRAME, null, null, null, null);
+        assertThatThrownBy(() -> videoConfigs.canonicalize(emptyKeyframe, USER_ID)).isInstanceOf(BusinessException.class);
+
+        // 参考模式缺少图和音频必须拒绝
+        var emptyRef = new VideoGenerationChange(2L, CONFIG_ID, "Empty ref", 5, "16:9", null, null,
+                VideoGenerationMode.REFERENCE, null, null, null, null);
+        assertThatThrownBy(() -> videoConfigs.canonicalize(emptyRef, USER_ID)).isInstanceOf(BusinessException.class);
+
+        // Flash 6 张参考图拒绝，标准版 6 张通过
+        var sixImages = List.of("/uploads/1.png", "/uploads/2.png", "/uploads/3.png", "/uploads/4.png", "/uploads/5.png", "/uploads/6.png");
+        var flashTooMany = new VideoGenerationChange(2L, CONFIG_ID, "Too many", 5, "16:9", null, null,
+                VideoGenerationMode.REFERENCE, null, null, sixImages, null);
+        assertThatThrownBy(() -> videoConfigs.canonicalize(flashTooMany, USER_ID)).isInstanceOf(BusinessException.class);
+
+        var stdSix = new VideoGenerationChange(2L, CONFIG_ID + 1, "Six ok", 5, "16:9", null, null,
+                VideoGenerationMode.REFERENCE, null, null, sixImages, List.of("/uploads/a.mp3"));
+        var canonicalStd = videoConfigs.canonicalize(stdSix, USER_ID);
+        assertThat(canonicalStd.mode()).isEqualTo(VideoGenerationMode.REFERENCE);
+        assertThat(canonicalStd.referenceImages()).hasSize(6);
+        assertThat(canonicalStd.referenceAudios()).containsExactly("/uploads/a.mp3");
+
+        // 超过 3 段音频拒绝
+        var fourAudios = new VideoGenerationChange(2L, CONFIG_ID + 1, "Four audios", 5, "16:9", null, null,
+                VideoGenerationMode.REFERENCE, null, null, null,
+                List.of("/uploads/1.mp3", "/uploads/2.mp3", "/uploads/3.mp3", "/uploads/4.mp3"));
+        assertThatThrownBy(() -> videoConfigs.canonicalize(fourAudios, USER_ID)).isInstanceOf(BusinessException.class);
+
+        // 路径穿越拒绝
+        var traversal = new VideoGenerationChange(2L, CONFIG_ID, "Bad path", 5, "16:9", null, null,
+                VideoGenerationMode.KEYFRAME, "/uploads/../secret.png", null, null, null);
+        assertThatThrownBy(() -> videoConfigs.canonicalize(traversal, USER_ID)).isInstanceOf(BusinessException.class);
     }
 }

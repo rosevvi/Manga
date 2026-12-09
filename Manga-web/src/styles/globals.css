@@ -69,6 +69,7 @@
   --animate-studio-popover: studio-popover-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
   --animate-studio-overlay: studio-overlay-in 160ms ease-out both;
   --animate-studio-toast: studio-toast-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-studio-drawer-right: studio-drawer-right-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes studio-fade-in {
@@ -121,6 +122,17 @@
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes studio-drawer-right-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
   }
 }
 

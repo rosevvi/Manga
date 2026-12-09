@@ -45,6 +45,8 @@ interface PromptDraftControlProps {
   zhValue?: string | null
   disabled?: boolean
   readOnly?: boolean
+  /** 在只读查看态下仍允许发起 AI 提示词生成与建议替换（例如分镜非编辑态直接生成并保存）。 */
+  allowDraftInReadOnly?: boolean
   unavailableReason?: string
   /** 开启方案 A 双语提示词切换：默认展示纯英文原稿，可一键切中文查阅/编辑并同步回英文。 */
   bilingual?: boolean
@@ -69,6 +71,8 @@ interface PromptDraftControlProps {
   onApply: (candidate: string) => void
   onApplyChinese?: (chineseValue: string) => void
   onApplyBilingual?: (englishValue: string, chineseValue: string) => void
+  /** 只读态下点击“替换并保存”时触发，返回 false 或抛错时不清除建议卡片。 */
+  onApplyAndSave?: (englishValue: string, chineseValue: string | null) => Promise<boolean | void> | boolean | void
   children: (
     trigger: ReactNode,
     feedback: ReactNode,
@@ -87,6 +91,7 @@ export default function PromptDraftControl({
   zhValue,
   disabled = false,
   readOnly = false,
+  allowDraftInReadOnly = false,
   unavailableReason,
   bilingual = false,
   field,
@@ -101,12 +106,14 @@ export default function PromptDraftControl({
   onApply,
   onApplyChinese,
   onApplyBilingual,
+  onApplyAndSave,
   children,
 }: PromptDraftControlProps) {
   const activeRequest = useRef<AbortController | null>(null)
   const instructionInputRef = useRef<HTMLInputElement | null>(null)
   const [busy, setBusy] = useState(false)
   const [resuming, setResuming] = useState(false)
+  const [applyingAndSaving, setApplyingAndSaving] = useState(false)
   const [candidate, setCandidate] = useState<{ value: string; valueZh: string | null; runId?: string } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -161,7 +168,8 @@ export default function PromptDraftControl({
 
   const actionLabel = `AI 生成${label}`
   const hasRequest = Boolean(request)
-  const unavailable = disabled || Boolean(unavailableReason)
+  const draftEnabled = (!readOnly || allowDraftInReadOnly) && hasRequest
+  const unavailable = disabled || applyingAndSaving || Boolean(unavailableReason)
   const resolvedInstructionMode = resolvePromptInstructionMode(resolvedField, instructionMode)
   const resolvedPlaceholder = resolvePromptInstructionPlaceholder(
     resolvedField,
@@ -171,8 +179,8 @@ export default function PromptDraftControl({
   const trimmedInstruction = userInstruction.trim()
   const effectiveRequest = request ? buildPromptDraftPayload(request, userInstruction) : null
   const requestSnapshot = effectiveRequest ? JSON.stringify(effectiveRequest) : ''
-  const latest = useRef({ value, requestSnapshot, unavailable, applyDraftPair, label, resolvedResumeKey })
-  latest.current = { value, requestSnapshot, unavailable, applyDraftPair, label, resolvedResumeKey }
+  const latest = useRef({ value, requestSnapshot, unavailable, readOnly, applyDraftPair, label, resolvedResumeKey })
+  latest.current = { value, requestSnapshot, unavailable, readOnly, applyDraftPair, label, resolvedResumeKey }
 
   const previousScopeRef = useRef(resolvedResumeKey)
   useEffect(() => {
@@ -187,7 +195,7 @@ export default function PromptDraftControl({
 
   // 重新打开抽屉或刷新页面后，无感续接同一对象/字段尚未取走的提示词生成任务
   useEffect(() => {
-    if (readOnly || !hasRequest || !resolvedResumeKey || !accessToken || !projectId) return
+    if (!draftEnabled || !resolvedResumeKey || !accessToken || !projectId) return
     const pending = getPendingPromptDraft(resolvedResumeKey)
     if (!pending || activeRequest.current) return
 
@@ -213,7 +221,7 @@ export default function PromptDraftControl({
           clearPendingPromptDraft(resolvedResumeKey, pending.runId)
           return
         }
-        if (!current.value.trim() && !current.unavailable) {
+        if (!current.readOnly && !current.value.trim() && !current.unavailable) {
           current.applyDraftPair(draft.value, nextZh)
           clearPendingPromptDraft(resolvedResumeKey, pending.runId)
           setNotice(
@@ -252,7 +260,7 @@ export default function PromptDraftControl({
         setResuming(false)
       }
     }
-  }, [readOnly, resolvedResumeKey, accessToken, projectId, hasRequest])
+  }, [draftEnabled, resolvedResumeKey, accessToken, projectId])
 
   const start = async (event?: MouseEvent<HTMLButtonElement>) => {
     event?.stopPropagation()
@@ -277,7 +285,7 @@ export default function PromptDraftControl({
       }
       const nextZh = typeof draft.valueZh === 'string' && draft.valueZh.trim() ? draft.valueZh.trim() : null
       const current = latest.current
-      if (!value.trim() && current.value === value && current.requestSnapshot === requestSnapshot && !current.unavailable) {
+      if (!current.readOnly && !value.trim() && current.value === value && current.requestSnapshot === requestSnapshot && !current.unavailable) {
         current.applyDraftPair(draft.value, nextZh)
         clearPendingPromptDraft(scopeResumeKey, submittedRunId ?? draft.runId)
         setNotice(nextZh ? `已填入${label}（含中文译文）` : `已填入${label}`)
@@ -302,10 +310,10 @@ export default function PromptDraftControl({
     }
   }
 
-  const inputDisabled = disabled || busy || bilingualState.translating || !accessToken || !projectId
+  const inputDisabled = disabled || busy || applyingAndSaving || bilingualState.translating || !accessToken || !projectId
   const aiDisabled = unavailable || inputDisabled
 
-  const aiButton = !readOnly && request ? (
+  const aiButton = draftEnabled ? (
     <button
       type="button"
       aria-label={actionLabel}
@@ -325,7 +333,7 @@ export default function PromptDraftControl({
     </button>
   ) : null
 
-  const instructionToggle = !readOnly && request && resolvedInstructionMode === 'collapsible' ? (
+  const instructionToggle = draftEnabled && resolvedInstructionMode === 'collapsible' ? (
     <button
       type="button"
       aria-label={instructionExpanded ? `收起${label}引导关键词` : `补充${label}引导关键词`}
@@ -431,8 +439,7 @@ export default function PromptDraftControl({
   ) : null
 
   const showInstructionBar = Boolean(
-    !readOnly
-      && hasRequest
+    draftEnabled
       && resolvedInstructionMode !== 'off'
       && (resolvedInstructionMode === 'inline' || instructionExpanded),
   )
@@ -593,11 +600,12 @@ export default function PromptDraftControl({
               <p className="whitespace-pre-wrap">{candidate.valueZh}</p>
             </div>
           )}
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <Button
+              type="button"
               variant="secondary"
               size="sm"
-              disabled={disabled}
+              disabled={disabled || applyingAndSaving}
               onClick={() => {
                 clearPendingPromptDraft(resolvedResumeKey, candidate.runId)
                 setCandidate(null)
@@ -605,18 +613,66 @@ export default function PromptDraftControl({
             >
               忽略
             </Button>
-            <Button
-              size="sm"
-              disabled={disabled}
-              onClick={() => {
-                applyDraftPair(candidate.value, candidate.valueZh)
-                clearPendingPromptDraft(resolvedResumeKey, candidate.runId)
-                setCandidate(null)
-                setNotice(candidate.valueZh ? `已填入${label}（含中文译文）` : `已填入${label}`)
-              }}
-            >
-              应用
-            </Button>
+            {readOnly && onApplyAndSave ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disabled || applyingAndSaving}
+                  onClick={() => {
+                    applyDraftPair(candidate.value, candidate.valueZh)
+                    clearPendingPromptDraft(resolvedResumeKey, candidate.runId)
+                    setCandidate(null)
+                    setNotice(candidate.valueZh ? `已替换${label}（含中文译文，请点击保存）` : `已替换${label}（请点击保存）`)
+                  }}
+                >
+                  替换内容
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={disabled || applyingAndSaving}
+                  onClick={() => {
+                    void (async () => {
+                      setApplyingAndSaving(true)
+                      setError('')
+                      try {
+                        const normalizedZh = (candidate.valueZh ?? '').trim()
+                        const result = await onApplyAndSave(candidate.value, normalizedZh || null)
+                        if (result === false) return
+                        bilingualState.seedTranslationPair(candidate.value, normalizedZh)
+                        bilingualState.resetToEnglish()
+                        clearPendingPromptDraft(resolvedResumeKey, candidate.runId)
+                        setCandidate(null)
+                        setNotice(normalizedZh ? `已替换并保存${label}（含中文译文）` : `已替换并保存${label}`)
+                      } catch (failure) {
+                        setError(failure instanceof Error ? failure.message : '保存失败，请重试。')
+                      } finally {
+                        setApplyingAndSaving(false)
+                      }
+                    })()
+                  }}
+                >
+                  {applyingAndSaving && <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                  <span>{applyingAndSaving ? '保存中…' : '替换并保存'}</span>
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                disabled={disabled}
+                onClick={() => {
+                  applyDraftPair(candidate.value, candidate.valueZh)
+                  clearPendingPromptDraft(resolvedResumeKey, candidate.runId)
+                  setCandidate(null)
+                  setNotice(candidate.valueZh ? `已填入${label}（含中文译文）` : `已填入${label}`)
+                }}
+              >
+                应用
+              </Button>
+            )}
           </div>
         </div>
       )}

@@ -45,6 +45,9 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
     /** 上传图片路径和生成物路径只匹配应用自身生成的对象名。 */
     private static final Pattern UPLOADED_IMAGE_KEY = Pattern.compile(
             "[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(?:jpe?g|png|webp|gif)");
+    /** 上传音频路径只匹配应用自身生成的对象名。 */
+    private static final Pattern UPLOADED_AUDIO_KEY = Pattern.compile(
+            "[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(?:mp3|wav|m4a|aac|ogg|webm)");
     /** 生成图片仅允许读取作业 UUID 和写入代次对应的 PNG。 */
     private static final Pattern GENERATED_MEDIA_KEY = Pattern.compile(
             "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[1-9][0-9]*\\.(?:png|mp4)");
@@ -74,9 +77,42 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
         return storeBytes(data, USER_UPLOAD_DIRECTORY + "/" + userId + "/" + subDir, extension);
     }
 
+    /** 将上传人写入音频存储路径，后续可安全识别该用户上传的私有音频。 */
+    public String storeUserAudio(long userId, byte[] data, String subDir, String extension) {
+        return storeBytes(data, USER_UPLOAD_DIRECTORY + "/" + userId + "/" + subDir, extension);
+    }
+
     /** 在调用方校验业务访问权限后，签署上传者命名空间中的图片。 */
     public String previewUserImage(String url, long ownerId) {
         return signMedia(url, USER_UPLOAD_DIRECTORY + "/" + ownerId, UPLOADED_IMAGE_KEY);
+    }
+
+    /** 在调用方校验业务访问权限后，签署上传者命名空间中的音频。 */
+    public String previewUserAudio(String url, long ownerId) {
+        return signMedia(url, USER_UPLOAD_DIRECTORY + "/" + ownerId, UPLOADED_AUDIO_KEY);
+    }
+
+    /** 若链接指向当前应用托管的 OSS 对象，剥离临时签名查询参数以便稳定冻结。 */
+    public String stripManagedQuery(String url) {
+        if (Objects.isNull(url) || !properties.configured()) {
+            return url;
+        }
+        int queryIndex = url.indexOf('?');
+        if (queryIndex < 0) {
+            return url;
+        }
+        String candidate = url.substring(0, queryIndex);
+        try {
+            String keyPrefix = normalizePath(properties.objectPrefix(), properties.objectPrefix());
+            String publicPrefix = resolvePublicUrl(keyPrefix) + "/";
+            String bucketPrefix = defaultPublicDomain() + "/" + encodeObjectKey(keyPrefix) + "/";
+            if (candidate.startsWith(publicPrefix) || candidate.startsWith(bucketPrefix)) {
+                return candidate;
+            }
+        } catch (IllegalArgumentException | IllegalStateException ignored) {
+            return url;
+        }
+        return url;
     }
 
     /** 只为已授权的平台生成图片或视频签署预览地址。 */
@@ -278,6 +314,11 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
             case ".mp4" -> "video/mp4";
             case ".webm" -> "video/webm";
             case ".mov" -> "video/quicktime";
+            case ".mp3" -> "audio/mpeg";
+            case ".wav" -> "audio/wav";
+            case ".m4a" -> "audio/mp4";
+            case ".aac" -> "audio/aac";
+            case ".ogg" -> "audio/ogg";
             default -> "application/octet-stream";
         };
     }

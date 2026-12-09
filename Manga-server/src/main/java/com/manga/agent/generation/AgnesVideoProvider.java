@@ -1,6 +1,7 @@
 package com.manga.agent.generation;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.agent.changeset.ChangeSetCodec;
@@ -10,6 +11,7 @@ import com.manga.entity.GenerationJob;
 import com.manga.integration.ai.AgnesEndpoint;
 import com.manga.integration.ai.AiProviderProxySettings;
 import com.manga.integration.http.ExternalHttpClientFactory;
+import com.manga.service.MediaStorageService;
 import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +24,8 @@ import reactor.core.publisher.Mono;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -32,8 +36,10 @@ import java.util.regex.Pattern;
 public class AgnesVideoProvider implements GenerationProvider {
     private static final String CREATE_PATH = "/v1/videos";
     private static final String QUERY_PATH = "/agnesapi";
-    private static final String TEXT_MODE = "text";
     private static final int RESPONSE_LIMIT = 64 * 1024;
+    private static final int MAX_LOCAL_IMAGE_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_LOCAL_AUDIO_BYTES = 15 * 1024 * 1024;
+    private static final int MAX_LOCAL_MEDIA_TOTAL_BYTES = 32 * 1024 * 1024;
     private static final Duration API_TIMEOUT = Duration.ofSeconds(90);
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
     private static final int MP4_FILE_TYPE_BOX = 0x66747970;
@@ -42,6 +48,7 @@ public class AgnesVideoProvider implements GenerationProvider {
     private final ExternalHttpClientFactory clients;
     private final GenerationProperties properties;
     private final ChangeSetCodec codec;
+    private final MediaStorageService mediaStorage;
 
     /** 注册 Agnes 视频路由。 */
     @Override
@@ -59,14 +66,13 @@ public class AgnesVideoProvider implements GenerationProvider {
     @Override
     public boolean idempotentSubmission() { return false; }
 
-    /** 提交已审批的参数，只记录 video_id 作为轮询标识。 */
+    /** 提交已审批的参数（含文生/首尾帧/多模态参考），只记录 video_id 作为轮询标识。 */
     @Override
     public GenerationSubmission submit(GenerationJob job) {
         ResolvedAiProviderConfig config = resolve(job);
         var input = codec.read(job.getRequestJson(), VideoGenerationChange.class);
         if (!input.model().equals(config.defaultModel())) throw new GenerationException(GenerationError.AUTHENTICATION);
-        var request = new VideoRequest(input.model(), input.prompt(), TEXT_MODE,
-                Integer.toString(input.seconds()), AgnesVideoModel.SIZE, input.aspectRatio());
+        VideoRequest request = buildVideoRequest(input, job.getUserId());
         VideoResponse response = exchange(client(config).post().uri(CREATE_PATH)
                 .contentType(MediaType.APPLICATION_JSON).bodyValue(request), job.getJobId(), true);
         if (response.videoId() == null || !VIDEO_ID.matcher(response.videoId()).matches()) {
@@ -237,14 +243,95 @@ public class AgnesVideoProvider implements GenerationProvider {
         return status.length() <= 32 ? status : status.substring(0, 32);
     }
 
-    /** 出站 JSON 只包含此版本开放的生成参数。 */
+    /** 按生成模式拼装 Agnes 出站请求，并在提交前解析本地媒体或刷新 OSS 签名地址。 */
+    private VideoRequest buildVideoRequest(VideoGenerationChange input, long userId) {
+        VideoGenerationMode mode = input.resolvedMode();
+        int[] remainingLocalBytes = { MAX_LOCAL_MEDIA_TOTAL_BYTES };
+        String firstFrame = null;
+        String lastFrame = null;
+        List<String> images = null;
+        List<String> audios = null;
+        if (mode == VideoGenerationMode.KEYFRAME) {
+            firstFrame = resolveMediaInput(input.firstFrameImage(), userId, false, remainingLocalBytes);
+            lastFrame = resolveMediaInput(input.lastFrameImage(), userId, false, remainingLocalBytes);
+        } else if (mode == VideoGenerationMode.REFERENCE) {
+            images = resolveMediaList(input.referenceImages(), userId, false, remainingLocalBytes);
+            audios = resolveMediaList(input.referenceAudios(), userId, true, remainingLocalBytes);
+        }
+        return new VideoRequest(
+                input.model(),
+                input.prompt(),
+                mode.apiValue(),
+                Integer.toString(input.seconds()),
+                AgnesVideoModel.SIZE,
+                input.aspectRatio(),
+                firstFrame,
+                lastFrame,
+                images,
+                audios);
+    }
+
+    private List<String> resolveMediaList(List<String> references, long userId, boolean audio, int[] remainingLocalBytes) {
+        if (references == null || references.isEmpty()) {
+            return null;
+        }
+        List<String> resolved = new ArrayList<>(references.size());
+        for (String reference : references) {
+            String item = resolveMediaInput(reference, userId, audio, remainingLocalBytes);
+            if (item != null) {
+                resolved.add(item);
+            }
+        }
+        return resolved.isEmpty() ? null : List.copyOf(resolved);
+    }
+
+    private String resolveMediaInput(String reference, long userId, boolean audio, int[] remainingLocalBytes) {
+        if (reference == null || reference.isBlank()) {
+            return null;
+        }
+        int perFileCap = audio ? MAX_LOCAL_AUDIO_BYTES : MAX_LOCAL_IMAGE_BYTES;
+        int limit = Math.min(perFileCap, remainingLocalBytes[0]);
+        if (limit <= 0) {
+            throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE,
+                    "本次视频提交的本地参考素材总大小超限（上限 32MB），请精简后重试");
+        }
+        if (mediaStorage == null) {
+            if (reference.startsWith("/")) {
+                throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE, "参考素材存储服务不可用");
+            }
+            return reference;
+        }
+        try {
+            var resolved = mediaStorage.resolveExternalMediaForProvider(reference, userId, audio, limit);
+            remainingLocalBytes[0] -= resolved.localBytes();
+            if (remainingLocalBytes[0] < 0) {
+                throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE,
+                        "本次视频提交的本地参考素材总大小超限（上限 32MB），请精简后重试");
+            }
+            return resolved.value();
+        } catch (GenerationException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            log.warn("Agnes video reference media unavailable audio={} exceptionType={}",
+                    audio, exception.getClass().getSimpleName());
+            throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE,
+                    audio ? "参考音频无法读取或超过大小限制，请重新上传后重试" : "参考图片无法读取或超过大小限制，请重新选择后重试");
+        }
+    }
+
+    /** 出站 JSON 只包含当前模式允许的生成参数，null 字段自动省略避免触发模式互斥校验。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private record VideoRequest(
             /** 模型。 */ String model,
             /** 用户审批过的提示词。 */ String prompt,
-            /** 生成模式。 */ String mode,
+            /** 生成模式（text / keyframe / reference）。 */ String mode,
             /** 字符串表示的输出秒数。 */ String seconds,
             /** 输出分辨率。 */ String size,
-            /** 输出画幅。 */ @JsonProperty("aspect_ratio") String aspectRatio) { }
+            /** 输出画幅。 */ @JsonProperty("aspect_ratio") String aspectRatio,
+            /** 首帧图（仅 keyframe 模式）。 */ @JsonProperty("first_frame") String firstFrame,
+            /** 尾帧图（仅 keyframe 模式）。 */ @JsonProperty("last_frame") String lastFrame,
+            /** 普通参考图列表（仅 reference 模式）。 */ List<String> images,
+            /** 参考音频列表（仅 reference 模式）。 */ List<String> audios) { }
 
     /** Agnes 提交和状态查询所需的最小响应。 */
     @JsonIgnoreProperties(ignoreUnknown = true)

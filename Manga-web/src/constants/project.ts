@@ -3,6 +3,7 @@ export const PROJECT_ENDPOINTS = Object.freeze({
   projects: '/projects',
   artStylePresets: '/projects/presets/art-styles',
   imageUploads: '/uploads/images',
+  audioUploads: '/uploads/audios',
 } as const)
 
 export const PROJECT_STATUS = Object.freeze({

@@ -13,7 +13,9 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.LinkOption;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.manga.common.constant.StorageConstants.LOCAL_TYPE;
@@ -71,6 +73,57 @@ public class LocalStorageStrategy implements StorageStrategy {
                 try { Files.deleteIfExists(temporary); }
                 catch (IOException exception) { log.warn("Media temporary file cleanup deferred filename={}", filename); }
             }
+        }
+    }
+
+    /** 返回规范化后的本地公开路径前缀（例如 /uploads）。 */
+    public String publicPathPrefix() {
+        return normalizePublicPath();
+    }
+
+    /** 读取本地上传目录内经过路径边界、无软链和扩展名校验的媒体文件，用于转码发送给外部模型。 */
+    public byte[] readStoredMedia(String publicReference, Set<String> allowedExtensions, int byteLimit) {
+        if (publicReference == null || publicReference.isBlank() || byteLimit <= 0) {
+            throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+        }
+        String prefix = normalizePublicPath() + "/";
+        if (!publicReference.startsWith(prefix)
+                || publicReference.contains("..")
+                || publicReference.contains("\\")
+                || publicReference.indexOf('?') >= 0
+                || publicReference.indexOf('#') >= 0
+                || publicReference.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+        }
+        String relative = publicReference.substring(prefix.length());
+        String lower = relative.toLowerCase(Locale.ROOT);
+        boolean allowed = allowedExtensions.stream().anyMatch(lower::endsWith);
+        if (relative.isBlank() || !allowed) {
+            throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+        }
+        Path baseDirectory = resolveBaseDirectory();
+        Path target = baseDirectory.resolve(relative).normalize().toAbsolutePath();
+        if (!target.startsWith(baseDirectory) || target.equals(baseDirectory)) {
+            throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+        }
+        Path cursor = baseDirectory;
+        for (Path part : baseDirectory.relativize(target)) {
+            cursor = cursor.resolve(part);
+            if (Files.isSymbolicLink(cursor)) {
+                throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+            }
+        }
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+        }
+        try (var stream = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = stream.readNBytes(byteLimit + 1);
+            if (bytes.length == 0 || bytes.length > byteLimit) {
+                throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+            }
+            return bytes;
+        } catch (IOException exception) {
+            throw new IllegalStateException(StorageConstants.GENERATED_REFERENCE_INVALID, exception);
         }
     }
 

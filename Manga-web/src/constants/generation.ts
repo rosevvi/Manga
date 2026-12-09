@@ -16,6 +16,29 @@ export const DEFAULT_VIDEO_SETTINGS = Object.freeze({ seconds: 5, aspectRatio: '
 /** Seconds accepted by the video generation request. */
 export const VIDEO_SECONDS_RANGE = Object.freeze({ min: 4, max: 12 } as const)
 
+/** 视频生成控制模式，与后端 VideoGenerationMode 保持一致。 */
+export const VIDEO_GENERATION_MODE = Object.freeze({
+  TEXT: 'TEXT',
+  KEYFRAME: 'KEYFRAME',
+  REFERENCE: 'REFERENCE',
+} as const)
+
+export type VideoGenerationMode = (typeof VIDEO_GENERATION_MODE)[keyof typeof VIDEO_GENERATION_MODE]
+
+/** 视频生成模式选项标签。 */
+export const VIDEO_MODE_OPTIONS = Object.freeze([
+  { value: VIDEO_GENERATION_MODE.TEXT, label: '文生视频' },
+  { value: VIDEO_GENERATION_MODE.KEYFRAME, label: '首尾帧' },
+  { value: VIDEO_GENERATION_MODE.REFERENCE, label: '参考素材' },
+] as const)
+
+/** 视频参考素材上限约束（与 Agnes Video 2.5 / Flash 对齐）。 */
+export const VIDEO_MEDIA_LIMITS = Object.freeze({
+  flashMaxImages: 5,
+  standardMaxImages: 8,
+  maxAudios: 3,
+} as const)
+
 /** 作业状态标签，不将未知结果误标为失败后自动重试。 */
 export const GENERATION_STATUS_LABEL: Readonly<Record<string, string>> = Object.freeze({
   PENDING_SUBMISSION: '排队等待提交',

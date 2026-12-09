@@ -22,6 +22,14 @@ public final class MediaUploadConstants {
     public static final String UPLOAD_IMAGE_TYPE_UNSUPPORTED = "仅支持 JPG、PNG、WebP 和 GIF 图片";
     /** 图片上传失败提示。 */
     public static final String UPLOAD_IMAGE_FAILED = "图片上传失败，请稍后重试";
+    /** 上传音频为空时的提示。 */
+    public static final String UPLOAD_AUDIO_EMPTY = "上传音频不能为空";
+    /** 上传音频超出大小限制提示模板。 */
+    public static final String UPLOAD_AUDIO_TOO_LARGE = "上传音频不能超过 %s";
+    /** 上传音频类型不受支持提示。 */
+    public static final String UPLOAD_AUDIO_TYPE_UNSUPPORTED = "仅支持 MP3、WAV、M4A、AAC、OGG 和 WebM 音频";
+    /** 音频上传失败提示。 */
+    public static final String UPLOAD_AUDIO_FAILED = "音频上传失败，请稍后重试";
     /** 上传子目录合法格式。 */
     public static final String UPLOAD_SUB_DIR_PATTERN = "[A-Za-z0-9/_-]{1,80}";
     /** 上传子目录无效提示。 */
@@ -41,6 +49,28 @@ public final class MediaUploadConstants {
             "image/png", ".png",
             "image/webp", ".webp",
             "image/gif", ".gif"
+    );
+    /** 允许上传的音频 MIME 类型与扩展名映射。 */
+    public static final Map<String, String> AUDIO_EXTENSION_BY_CONTENT_TYPE = Map.ofEntries(
+            Map.entry("audio/mpeg", ".mp3"),
+            Map.entry("audio/mp3", ".mp3"),
+            Map.entry("audio/wav", ".wav"),
+            Map.entry("audio/x-wav", ".wav"),
+            Map.entry("audio/wave", ".wav"),
+            Map.entry("audio/mp4", ".m4a"),
+            Map.entry("audio/x-m4a", ".m4a"),
+            Map.entry("audio/m4a", ".m4a"),
+            Map.entry("audio/aac", ".aac"),
+            Map.entry("audio/ogg", ".ogg"),
+            Map.entry("audio/webm", ".webm")
+    );
+    /** 允许按扩展名回退识别的音频格式集合。 */
+    public static final Set<String> SUPPORTED_AUDIO_EXTENSIONS = Set.of(
+            ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".webm"
+    );
+    /** 允许的图片扩展名集合。 */
+    public static final Set<String> SUPPORTED_IMAGE_EXTENSIONS = Set.of(
+            ".jpg", ".jpeg", ".png", ".webp", ".gif"
     );
 
     /** 禁止实例化常量类。 */

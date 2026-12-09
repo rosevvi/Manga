@@ -36,4 +36,18 @@ public class MediaUploadController {
         log.info("[MediaUploadController#uploadImage] response path={} size={}", result.path(), result.size());
         return ApiResponse.success(result);
     }
+
+    /** 接收参考音频上传并返回可访问地址。 */
+    @PostMapping("/audios")
+    @Operation(summary = "上传参考音频并返回存储引用和试听地址")
+    public ApiResponse<MediaUploadResponse> uploadAudio(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "subDir", required = false) String subDir,
+            HttpServletRequest request) {
+        log.info("[MediaUploadController#uploadAudio] request subject={} subDir={} contentType={} size={}",
+                SecurityUtils.getCurrentUsername(), subDir, file.getContentType(), file.getSize());
+        MediaUploadResponse result = uploadService.uploadAudio(SecurityUtils.requireCurrentUserId(), file, subDir, request);
+        log.info("[MediaUploadController#uploadAudio] response path={} size={}", result.path(), result.size());
+        return ApiResponse.success(result);
+    }
 }

@@ -149,7 +149,7 @@ class AgnesImageProviderTests {
             var codec = new ChangeSetCodec(mapper, factory.getValidator());
             var image = new AgnesImageProvider(imageConfigs, clients, properties(), codec, mapper,
                     mock(ProjectAssetService.class), mock(MediaStorageService.class));
-            var video = new AgnesVideoProvider(null, clients, properties(), codec);
+            var video = new AgnesVideoProvider(null, clients, properties(), codec, mock(MediaStorageService.class));
             var registry = new GenerationProviderRegistry(List.of(image, video));
             var input = input(MODEL, 1248, 832);
             var job = GenerationJob.builder().jobId("image-job").provider(GenerationProviderKey.AGNES)

@@ -106,6 +106,8 @@ manga:
     public-path: ${MANGA_UPLOAD_PUBLIC_PATH:/uploads}
     # 单张上传图片的大小上限，支持 MB 等容量单位。
     max-image-size: ${MANGA_UPLOAD_MAX_IMAGE_SIZE:8MB}
+    # 单段上传音频的大小上限，支持 MB 等容量单位。
+    max-audio-size: ${MANGA_UPLOAD_MAX_AUDIO_SIZE:15MB}
   # 媒体文件的对象存储配置。
   storage:
     aliyun-oss:

@@ -5,9 +5,16 @@ import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { DEFAULT_VIDEO_SETTINGS, IMAGE_PROMPT_MAX_LENGTH, IMAGE_SIZES, VIDEO_SECONDS_RANGE } from '@/constants/generation'
 import PromptDraftControl from './PromptDraftControl'
+import VideoMediaReferencesField from './VideoMediaReferencesField'
 import WorkspaceSelect from './WorkspaceSelect'
 import { openCreativeTask } from './creativeTaskEvents'
 import { shotImageRunRequest } from './changeSetPreview'
+import {
+  buildVideoMediaPayload,
+  EMPTY_VIDEO_MEDIA_SELECTION,
+  validateVideoMediaSelection,
+  type VideoMediaSelection,
+} from './videoMediaReferences'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -21,6 +28,7 @@ interface VideoSettings {
 interface ImageGenerationPanelProps {
   accessToken: string
   projectId: number | string
+  chapterId?: number | string | null
   shots?: any[]
   selectedShot?: any
   mediaType?: 'IMAGE' | 'VIDEO'
@@ -34,6 +42,7 @@ interface ImageGenerationPanelProps {
 export default function ImageGenerationPanel({
   accessToken,
   projectId,
+  chapterId,
   shots = [],
   selectedShot,
   mediaType = 'IMAGE',
@@ -49,6 +58,7 @@ export default function ImageGenerationPanel({
   const [shotId, setShotId] = useState('')
   const [size, setSize] = useState<string>(IMAGE_SIZES[0])
   const [localPrompt, setLocalPrompt] = useState('')
+  const [videoMedia, setVideoMedia] = useState<VideoMediaSelection>(EMPTY_VIDEO_MEDIA_SELECTION)
   const [runId, setRunId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -72,16 +82,18 @@ export default function ImageGenerationPanel({
   useEffect(() => {
     setShotId(selectedShot ? String(selectedShot.id) : '')
     setLocalPrompt(selectedShot?.content || selectedShot?.title || '')
+    setVideoMedia(EMPTY_VIDEO_MEDIA_SELECTION)
   }, [selectedShot?.id])
 
   const prompt = promptOverride ?? localPrompt
   const selected = options[Number(optionKey)]
   const imageSizes: string[] = selected?.sizes?.length ? selected.sizes : [...IMAGE_SIZES]
   const selectedSize = imageSizes.includes(size) ? size : imageSizes[0]
+  const videoMediaValidation = video ? validateVideoMediaSelection(videoMedia, selected?.model) : null
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (unsavedShot || busy || !selected || !shotId || !prompt.trim()) return
+    if (unsavedShot || busy || !selected || !shotId || !prompt.trim() || videoMediaValidation) return
     const expected = scope.current
     setBusy(true); setError('')
     try {
@@ -101,6 +113,7 @@ export default function ImageGenerationPanel({
         prompt: prompt.trim(),
         seconds,
         aspectRatio,
+        ...buildVideoMediaPayload(videoMedia),
       }
       const requestId = globalThis.crypto.randomUUID()
       const request = video ? {
@@ -158,31 +171,44 @@ export default function ImageGenerationPanel({
         </div>
 
         {video ? (
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="space-y-1.5">
-              <Label>画幅</Label>
-              <WorkspaceSelect
-                label="画幅"
-                value={aspectRatio}
-                onChange={(value) => onVideoSettingsChange?.({ aspectRatio: String(value) })}
-                options={['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((ratio) => ({ value: ratio, label: ratio }))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>时长</Label>
-              <div className="flex items-center gap-1.5">
-                <Input
-                  type="number"
-                  aria-label="时长（秒）"
-                  required
-                  min={VIDEO_SECONDS_RANGE.min}
-                  max={VIDEO_SECONDS_RANGE.max}
-                  value={seconds}
-                  onChange={(event) => onVideoSettingsChange?.({ seconds: Number(event.target.value) })}
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1.5">
+                <Label>画幅</Label>
+                <WorkspaceSelect
+                  label="画幅"
+                  value={aspectRatio}
+                  onChange={(value) => onVideoSettingsChange?.({ aspectRatio: String(value) })}
+                  options={['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((ratio) => ({ value: ratio, label: ratio }))}
                 />
-                <span className="shrink-0 text-zinc-400">秒</span>
+              </div>
+              <div className="space-y-1.5">
+                <Label>时长</Label>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    type="number"
+                    aria-label="时长（秒）"
+                    required
+                    min={VIDEO_SECONDS_RANGE.min}
+                    max={VIDEO_SECONDS_RANGE.max}
+                    value={seconds}
+                    onChange={(event) => onVideoSettingsChange?.({ seconds: Number(event.target.value) })}
+                  />
+                  <span className="shrink-0 text-zinc-400">秒</span>
+                </div>
               </div>
             </div>
+
+            <VideoMediaReferencesField
+              accessToken={accessToken}
+              projectId={projectId}
+              chapterId={chapterId ?? selectedShot?.chapterId ?? null}
+              selectedShot={selectedShot}
+              model={selected?.model}
+              value={videoMedia}
+              disabled={busy}
+              onChange={setVideoMedia}
+            />
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -245,13 +271,14 @@ export default function ImageGenerationPanel({
           </p>
           {unsavedShot && <p className="text-amber-300">保存镜头修改后可生成视频。</p>}
           {!unsavedShot && promptOverride === '' && <p className="text-amber-300">请先在镜头详情中填写并保存视频提示词。</p>}
+          {!unsavedShot && videoMediaValidation && <p className="text-amber-300">{videoMediaValidation}</p>}
         </div>
 
         <Button
           type="submit"
           size="sm"
           className="w-full"
-          disabled={unsavedShot || busy || !shotId || !prompt.trim() || !selected}
+          disabled={unsavedShot || busy || !shotId || !prompt.trim() || !selected || Boolean(videoMediaValidation)}
         >
           {busy ? '提交生成中…' : video ? '生成视频' : '生成图片'}
         </Button>

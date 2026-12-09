@@ -1,11 +1,16 @@
 package com.manga.service;
 
+import com.manga.common.constant.MediaUploadConstants;
 import com.manga.common.constant.StorageConstants;
 import com.manga.config.properties.AliyunOssProperties;
 import com.manga.service.storage.StorageStrategy;
 import com.manga.service.storage.AliyunOssStorageStrategy;
+import com.manga.service.storage.LocalStorageStrategy;
 import com.manga.service.storage.GeneratedMediaReference;
 import com.manga.service.storage.GeneratedMediaFormat;
+import java.net.URI;
+import java.util.Base64;
+import java.util.Locale;
 import java.util.Objects;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +30,7 @@ public class MediaStorageService {
 
     private final AliyunOssProperties aliyunOssProperties;
     private final AliyunOssStorageStrategy aliyunOss;
+    private final LocalStorageStrategy localStorage;
     private final List<StorageStrategy> strategies;
     /** 按存储类型索引的策略注册表。 */
     private Map<String, StorageStrategy> strategyMap;
@@ -46,9 +52,97 @@ public class MediaStorageService {
         return strategy.storeBytes(data, subDir, extension);
     }
 
+    /** 保存用户音频，OSS 使用上传人目录以限定后续预览授权。 */
+    public String storeUserAudio(long userId, byte[] data, String subDir, String extension) {
+        StorageStrategy strategy = resolveStrategy();
+        log.info("[MediaStorageService#storeUserAudio] request size={} subDir={} strategy={}",
+                data.length, subDir, strategy.getType());
+        if (StorageConstants.ALIYUN_OSS_TYPE.equals(strategy.getType())) {
+            return aliyunOss.storeUserAudio(userId, data, subDir, extension);
+        }
+        return strategy.storeBytes(data, subDir, extension);
+    }
+
     /** 为调用方已授权的用户图片生成短期链接，外链与本地路径直接返回。 */
     public String previewUserImage(String url, long uploadOwnerId) {
         return aliyunOss.previewUserImage(url, uploadOwnerId);
+    }
+
+    /** 为调用方已授权的用户音频生成短期链接，外链与本地路径直接返回。 */
+    public String previewUserAudio(String url, long uploadOwnerId) {
+        return aliyunOss.previewUserAudio(url, uploadOwnerId);
+    }
+
+    /** 规范化媒体引用：本地回环地址还原为站内相对路径，自有 OSS 预览地址剥离过期签名查询参数。 */
+    public String normalizeStoredMediaReference(String reference) {
+        if (reference == null || reference.isBlank()) {
+            return null;
+        }
+        String trimmed = reference.trim();
+        String localPrefix = localStorage.publicPathPrefix() + "/";
+        if (trimmed.startsWith(localPrefix)) {
+            return trimmed;
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            String host = uri.getHost();
+            String path = uri.getRawPath();
+            if (host != null && path != null && path.startsWith(localPrefix)
+                    && ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host))) {
+                return path;
+            }
+        } catch (IllegalArgumentException ignored) {
+            return trimmed;
+        }
+        return aliyunOss.stripManagedQuery(trimmed);
+    }
+
+    /** 判断媒体引用是否为当前本地存储的站内路径。 */
+    public boolean isLocalUploadPath(String reference) {
+        if (reference == null || reference.isBlank()) {
+            return false;
+        }
+        return reference.startsWith(localStorage.publicPathPrefix() + "/");
+    }
+
+    /** 将站内本地文件转码为 Data URI，或为自有 OSS 对象签署新鲜可读链接；外部公网链接原样返回。 */
+    public ResolvedProviderMedia resolveExternalMediaForProvider(
+            String reference, long userId, boolean audio, int maxBytes) {
+        if (isLocalUploadPath(reference)) {
+            var allowedExtensions = audio
+                    ? MediaUploadConstants.SUPPORTED_AUDIO_EXTENSIONS
+                    : MediaUploadConstants.SUPPORTED_IMAGE_EXTENSIONS;
+            byte[] bytes = localStorage.readStoredMedia(reference, allowedExtensions, maxBytes);
+            String mimeType = resolveMimeType(reference, audio);
+            String dataUri = "data:" + mimeType + ";base64," + Base64.getEncoder().encodeToString(bytes);
+            return new ResolvedProviderMedia(dataUri, bytes.length);
+        }
+        String signed = aliyunOss.previewGeneratedMedia(reference);
+        if (Objects.equals(signed, reference)) {
+            signed = audio
+                    ? aliyunOss.previewUserAudio(reference, userId)
+                    : aliyunOss.previewUserImage(reference, userId);
+        }
+        return new ResolvedProviderMedia(signed, 0);
+    }
+
+    /** 承载发送给外部供应商的已解析媒体值及本次读取的本地字节数。 */
+    public record ResolvedProviderMedia(String value, int localBytes) { }
+
+    private static String resolveMimeType(String path, boolean audio) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (audio) {
+            if (lower.endsWith(".wav")) return "audio/wav";
+            if (lower.endsWith(".m4a")) return "audio/mp4";
+            if (lower.endsWith(".aac")) return "audio/aac";
+            if (lower.endsWith(".ogg")) return "audio/ogg";
+            if (lower.endsWith(".webm")) return "audio/webm";
+            return "audio/mpeg";
+        }
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".gif")) return "image/gif";
+        return "image/png";
     }
 
     /** 为调用方从受保护产物记录取得的地址生成短期预览链接。 */

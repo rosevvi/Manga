@@ -13,6 +13,8 @@ public final class StorageConstants {
     public static final String DEFAULT_PUBLIC_PATH = "/uploads";
     /** 默认图片存储子目录。 */
     public static final String DEFAULT_IMAGE_SUB_DIR = "images";
+    /** 默认音频存储子目录。 */
+    public static final String DEFAULT_AUDIO_SUB_DIR = "audios";
     /** 默认 OSS Bucket 名称。 */
     public static final String DEFAULT_OSS_BUCKET_NAME = "manga-ai";
     /** 默认 OSS 对象路径前缀。 */

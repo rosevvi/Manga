@@ -10,7 +10,9 @@ import {
   CHANGE_SET_STATUS_LABEL,
 } from '@/constants/changeSet'
 import { CREATIVE_OPERATION } from '@/constants/creative'
+import { resolveMediaUrl } from '@/api/mediaUrl'
 import { scriptDifferences } from './changeSetPreview'
+import { formatMediaLabel, videoModeLabel } from './videoMediaReferences'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { CHAPTER_EXTRACTION_STARTED, creativeTaskName } from './creativeTaskEvents'
 import ProjectTaskApprovalStatus from './ProjectTaskApprovalStatus'
@@ -323,6 +325,21 @@ function ProposalCard({
                   : `${proposal.proposed.width} × ${proposal.proposed.height} · 1 张 PNG`}
               </dd>
             </div>
+            {video && (
+              <div>
+                <dt className="text-[10px] text-zinc-500">生成模式</dt>
+                <dd>
+                  {videoModeLabel(
+                    proposal.proposed.mode
+                    || (proposal.proposed.firstFrameImage || proposal.proposed.lastFrameImage
+                      ? 'KEYFRAME'
+                      : (proposal.proposed.referenceImages?.length || proposal.proposed.referenceAudios?.length)
+                        ? 'REFERENCE'
+                        : 'TEXT'),
+                  )}
+                </dd>
+              </div>
+            )}
             {proposal.proposed.configSnapshot?.baseUrl && (
               <div className="sm:col-span-2">
                 <dt className="text-[10px] text-zinc-500">生成端点</dt>
@@ -330,6 +347,73 @@ function ProposalCard({
               </div>
             )}
           </dl>
+          {video && (proposal.proposed.firstFrameImage || proposal.proposed.lastFrameImage) && (
+            <div className="space-y-1.5 rounded-lg border border-white/[0.07] bg-[#101013] p-2.5">
+              <div className="text-[11px] font-medium text-zinc-200">首尾帧参考</div>
+              <div className="grid grid-cols-2 gap-2">
+                {proposal.proposed.firstFrameImage && (
+                  <div className="space-y-1">
+                    <span className="text-[10px] text-zinc-400">首帧图</span>
+                    <img
+                      src={resolveMediaUrl(proposal.proposed.firstFrameImage)}
+                      alt="首帧图"
+                      className="aspect-video w-full rounded border border-white/[0.08] object-cover"
+                    />
+                  </div>
+                )}
+                {proposal.proposed.lastFrameImage && (
+                  <div className="space-y-1">
+                    <span className="text-[10px] text-zinc-400">尾帧图</span>
+                    <img
+                      src={resolveMediaUrl(proposal.proposed.lastFrameImage)}
+                      alt="尾帧图"
+                      className="aspect-video w-full rounded border border-white/[0.08] object-cover"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {video && (proposal.proposed.referenceImages?.length > 0 || proposal.proposed.referenceAudios?.length > 0) && (
+            <div className="space-y-2 rounded-lg border border-white/[0.07] bg-[#101013] p-2.5">
+              {proposal.proposed.referenceImages?.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-zinc-200">
+                    普通参考图（{proposal.proposed.referenceImages.length} 张）
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {proposal.proposed.referenceImages.map((src: string, index: number) => (
+                      <div key={`${src}-${index}`} className="space-y-0.5">
+                        <span className="font-mono text-[10px] text-zinc-400">{`<Picture ${index + 1}>`}</span>
+                        <img
+                          src={resolveMediaUrl(src)}
+                          alt={`参考图 ${index + 1}`}
+                          className="aspect-square w-full rounded border border-white/[0.08] object-cover"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {proposal.proposed.referenceAudios?.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-zinc-200">
+                    参考音频（{proposal.proposed.referenceAudios.length} 段）
+                  </div>
+                  <ul className="space-y-1">
+                    {proposal.proposed.referenceAudios.map((src: string, index: number) => (
+                      <li key={`${src}-${index}`} className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                        <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
+                          {`<Audio ${index + 1}>`}
+                        </span>
+                        <span className="truncate">{formatMediaLabel(src, `音频 ${index + 1}`)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
           <p className="text-zinc-400">批准后提交生成。已提交的作业可能无法远程取消。</p>
           <details open className="rounded-lg border border-white/[0.07] bg-[#101013] p-2.5">
             <summary className="cursor-pointer font-medium text-zinc-200">批准的画面提示词</summary>

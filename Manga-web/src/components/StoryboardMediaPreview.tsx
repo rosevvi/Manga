@@ -7,6 +7,7 @@ import ImageGenerationPanel from './ImageGenerationPanel'
 interface StoryboardMediaPreviewProps {
   accessToken: string
   projectId: number | string
+  chapterId?: number | string | null
   shot?: any
   loading: boolean
   prompt: string
@@ -19,6 +20,7 @@ interface StoryboardMediaPreviewProps {
 export default function StoryboardMediaPreview({
   accessToken,
   projectId,
+  chapterId,
   shot,
   loading,
   prompt,
@@ -68,6 +70,7 @@ export default function StoryboardMediaPreview({
             <ImageGenerationPanel
               accessToken={accessToken}
               projectId={projectId}
+              chapterId={chapterId}
               selectedShot={shot}
               mediaType="VIDEO"
               promptOverride={prompt}

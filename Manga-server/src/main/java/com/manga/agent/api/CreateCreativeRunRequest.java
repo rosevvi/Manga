@@ -36,7 +36,7 @@ public record CreateCreativeRunRequest(
         /** 本次 Run 允许 Agent 使用的最高业务权限。 */
         @NotNull AgentPermissionPolicy permissionPolicy,
         /** 用户自然语言指令或手动操作的补充说明。 */
-        @NotBlank @Size(max = 12000) String instruction,
+        @NotBlank @Size(max = 24000) String instruction,
         /** 可选已发布根专业 Agent，仅支持会话入口。 */ @Pattern(regexp = AgentProfileContracts.KEY_PATTERN) String agentProfileId,
         /** 可选用户自己的模型配置。 */ @Positive Long modelConfigId,
         /** 本轮常规内容变更的自动应用授权。 */ boolean autoApplyChanges,

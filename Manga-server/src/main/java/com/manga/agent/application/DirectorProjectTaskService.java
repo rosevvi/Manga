@@ -244,7 +244,9 @@ public class DirectorProjectTaskService {
                 .getBytes(StandardCharsets.UTF_8));
         String instruction = switch (operation) {
             case GENERATE_SHOT_VIDEO -> codec.write(new VideoGenerationChange(task.resourceId(), task.video().configId(),
-                    task.video().prompt(), task.video().seconds(), task.video().aspectRatio(), null, null));
+                    task.video().prompt(), task.video().seconds(), task.video().aspectRatio(), null, null,
+                    task.video().mode(), task.video().firstFrameImage(), task.video().lastFrameImage(),
+                    task.video().referenceImages(), task.video().referenceAudios()));
             case EXTRACT_CHAPTER_ASSETS, GENERATE_ASSET_IMAGE -> operation.getLabel();
             default -> StringUtils.hasText(task.instruction()) ? task.instruction().strip() : operation.getLabel();
         };

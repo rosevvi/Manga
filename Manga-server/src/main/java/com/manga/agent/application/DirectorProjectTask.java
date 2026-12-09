@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceType;
+import com.manga.agent.generation.VideoGenerationMode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
@@ -14,6 +15,8 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+
+import java.util.List;
 
 import static com.manga.common.constant.ValidationConstants.SHOT_VIDEO_PROMPT_MAX_LENGTH;
 
@@ -74,8 +77,21 @@ public record DirectorProjectTask(
     }
 
     /** 模型只能提供画面参数和已选择的配置，目标镜头由资源主键绑定。 */
-    public record VideoOptions(@Positive Long configId, @NotBlank @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH) String prompt,
-                               @Min(4) @Max(12) int seconds, @NotBlank @Size(max = 16) String aspectRatio) { }
+    public record VideoOptions(
+            @Positive Long configId,
+            @NotBlank @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH) String prompt,
+            @Min(4) @Max(12) int seconds,
+            @NotBlank @Size(max = 16) String aspectRatio,
+            VideoGenerationMode mode,
+            @Size(max = 2048) String firstFrameImage,
+            @Size(max = 2048) String lastFrameImage,
+            @Size(max = 8) List<@NotBlank @Size(max = 2048) String> referenceImages,
+            @Size(max = 3) List<@NotBlank @Size(max = 2048) String> referenceAudios
+    ) {
+        public VideoOptions(Long configId, String prompt, int seconds, String aspectRatio) {
+            this(configId, prompt, seconds, aspectRatio, null, null, null, null, null);
+        }
+    }
 
     /** 查询或停止任务时只提供持久化的运行标识。 */
     public record Reference(@NotBlank @Size(max = 36) String runId) {

@@ -16,7 +16,7 @@ import {
   type ChapterImageGroup,
   type ChapterVisualItem,
 } from './scriptChapterAssetImages'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogTitle, DrawerContent } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -238,9 +238,9 @@ export default function ScriptAssetDrawer({
           if (!open) dismiss()
         }}
       >
-        <DialogContent
+        <DrawerContent
           hideClose
-          className="flex h-[min(90dvh,780px)] w-[calc(100vw-1.5rem)] max-w-[640px] flex-col gap-0 overflow-hidden p-0"
+          className="max-w-[640px] gap-0 p-0"
         >
           <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
             <DialogTitle className="text-[15px] font-semibold text-zinc-50">
@@ -520,7 +520,7 @@ export default function ScriptAssetDrawer({
               </div>
             </footer>
           )}
-        </DialogContent>
+        </DrawerContent>
       </Dialog>
 
       {selecting && (

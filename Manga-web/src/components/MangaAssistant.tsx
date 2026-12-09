@@ -85,6 +85,11 @@ export default function MangaAssistant({
   const [selectedModel, setSelectedModel] = useState('')
   const [approvalMode, setApprovalMode] = useState<string>(DEFAULT_APPROVAL_MODE)
   const [stopRequested, setStopRequested] = useState<string | null>(null)
+  const [pendingUserTurn, setPendingUserTurn] = useState<{
+    conversationId: string | null
+    runId: string | null
+    content: string
+  } | null>(null)
 
   const selectedRef = useRef<string | null>(null)
   const pagingMessages = useRef(false)
@@ -118,6 +123,7 @@ export default function MangaAssistant({
     setLastRunId(null)
     setMessages([])
     setActiveRun(null)
+    setPendingUserTurn(null)
     setNextBeforeId(null)
     setApprovalMode(DEFAULT_APPROVAL_MODE)
     setLoading(false)
@@ -234,6 +240,13 @@ export default function MangaAssistant({
     if (selectedRef.current !== id || version !== historyVersion.current) return
     setMessages((current) => [...new Map([...current, ...snapshot.messages].map((item) => [item.projectionKey, item])).values()]
       .sort((left, right) => left.id - right.id))
+    setPendingUserTurn((current) => {
+      if (!current?.runId) return current
+      const projected = snapshot.messages.some(
+        (item: any) => item.role === CREATIVE_MESSAGE_ROLE.USER && item.runId === current.runId,
+      )
+      return projected ? null : current
+    })
     if (beforeId) {
       pagingMessages.current = true
       setNextBeforeId(snapshot.nextBeforeId)
@@ -271,6 +284,7 @@ export default function MangaAssistant({
     const scope = scopeRef.current
     const selected = selectedRef.current
     setSubmitting(true); setError('')
+    setPendingUserTurn({ conversationId: selected, runId: null, content: prompt })
     try {
       const autoApplyChanges = Boolean(workspaceId) && approvalMode !== APPROVAL_MODE.ASK
       const run = await createConversationRun(token, {
@@ -287,6 +301,7 @@ export default function MangaAssistant({
       if (scope !== scopeRef.current || selected !== selectedRef.current) return
       setInstruction('')
       if (selected !== run.conversationId) selectConversation(run.conversationId, run.projectId)
+      setPendingUserTurn({ conversationId: run.conversationId, runId: run.runId, content: prompt })
       setLinkedRunId(null)
       try { sessionStorage.removeItem(`${selectionKey}.operation`) } catch { /* ignore */ }
       setLastRunId(run.runId)
@@ -294,7 +309,10 @@ export default function MangaAssistant({
       setApprovalMode(DEFAULT_APPROVAL_MODE)
       await Promise.all([refreshHistory(run.conversationId), refreshList()])
     } catch (failure) {
-      if (scope === scopeRef.current) setError(failure instanceof Error ? failure.message : String(failure))
+      if (scope === scopeRef.current) {
+        setPendingUserTurn(null)
+        setError(failure instanceof Error ? failure.message : String(failure))
+      }
     } finally {
       setSubmitting(false)
     }
@@ -317,7 +335,18 @@ export default function MangaAssistant({
     .join('\n\n')
   const originalInstruction = messages.find(
     (message) => message.runId === detailRunId && message.role === CREATIVE_MESSAGE_ROLE.USER,
-  )?.content
+  )?.content || (pendingUserTurn?.runId === detailRunId ? pendingUserTurn?.content : undefined)
+  const pendingUserVisible = Boolean(
+    showConversation
+      && pendingUserTurn
+      && (pendingUserTurn.conversationId ?? null) === (conversationId ?? null)
+      && (!pendingUserTurn.runId
+        || !messages.some(
+          (message) => message.role === CREATIVE_MESSAGE_ROLE.USER && message.runId === pendingUserTurn.runId,
+        )),
+  )
+  const pendingUserBeforeDetail = Boolean(pendingUserVisible && pendingUserTurn?.runId && pendingUserTurn.runId === detailRunId)
+  const pendingUserAtBottom = Boolean(pendingUserVisible && !pendingUserBeforeDetail)
 
   const workspaceOptions = [
     { value: '', label: '绑定项目', icon: Folder },
@@ -465,19 +494,15 @@ export default function MangaAssistant({
                     </Button>
                   )}
 
-                  {showConversation && !messages.length && !detailRunId && (
+                  {showConversation && !messages.length && !detailRunId && !pendingUserVisible && (
                     <div className="flex flex-col items-center justify-center gap-2.5 py-20 text-center">
                       <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.1] bg-[#16161a] text-zinc-200">
                         <Bot size={24} />
                       </span>
                       <h2 className="text-base font-semibold text-zinc-100">今天要创作什么？</h2>
-                      {submitting ? (
-                        <ConversationLoading>正在提交…</ConversationLoading>
-                      ) : (
-                        <p className="text-xs text-zinc-400">
-                          {loading ? '正在恢复会话…' : '选择项目后，可以直接在这里创作。'}
-                        </p>
-                      )}
+                      <p className="text-xs text-zinc-400">
+                        {loading ? '正在恢复会话…' : '选择项目后，可以直接在这里创作。'}
+                      </p>
                     </div>
                   )}
 
@@ -498,6 +523,10 @@ export default function MangaAssistant({
                         />
                       )
                     })}
+
+                  {pendingUserBeforeDetail && pendingUserTurn && (
+                    <ConversationUserTurn key={`pending-user-${pendingUserTurn.runId}`} text={pendingUserTurn.content} />
+                  )}
 
                   {detailRunId && (
                     <CreativeRunDetails
@@ -531,6 +560,13 @@ export default function MangaAssistant({
                       onRegenerate={setInstruction}
                       onOpenTask={showOperation}
                     />
+                  )}
+
+                  {pendingUserAtBottom && pendingUserTurn && (
+                    <>
+                      <ConversationUserTurn key="pending-user-submitting" text={pendingUserTurn.content} />
+                      <ConversationLoading>正在提交…</ConversationLoading>
+                    </>
                   )}
                 </ConversationViewport>
 

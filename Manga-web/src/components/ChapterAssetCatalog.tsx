@@ -245,9 +245,9 @@ function AssetInformation({
 }) {
   const Icon = category.value === CHARACTER ? UserRound : category.icon
   const groups = flattenChapterImageGroups(asset.groups)
-  const coverGroup = groups.find((group) => group.images.some((image) => image.id === asset.primaryVisualId))
+  const coverGroup = groups.find((group) => group.images.some((image) => image.id === asset.primaryVisualId && image.preview))
     || groups.find((group) => group.images.some((image) => image.preview))
-  const cover = coverGroup?.images.find((image) => image.id === asset.primaryVisualId)
+  const cover = coverGroup?.images.find((image) => image.id === asset.primaryVisualId && image.preview)
     || coverGroup?.images.find((image) => image.preview)
 
   return (
@@ -262,25 +262,13 @@ function AssetInformation({
             type="button"
             aria-label={`查看图片 ${asset.name}`}
             onClick={() => onOpen(coverGroup, cover)}
-            className={cn(
-              'relative grid aspect-square w-full cursor-pointer place-items-center overflow-hidden rounded-lg border bg-[#0b0b0d] transition-colors',
-              asset.generating
-                ? 'border-amber-400/45 ring-1 ring-amber-400/20'
-                : 'border-white/[0.1] hover:border-white/35',
-            )}
+            className="relative grid aspect-square w-full cursor-pointer place-items-center overflow-hidden rounded-lg border border-white/[0.1] bg-[#0b0b0d] transition-colors hover:border-white/35"
           >
-            <ChapterAssetImage preview={cover.preview} busy={asset.generating} compact />
+            <ChapterAssetImage preview={cover.preview} compact />
           </button>
         ) : (
-          <div
-            className={cn(
-              'relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg border bg-[#0b0b0d]',
-              asset.generating
-                ? 'border-amber-400/45 bg-amber-500/[0.06] ring-1 ring-amber-400/20'
-                : 'border-white/[0.08]',
-            )}
-          >
-            <ChapterAssetImage preview={asset.preview} busy={asset.generating} compact />
+          <div className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#0b0b0d]">
+            <ChapterAssetImage preview={asset.preview} compact />
           </div>
         )}
         <dl className="min-w-0 space-y-1 text-[11px] leading-relaxed">
@@ -319,7 +307,6 @@ function AssetImageGroup({
   onAdd?: (group: ChapterImageGroup) => void
   nested?: boolean
 }) {
-  const groupBusy = group.busy || Boolean(group.sections?.some((section) => section.busy))
   const gallery = group.images.length || onAdd ? (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(86px,100%),1fr))] gap-2 pt-2">
       {group.images.map((image) => {
@@ -331,7 +318,7 @@ function AssetImageGroup({
             aria-label={`查看图片 ${image.label}`}
             aria-haspopup="dialog"
             onClick={() => onOpen(group, image)}
-            className="group flex min-w-0 cursor-pointer flex-col items-stretch gap-1 bg-transparent p-0 text-center transition-opacity hover:opacity-95"
+            className="group/tile flex min-w-0 cursor-pointer flex-col items-stretch gap-1 bg-transparent p-0 text-center transition-opacity hover:opacity-95"
           >
             <span
               data-baseline={isBaseline || undefined}
@@ -341,7 +328,7 @@ function AssetImageGroup({
                   ? 'border-amber-400/45 bg-amber-500/[0.06] ring-1 ring-amber-400/20'
                   : isBaseline
                     ? 'border-white/60 ring-1 ring-white/25'
-                    : 'border-white/[0.09] group-hover:border-white/35',
+                    : 'border-white/[0.09] group-hover/tile:border-white/35',
               )}
             >
               <ChapterAssetImage preview={image.preview} busy={Boolean(image.busy)} compact />
@@ -372,25 +359,10 @@ function AssetImageGroup({
           aria-label={`${group.title} 添加生成`}
           aria-haspopup="dialog"
           onClick={() => onAdd(group)}
-          className={cn(
-            'flex aspect-[4/3] min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 self-start rounded-lg border border-dashed p-1 text-[11px] transition-colors',
-            group.busy
-              ? 'border-amber-400/45 bg-amber-500/[0.08] text-amber-200 hover:border-amber-300/65 hover:bg-amber-500/[0.12]'
-              : 'border-white/[0.16] bg-[#101014] text-zinc-400 hover:border-white/35 hover:bg-white/[0.04] hover:text-zinc-100',
-          )}
+          className="flex aspect-[4/3] min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 self-start rounded-lg border border-dashed border-white/[0.16] bg-[#101014] p-1 text-[11px] text-zinc-400 transition-colors hover:border-white/35 hover:bg-white/[0.04] hover:text-zinc-100"
         >
-          {group.busy ? (
-            <>
-              <LoaderCircle size={15} aria-hidden="true" className="animate-spin text-amber-300" />
-              <span>添加生成</span>
-              <small className="text-[10px] leading-none text-amber-300/85">生成中…</small>
-            </>
-          ) : (
-            <>
-              <Plus size={15} aria-hidden="true" />
-              <span>添加生成</span>
-            </>
-          )}
+          <Plus size={15} aria-hidden="true" />
+          <span>添加生成</span>
         </button>
       )}
     </div>
@@ -403,7 +375,6 @@ function AssetImageGroup({
       <section className="mt-2.5 border-t border-white/[0.07] pt-2.5">
         <h4 className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
           <span>{group.title}</span>
-          {group.busy && <LoaderCircle size={11} aria-hidden="true" className="animate-spin text-amber-300" />}
         </h4>
         {gallery}
       </section>
@@ -411,16 +382,15 @@ function AssetImageGroup({
   }
 
   return (
-    <details open className="group rounded-xl border border-white/[0.08] bg-[#141418] p-3">
+    <details open className="group/section rounded-xl border border-white/[0.08] bg-[#141418] p-3">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-semibold text-zinc-100">
         <ImageIcon size={14} aria-hidden="true" className="shrink-0 text-zinc-400" />
         <span>{group.title}</span>
         <small className="text-[11px] font-normal text-zinc-500">{group.images.length}</small>
-        {groupBusy && <LoaderCircle size={12} aria-hidden="true" className="animate-spin text-amber-300" />}
         <ChevronDown
           size={14}
           aria-hidden="true"
-          className="ml-auto text-zinc-500 transition-transform group-open:rotate-180"
+          className="ml-auto text-zinc-500 transition-transform group-open/section:rotate-180"
         />
       </summary>
       {gallery}
