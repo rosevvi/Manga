@@ -61,4 +61,33 @@ class VisualPromptFormatterTests {
         assertThat(VisualPromptFormatter.toProviderPrompt(orphanFollowedByTag))
                 .isEqualTo(orphanFollowedByTag);
     }
+
+    @Test
+    void shouldStripVideoModuleTagsAndCompileMentionTokensForAgnes() {
+        String modularVideo = """
+                [Visual Style & Tone] Modern 2D Chinese xianxia anime, dark suspense lighting.
+                [Camera & Cinematography] Locked-off close-up transitioning smoothly from @FirstFrame to @LastFrame.
+                [Scene & Environment] Boundless ink-black void with floating golden seal runes.
+                [Subject & Appearance] Character from @Picture1 holding the ancient bronze mirror from @图2.
+                [Action & Choreography] 0-3s runes erupt; 3-8s darkness shatters like glass.
+                [Expression & Gaze] Cold narrowed eyes locked onto the camera.
+                [Lighting & VFX] Blinding white beam piercing darkness, zero subtitles, zero watermarks.
+                [Audio & SFX] Low resonant hum layered with @Audio1 and shattering glass from @音频 2.
+                [Dialogue & Voice] Cold female voiceover in Mandarin Chinese: "将《太阴吐纳练气诀》交出。"
+                """;
+
+        String compiled = VisualPromptFormatter.toVideoProviderPrompt(modularVideo);
+        assertThat(compiled)
+                .doesNotContain("[Visual Style & Tone]", "[Dialogue & Voice]", "@Picture1", "@图2", "@Audio1", "@音频", "@FirstFrame", "@LastFrame")
+                .contains(
+                        "Modern 2D Chinese xianxia anime, dark suspense lighting.",
+                        "from the starting frame to the ending frame.",
+                        "Character from <Picture 1> holding the ancient bronze mirror from <Picture 2>.",
+                        "layered with <Audio 1> and shattering glass from <Audio 2>.",
+                        "\"将《太阴吐纳练气诀》交出。\"");
+
+        // 邮箱地址中的 @ 不应被误替换
+        assertThat(VisualPromptFormatter.toVideoProviderPrompt("contact user@picture1.com and @Picture1"))
+                .isEqualTo("contact user@picture1.com and <Picture 1>");
+    }
 }

@@ -2,6 +2,7 @@ package com.manga.agent.prompt;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.manga.agent.generation.VideoGenerationMode;
 import com.manga.common.enums.AssetVisualKind;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
@@ -17,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 
 import java.util.List;
 
+import static com.manga.agent.prompt.PromptDraftConstants.MAX_VIDEO_REFERENCES;
 import static com.manga.agent.prompt.PromptDraftConstants.REQUEST_ID_MAX_LENGTH;
 import static com.manga.agent.prompt.PromptDraftConstants.TARGET_MISMATCH_MESSAGE;
 import static com.manga.agent.prompt.PromptDraftConstants.USER_INSTRUCTION_MAX_LENGTH;
@@ -25,6 +27,7 @@ import static com.manga.common.constant.ValidationConstants.SHOT_CONTENT_MAX_LEN
 import static com.manga.common.constant.ValidationConstants.SHOT_DIALOGUE_MAX_LENGTH;
 import static com.manga.common.constant.ValidationConstants.SHOT_DURATION_MAX_SECONDS;
 import static com.manga.common.constant.ValidationConstants.SHOT_IMAGE_PROMPT_MAX_LENGTH;
+import static com.manga.common.constant.ValidationConstants.SHOT_NOTES_MAX_LENGTH;
 import static com.manga.common.constant.ValidationConstants.SHOT_SCENE_NAME_MAX_LENGTH;
 import static com.manga.common.constant.ValidationConstants.SHOT_SOUND_EFFECT_MAX_LENGTH;
 import static com.manga.common.constant.ValidationConstants.SHOT_TITLE_MAX_LENGTH;
@@ -159,7 +162,43 @@ public record PromptDraftRequest(
             /** 视频生成目标秒数（4–12 秒）。 */
             @Min(4) @Max(12) Integer seconds,
             /** 视频或镜头目标画幅比例。 */
-            @Pattern(regexp = "16:9|9:16|1:1|4:3|3:4|21:9") String aspectRatio
+            @Pattern(regexp = "16:9|9:16|1:1|4:3|3:4|21:9") String aspectRatio,
+            /** 分镜导演备注（可选）。 */
+            @JsonInclude(JsonInclude.Include.NON_NULL)
+            @Size(max = SHOT_NOTES_MAX_LENGTH) String notes,
+            /** 当前视频生成模式（TEXT / KEYFRAME / REFERENCE），用于精准绑定首尾帧或参考素材写法。 */
+            @JsonInclude(JsonInclude.Include.NON_NULL)
+            VideoGenerationMode videoMode,
+            /** 当前已绑定的视频参考素材列表（含 @PictureN / @AudioN / @FirstFrame / @LastFrame 标记与说明）。 */
+            @JsonInclude(JsonInclude.Include.NON_EMPTY)
+            @Size(max = MAX_VIDEO_REFERENCES) List<@NotNull @Valid VideoReferenceHint> videoReferences
+    ) {
+        /** 兼容未传导演备注与视频参考信息的旧构造调用。 */
+        public ShotDraft(
+                String title,
+                String sceneName,
+                String shotType,
+                String cameraMovement,
+                Integer durationSeconds,
+                String content,
+                String dialogue,
+                String soundEffect,
+                String videoPrompt,
+                Integer seconds,
+                String aspectRatio) {
+            this(title, sceneName, shotType, cameraMovement, durationSeconds, content, dialogue,
+                    soundEffect, videoPrompt, seconds, aspectRatio, null, null, null);
+        }
+    }
+
+    /** 视频面板已选定的参考素材元信息，供 AI 在提示词中准确引用对应 @ 标记。 */
+    public record VideoReferenceHint(
+            /** 提示词引用标记（如 @Picture1、@Audio1、@FirstFrame、@LastFrame）。 */
+            @NotBlank @Size(max = 32) String token,
+            /** 参考类型（IMAGE / AUDIO / FIRST_FRAME / LAST_FRAME）。 */
+            @NotBlank @Size(max = 24) String kind,
+            /** 素材可读名称（如角色资产名、设定图名或音频文件名）。 */
+            @Size(max = 120) String label
     ) {
     }
 }

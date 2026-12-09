@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { CREATIVE_TOOL_LABEL, CREATIVE_TOOL_STATUS_LABEL } from '@/constants/creative'
 import { CREATIVE_STEP_STATUS_LABEL } from '@/constants/collaboration'
+import { groupTimelineRows } from './assistantActivitySummary'
 import { buildConversationTimeline } from './conversationTimelineModel'
 import ConversationMarkdown from './ConversationMarkdown'
 import { Button } from '@/components/ui/button'
@@ -169,27 +170,134 @@ function ConversationToolResult({ item, onOpenTask }: { item: any; onOpenTask?: 
   )
 }
 
-function ConversationTool({ item, onOpenTask }: { item: any; onOpenTask?: (id: string) => void }) {
-  const Icon = TOOL_STATUS_ICON[item.status] || Wrench
-  const working = item.status === 'RUNNING'
+function ConversationToolGroup({
+  items,
+  onOpenTask,
+}: {
+  items: any[]
+  onOpenTask?: (id: string) => void
+}) {
+  const [listOpen, setListOpen] = useState(true)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const runningCount = items.filter((item) => item.status === 'RUNNING').length
+  const title = runningCount > 0
+    ? `正在执行操作（${items.length}）`
+    : items.length === 1
+      ? '已执行 1 项操作'
+      : `已执行 ${items.length} 项操作`
+
   return (
-    <section
-      data-status={item.status?.toLowerCase()}
-      className="min-w-0 overflow-hidden rounded-xl border border-white/[0.08] bg-[#141418]"
-    >
-      <header className="flex items-center gap-2 px-3 py-2 text-xs">
-        <Wrench size={14} aria-hidden="true" className="shrink-0 text-zinc-400" />
-        <h3 title={item.actionLabel} className="min-w-0 flex-1 truncate font-medium text-zinc-100">
-          {item.actionLabel || (CREATIVE_TOOL_LABEL as Record<string, string>)[item.actionName] || item.actionName}
-        </h3>
-        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-zinc-400">
-          <Icon size={13} className={working ? 'animate-spin text-zinc-200' : undefined} aria-hidden="true" />
-          {(CREATIVE_TOOL_STATUS_LABEL as Record<string, string>)[item.status] || '等待状态'}
+    <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#131317] text-xs">
+      <div className="flex items-center gap-2 px-3 py-2 text-zinc-200">
+        <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.04] text-zinc-400">
+          {runningCount > 0 ? (
+            <LoaderCircle size={12} className="animate-spin text-zinc-200" aria-hidden="true" />
+          ) : (
+            <Wrench size={12} aria-hidden="true" />
+          )}
         </span>
-      </header>
-      {(item.failureReason || item.resultSummary || item.resourceLinks?.length > 0 || item.target?.kind === 'PROJECT_TASK') && (
-        <ConversationToolResult item={item} onOpenTask={onOpenTask} />
+        <span className="font-medium">{title}</span>
+      </div>
+
+      {listOpen && (
+        <div className="divide-y divide-white/[0.05] border-t border-white/[0.06]">
+          {items.map((item) => {
+            const Icon = TOOL_STATUS_ICON[item.status] || Wrench
+            const working = item.status === 'RUNNING'
+            const label = item.actionLabel
+              || (CREATIVE_TOOL_LABEL as Record<string, string>)[item.actionName]
+              || item.actionName
+            const hasDetail = Boolean(
+              item.failureReason
+                || item.resultSummary
+                || item.resourceLinks?.length > 0
+                || item.target?.kind === 'PROJECT_TASK',
+            )
+            const open = expandedId === item.id
+            const statusText = (CREATIVE_TOOL_STATUS_LABEL as Record<string, string>)[item.status] || ''
+            const rightMeta = item.inputSummary
+              || (item.failureReason ? '执行失败' : statusText)
+
+            return (
+              <div key={item.id} className="min-w-0">
+                <div className="flex items-center gap-2 px-3 py-2 transition-colors hover:bg-white/[0.03]">
+                  <button
+                    type="button"
+                    disabled={!hasDetail}
+                    aria-expanded={hasDetail ? open : undefined}
+                    onClick={() => { if (hasDetail) setExpandedId(open ? null : item.id) }}
+                    className={cn(
+                      'flex min-w-0 flex-1 items-center gap-2.5 text-left',
+                      hasDetail ? 'cursor-pointer' : 'cursor-default',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center justify-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none',
+                        item.status === 'ERROR'
+                          ? 'border-red-500/30 bg-red-500/10 text-red-300'
+                          : 'border-white/[0.1] bg-white/[0.04] text-zinc-300',
+                      )}
+                    >
+                      {working ? '执行中' : item.status === 'ERROR' ? '失败' : '操作'}
+                    </span>
+                    <span title={label} className="min-w-0 flex-1 truncate text-xs text-zinc-100">
+                      {label}
+                    </span>
+                    {rightMeta && (
+                      <span className="hidden max-w-[38%] shrink-0 truncate font-mono text-[11px] text-zinc-500 sm:inline">
+                        {rightMeta}
+                      </span>
+                    )}
+                    <Icon
+                      size={13}
+                      className={cn(
+                        'shrink-0',
+                        working
+                          ? 'animate-spin text-zinc-200'
+                          : item.status === 'ERROR'
+                            ? 'text-red-400'
+                            : item.status === 'SUCCESS'
+                              ? 'text-emerald-400/80'
+                              : 'text-zinc-500',
+                      )}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {item.target?.kind === 'PROJECT_TASK' && onOpenTask && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTask(item.target.id)}
+                      className="shrink-0 cursor-pointer rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-200 transition-colors hover:bg-white/[0.1]"
+                    >
+                      查看
+                    </button>
+                  )}
+                </div>
+
+                {open && hasDetail && (
+                  <div className="bg-[#0f0f13]">
+                    <ConversationToolResult item={item} onOpenTask={onOpenTask} />
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
       )}
+
+      <div className="border-t border-white/[0.06] px-3 py-1.5">
+        <button
+          type="button"
+          aria-expanded={listOpen}
+          onClick={() => setListOpen((prev) => !prev)}
+          className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-zinc-400 transition-colors hover:text-zinc-200"
+        >
+          <span>{listOpen ? '收起操作' : `展开操作（${items.length}）`}</span>
+          {listOpen ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+        </button>
+      </div>
     </section>
   )
 }
@@ -261,9 +369,14 @@ function ConversationRows({
   compact?: boolean
   onOpenTask?: (id: string) => void
 }) {
+  const blocks = groupTimelineRows(items)
   return (
     <>
-      {items.map((item) => {
+      {blocks.map((block) => {
+        if (block.kind === 'TOOL_GROUP' && block.items) {
+          return <ConversationToolGroup key={block.id} items={block.items} onOpenTask={onOpenTask} />
+        }
+        const item = block.item
         switch (item.type) {
           case 'REASONING_DELTA':
             return <ConversationThought key={item.id} item={item} compact={compact} />
@@ -272,7 +385,7 @@ function ConversationRows({
           case 'CONTENT_DELTA':
             return <ConversationMarkdown key={item.id} text={item.resultSummary} streaming={item.streaming} compact={compact} />
           default:
-            return <ConversationTool key={item.id} item={item} onOpenTask={onOpenTask} />
+            return null
         }
       })}
     </>

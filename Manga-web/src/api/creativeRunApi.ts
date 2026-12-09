@@ -108,6 +108,21 @@ export function cancelCreativeRun(accessToken: string, runId: string) {
   )
 }
 
+/** 基于失败或已停止的 Run 原参数发起新的重试运行。 */
+export function retryCreativeRun(accessToken: string, runId: string, requestId?: string) {
+  const effectiveRequestId = requestId
+    || globalThis.crypto?.randomUUID?.()
+    || `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return authorizedRequest(
+    accessToken,
+    `${CREATIVE_RUN_ENDPOINT}/${encodeURIComponent(runId)}/retry`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ requestId: effectiveRequestId }),
+    },
+  )
+}
+
 /**
  * 通过带 Authorization 请求头的 fetch 消费 SSE；每个事件到达后先交给调用方持久化 cursor，
  * 网络断开时调用方可用最后 sequence 重新调用本函数而不会重复业务事件。

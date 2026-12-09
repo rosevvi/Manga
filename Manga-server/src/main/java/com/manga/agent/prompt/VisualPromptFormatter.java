@@ -23,7 +23,23 @@ public final class VisualPromptFormatter {
     /** 合并连续空白，用于归一化模块标签名。 */
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
-    /** 全部 9 类视觉模板规范英文模块标签与兼容别名（小写归一化）。 */
+    /** 视频提示词中的 @PictureN / @图N 引用标记。 */
+    private static final Pattern VIDEO_PICTURE_MENTION = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_.])@(?:picture\\s*([1-9]\\d*)|图\\s*([1-9]\\d*))(?![A-Za-z0-9_])");
+
+    /** 视频提示词中的 @AudioN / @音频N 引用标记。 */
+    private static final Pattern VIDEO_AUDIO_MENTION = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_.])@(?:audio\\s*([1-9]\\d*)|音频\\s*([1-9]\\d*))(?![A-Za-z0-9_])");
+
+    /** 视频提示词中的 @FirstFrame / @首帧 引用标记。 */
+    private static final Pattern VIDEO_FIRST_FRAME_MENTION = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_.])@(?:first[-_\\s]?frame(?![A-Za-z0-9_])|首帧)");
+
+    /** 视频提示词中的 @LastFrame / @尾帧 引用标记。 */
+    private static final Pattern VIDEO_LAST_FRAME_MENTION = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_.])@(?:last[-_\\s]?frame(?![A-Za-z0-9_])|尾帧)");
+
+    /** 全部资产视觉模板与 9 模块视频模板规范英文模块标签与兼容别名（小写归一化）。 */
     private static final Set<String> KNOWN_EN_TAGS = Set.of(
             "framing & view",
             "sheet mode & orthographic framing",
@@ -68,9 +84,27 @@ public final class VisualPromptFormatter {
             "motifs & details",
             "details",
             "materials & aging",
-            "materials");
+            "materials",
+            "visual style & tone",
+            "camera & cinematography",
+            "camera & movement",
+            "cinematography",
+            "scene & environment",
+            "subject & appearance",
+            "subject & character",
+            "action & choreography",
+            "motion & choreography",
+            "expression & gaze",
+            "facial expression & gaze",
+            "lighting & vfx",
+            "lighting, color & vfx",
+            "vfx & lighting",
+            "audio & sfx",
+            "sound & sfx",
+            "dialogue & voice",
+            "dialogue & lip-sync");
 
-    /** 全部 9 类视觉模板规范中文模块标签与兼容别名。 */
+    /** 全部资产视觉模板与 9 模块视频模板规范中文模块标签与兼容别名。 */
     private static final Set<String> KNOWN_ZH_TAGS = Set.of(
             "视图与构图", "三视图布局", "六宫格布局", "镜头构图", "构图与视角", "多角度布局",
             "画风与渲染", "画风", "美术风格",
@@ -92,7 +126,16 @@ public final class VisualPromptFormatter {
             "空镜纯净约束", "纯净约束",
             "造型与结构", "造型", "器物结构",
             "纹饰与细节", "纹饰", "细节特征",
-            "材质与做旧", "做旧质感");
+            "材质与做旧", "做旧质感",
+            "画风与质感", "画风与基调",
+            "镜头与运镜", "运镜与镜头", "摄影与运镜",
+            "场景与空间", "场景与环境",
+            "主体与外观", "角色与外观", "主体与角色",
+            "秒级动作编排", "动作编排", "动作与节奏",
+            "神态与微表情", "微表情与视线", "表情与神态",
+            "光影与特效", "特效与光影", "光照与特效",
+            "环境音与音效", "声音与音效", "音效与氛围",
+            "对白与声线", "对白与口型", "台词与声线");
 
     /** 禁止实例化工具类。 */
     private VisualPromptFormatter() {
@@ -146,6 +189,40 @@ public final class VisualPromptFormatter {
             }
         }
         return String.join(" ", segments);
+    }
+
+    /**
+     * 将分模块视频提示词编译为下游视频供应商（Agnes）直接消费的连贯提示词：
+     * 1) 剥离所有规范模块标签（[Visual Style & Tone] / 【画风与质感】等）；
+     * 2) 将用户或 AI 编写的 {@code @PictureN}/{@code @图N} 转为 {@code <Picture N>}，
+     *    {@code @AudioN}/{@code @音频N} 转为 {@code <Audio N>}，
+     *    {@code @FirstFrame}/{@code @首帧} 转为 {@code the starting frame}，
+     *    {@code @LastFrame}/{@code @尾帧} 转为 {@code the ending frame}。
+     *
+     * @param rawPrompt 镜头表单保存的原始或分模块视频提示词
+     * @return 适合发送给视频模型的最终提示词
+     */
+    public static String toVideoProviderPrompt(String rawPrompt) {
+        String flattened = toProviderPrompt(rawPrompt);
+        if (!StringUtils.hasText(flattened)) {
+            return "";
+        }
+        String normalized = replaceIndexedMention(VIDEO_PICTURE_MENTION, flattened, "<Picture %s>");
+        normalized = replaceIndexedMention(VIDEO_AUDIO_MENTION, normalized, "<Audio %s>");
+        normalized = VIDEO_FIRST_FRAME_MENTION.matcher(normalized).replaceAll("the starting frame");
+        normalized = VIDEO_LAST_FRAME_MENTION.matcher(normalized).replaceAll("the ending frame");
+        return normalized.strip();
+    }
+
+    private static String replaceIndexedMention(Pattern pattern, String input, String template) {
+        Matcher matcher = pattern.matcher(input);
+        StringBuilder sb = new StringBuilder(input.length());
+        while (matcher.find()) {
+            String index = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(template.formatted(index)));
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
     }
 
     /** 判断捕获到的行首括号内容是否属于已知规范模块标签（单词英文标签要求首字母大写以防误伤小写权重词）。 */

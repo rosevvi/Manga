@@ -40,5 +40,5 @@ export function creativeTaskName(
     GENERATE_ASSET_IMAGE: '生成资产图片',
     GENERATE_PROMPT_DRAFT: '生成提示词草稿',
   }
-  return `${(run?.operationType && names[run.operationType]) || '创作任务'}${run?.targetId ? ` · #${run.targetId}` : ''}`
+  return (run?.operationType && names[run.operationType]) || '创作任务'
 }

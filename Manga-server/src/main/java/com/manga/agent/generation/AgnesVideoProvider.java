@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.changeset.ChangeSetKind;
+import com.manga.agent.prompt.VisualPromptFormatter;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.GenerationJob;
 import com.manga.integration.ai.AgnesEndpoint;
@@ -258,9 +259,10 @@ public class AgnesVideoProvider implements GenerationProvider {
             images = resolveMediaList(input.referenceImages(), userId, false, remainingLocalBytes);
             audios = resolveMediaList(input.referenceAudios(), userId, true, remainingLocalBytes);
         }
+        String compiledPrompt = VisualPromptFormatter.toVideoProviderPrompt(input.prompt());
         return new VideoRequest(
                 input.model(),
-                input.prompt(),
+                compiledPrompt.isBlank() ? input.prompt() : compiledPrompt,
                 mode.apiValue(),
                 Integer.toString(input.seconds()),
                 AgnesVideoModel.SIZE,

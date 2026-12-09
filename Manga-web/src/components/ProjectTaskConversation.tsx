@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Bot, ChevronRight, ListTodo } from 'lucide-react'
-import { listProjectCreativeRuns } from '@/api/creativeRunApi'
-import { RUN_STATUS_LABEL, creativeTaskName } from './creativeTaskEvents'
+import { Bot, ChevronRight, ListTodo, RefreshCw } from 'lucide-react'
+import { listProjectCreativeRuns, retryCreativeRun } from '@/api/creativeRunApi'
+import { CREATIVE_OPERATION } from '@/constants/creative'
+import { isRetryableCreativeRun } from './assistantActivitySummary'
+import { CHAPTER_EXTRACTION_STARTED, RUN_STATUS_LABEL, creativeTaskName } from './creativeTaskEvents'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
@@ -11,6 +13,7 @@ interface ProjectTaskConversationProps {
   accessToken: string
   projectId: number | string
   onSelect: (runId: string) => void
+  onRetried?: (run: any) => void
 }
 
 /** 项目任务会话按项目读取后台任务（严格保持 .project-task-icon 与 12px 标题中线对齐）。 */
@@ -18,10 +21,12 @@ export default function ProjectTaskConversation({
   accessToken,
   projectId,
   onSelect,
+  onRetried,
 }: ProjectTaskConversationProps) {
   const [recent, setRecent] = useState<any>(null)
   const [earlier, setEarlier] = useState<any>(null)
   const [loadingMore, setLoadingMore] = useState(false)
+  const [retryingRunId, setRetryingRunId] = useState<string | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -64,6 +69,26 @@ export default function ProjectTaskConversation({
   if (recent?.activeRun) tasks.set(recent.activeRun.runId, recent.activeRun)
   const items = [...tasks.values()].sort((left, right) => right.id - left.id)
 
+  async function retryTask(task: any) {
+    if (retryingRunId) return
+    setRetryingRunId(task.runId)
+    setError('')
+    try {
+      const next = await retryCreativeRun(accessToken, task.runId)
+      if (task.operationType === CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS) {
+        window.dispatchEvent(new CustomEvent(CHAPTER_EXTRACTION_STARTED, {
+          detail: { projectId: task.projectId ?? projectId, chapterId: task.targetId },
+        }))
+      }
+      if (onRetried) onRetried(next)
+      else onSelect(next.runId)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setRetryingRunId(null)
+    }
+  }
+
   return (
     <section aria-label="项目任务" className="space-y-3 p-1">
       <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
@@ -79,39 +104,58 @@ export default function ProjectTaskConversation({
 
       {items.length ? (
         <ul className="space-y-2">
-          {items.map((task) => (
-            <li key={task.runId}>
-              <button
-                type="button"
-                onClick={() => onSelect(task.runId)}
-                className="flex w-full cursor-pointer flex-col gap-1.5 rounded-xl border border-white/[0.08] bg-[#141418] px-3.5 py-2.5 text-left transition-all duration-150 hover:border-white/[0.2] hover:bg-[#19191f]"
+          {items.map((task) => {
+            const retryable = isRetryableCreativeRun(task)
+            const retrying = retryingRunId === task.runId
+            return (
+              <li
+                key={task.runId}
+                className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#141418] px-3.5 py-2.5 transition-all duration-150 hover:border-white/[0.2] hover:bg-[#19191f]"
               >
-                <div className="flex w-full items-center gap-2.5">
-                  <span
-                    aria-hidden="true"
-                    className="project-task-icon inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#1e1e24] text-zinc-100"
+                <button
+                  type="button"
+                  onClick={() => onSelect(task.runId)}
+                  className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1.5 text-left"
+                >
+                  <div className="flex w-full items-center gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className="project-task-icon inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#1e1e24] text-zinc-100"
+                    >
+                      <Bot size={14} />
+                    </span>
+                    <strong className="min-w-0 flex-1 truncate text-[12px] font-medium leading-none text-zinc-100">
+                      {creativeTaskName(task)}
+                    </strong>
+                    <Badge
+                      variant={task.status === 'COMPLETED' ? 'success' : task.status === 'FAILED' ? 'destructive' : 'secondary'}
+                      className="shrink-0 text-[10px]"
+                    >
+                      {(RUN_STATUS_LABEL as Record<string, string>)[task.status] ?? task.status}
+                    </Badge>
+                    <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-zinc-500" />
+                  </div>
+                  {task.createdAt && (
+                    <time dateTime={task.createdAt} className="pl-9 text-[11px] text-zinc-500">
+                      {new Date(task.createdAt).toLocaleString()}
+                    </time>
+                  )}
+                </button>
+                {retryable && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(retryingRunId)}
+                    onClick={() => { void retryTask(task) }}
+                    className="h-7 shrink-0 px-2.5 text-[11px]"
                   >
-                    <Bot size={14} />
-                  </span>
-                  <strong className="min-w-0 flex-1 truncate text-[12px] font-medium leading-none text-zinc-100">
-                    {creativeTaskName(task)}
-                  </strong>
-                  <Badge
-                    variant={task.status === 'COMPLETED' ? 'success' : task.status === 'FAILED' ? 'destructive' : 'secondary'}
-                    className="shrink-0 text-[10px]"
-                  >
-                    {(RUN_STATUS_LABEL as Record<string, string>)[task.status] ?? task.status}
-                  </Badge>
-                  <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-zinc-500" />
-                </div>
-                {task.createdAt && (
-                  <time dateTime={task.createdAt} className="pl-9 text-[11px] text-zinc-500">
-                    {new Date(task.createdAt).toLocaleString()}
-                  </time>
+                    <RefreshCw size={11} className={retrying ? 'animate-spin' : undefined} />
+                    <span>{retrying ? '重试中' : '重试'}</span>
+                  </Button>
                 )}
-              </button>
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
       ) : !error ? (
         <p className="py-8 text-center text-xs text-zinc-500">

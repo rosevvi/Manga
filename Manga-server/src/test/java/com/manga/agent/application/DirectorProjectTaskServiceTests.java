@@ -106,7 +106,7 @@ class DirectorProjectTaskServiceTests {
         assertThat(commands.getAllValues().get(3).autoApplyChanges()).isTrue();
         assertThat(commands.getAllValues().get(3).autoApproveRiskyChanges()).isFalse();
 
-        // 3. 系统任务直接发起图片、视频和分镜生成默认免审批，剧本生成仍保持需审批
+        // 3. 项目任务默认最高权限（媒体生成、分镜与新章节均直接执行并保存，无需审批）
         var directAssetImage = StartCreativeRunCommand.manual(USER, "req-asset", PROJECT,
                 CreativeOperationType.GENERATE_ASSET_IMAGE,
                 new CreativeResourceReference(CreativeResourceType.ASSET_VISUAL, TARGET),
@@ -137,9 +137,9 @@ class DirectorProjectTaskServiceTests {
         assertThat(directShotVideo.autoApplyChanges()).isTrue();
         assertThat(directShotVideo.autoApproveRiskyChanges()).isTrue();
         assertThat(manualStoryboard.autoApplyChanges()).isTrue();
-        assertThat(manualStoryboard.autoApproveRiskyChanges()).isFalse();
-        assertThat(manualScriptChapter.autoApplyChanges()).isFalse();
-        assertThat(manualScriptChapter.autoApproveRiskyChanges()).isFalse();
+        assertThat(manualStoryboard.autoApproveRiskyChanges()).isTrue();
+        assertThat(manualScriptChapter.autoApplyChanges()).isTrue();
+        assertThat(manualScriptChapter.autoApproveRiskyChanges()).isTrue();
     }
 
     @Test

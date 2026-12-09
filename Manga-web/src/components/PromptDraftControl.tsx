@@ -3,6 +3,7 @@ import { Languages, LoaderCircle, RefreshCw, Sparkles, Tag, X } from 'lucide-rea
 import {
   generatePromptDraft,
   pollPromptDraft,
+  PROMPT_DRAFT_FIELD,
   PROMPT_LANGUAGE,
   PROMPT_USER_INSTRUCTION_MAX_LENGTH,
   type PromptDraftField,
@@ -10,11 +11,15 @@ import {
 } from '@/api/promptDraftApi'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { MentionInput } from './MentionTextarea'
+import type { VideoMentionOption } from './videoPromptHelpers'
 import {
   buildPromptDraftResumeKey,
   clearPendingPromptDraft,
   getPendingPromptDraft,
   savePendingPromptDraft,
+  updatePendingPromptDraftStatus,
+  type PendingPromptDraftMeta,
 } from './pendingPromptDraftStore'
 import {
   buildPromptDraftPayload,
@@ -64,10 +69,16 @@ interface PromptDraftControlProps {
   dirtySummary?: (context: { baselineZh: string; currentZh: string }) => string | null
   /** 可选显式续接键（未传时自动根据项目、字段与资产/镜头标识推导）。 */
   resumeKey?: string | null
+  /** 可选待续接提示词草稿的展示元信息（用于在页面卡片展示生成中占位）。 */
+  pendingMeta?: PendingPromptDraftMeta
   /** AI 引导关键词输入框展示策略：inline 默认常驻窄单行，collapsible 折叠按需展开，off 隐藏。 */
   instructionMode?: PromptInstructionMode
   /** 自定义 AI 引导关键词输入框占位文案。 */
   instructionPlaceholder?: string
+  /** 可选视频参考素材 @ 联想候选项（用于 AI 引导关键词输入框）。 */
+  mentionOptions?: VideoMentionOption[]
+  /** 选中 @ 联想候选项后的回调（可自动关联章节资产到参考图并返回对应 @ 标记）。 */
+  onSelectMention?: (option: VideoMentionOption, lang: PromptLanguage) => string | null
   onApply: (candidate: string) => void
   onApplyChinese?: (chineseValue: string) => void
   onApplyBilingual?: (englishValue: string, chineseValue: string) => void
@@ -101,8 +112,11 @@ export default function PromptDraftControl({
   resolveSyncChineseToEnglish,
   dirtySummary,
   resumeKey,
+  pendingMeta,
   instructionMode,
   instructionPlaceholder,
+  mentionOptions,
+  onSelectMention,
   onApply,
   onApplyChinese,
   onApplyBilingual,
@@ -134,6 +148,7 @@ export default function PromptDraftControl({
         shotId: resolvedShotId,
         request,
       })
+  const isVideoPromptField = resolvedField === PROMPT_DRAFT_FIELD.VIDEO_PROMPT
   const bilingualEnabled = Boolean(bilingual && resolvedField)
 
   const bilingualState = useBilingualPrompt({
@@ -230,6 +245,7 @@ export default function PromptDraftControl({
               : `已自动恢复上次生成的${current.label}（请记得保存）`,
           )
         } else {
+          updatePendingPromptDraftStatus(resolvedResumeKey, pending.runId, 'READY')
           setCandidate({ value: draft.value, valueZh: nextZh, runId: pending.runId })
           setNotice(`已恢复上次生成的${current.label}建议`)
         }
@@ -274,7 +290,15 @@ export default function PromptDraftControl({
       const draft = await generatePromptDraft(accessToken, projectId, effectiveRequest, controller.signal, {
         onSubmitted: (accepted) => {
           submittedRunId = accepted.runId
-          savePendingPromptDraft(scopeResumeKey, accepted.runId)
+          savePendingPromptDraft(scopeResumeKey, accepted.runId, Date.now(), {
+            projectId: String(projectId),
+            field: resolvedField,
+            assetId: request?.assetId ?? null,
+            visualId: resolvedVisualId ?? null,
+            visualKind: resolvedVisualKind ?? null,
+            status: 'RUNNING',
+            ...pendingMeta,
+          })
         },
       })
       if (controller.signal.aborted) return
@@ -290,6 +314,7 @@ export default function PromptDraftControl({
         clearPendingPromptDraft(scopeResumeKey, submittedRunId ?? draft.runId)
         setNotice(nextZh ? `已填入${label}（含中文译文）` : `已填入${label}`)
       } else {
+        updatePendingPromptDraftStatus(scopeResumeKey, submittedRunId ?? draft.runId, 'READY')
         setCandidate({ value: draft.value, valueZh: nextZh, runId: submittedRunId ?? draft.runId })
       }
     } catch (failure) {
@@ -392,7 +417,9 @@ export default function PromptDraftControl({
         type="button"
         disabled={!canSwitchLang}
         aria-pressed={bilingualState.displayLang === PROMPT_LANGUAGE.EN}
-        title={bilingualState.chineseDirty ? '将中文修改同步回英文并切换至英文原稿' : '查看/编辑英文原稿（生图使用）'}
+        title={bilingualState.chineseDirty
+          ? '将中文修改同步回英文并切换至英文原稿'
+          : (isVideoPromptField ? '查看/编辑英文原稿（生成视频使用）' : '查看/编辑英文原稿（生图使用）')}
         onClick={(event) => {
           event.stopPropagation()
           void bilingualState.switchLanguage(PROMPT_LANGUAGE.EN)
@@ -410,7 +437,9 @@ export default function PromptDraftControl({
         type="button"
         disabled={!canSwitchLang}
         aria-pressed={bilingualState.displayLang === PROMPT_LANGUAGE.ZH}
-        title="切换中文查看或编辑（生图仍保持英文原稿，译文随记录持久化）"
+        title={isVideoPromptField
+          ? '切换中文查看或编辑（生成视频仍保持英文原稿，译文随记录持久化）'
+          : '切换中文查看或编辑（生图仍保持英文原稿，译文随记录持久化）'}
         onClick={(event) => {
           event.stopPropagation()
           void bilingualState.switchLanguage(PROMPT_LANGUAGE.ZH)
@@ -455,26 +484,48 @@ export default function PromptDraftControl({
       )}
     >
       <Tag className="h-3 w-3 shrink-0 text-zinc-500" aria-hidden="true" />
-      <input
-        ref={instructionInputRef}
-        type="text"
-        aria-label={`${label} AI 引导关键词`}
-        maxLength={PROMPT_USER_INSTRUCTION_MAX_LENGTH}
-        disabled={inputDisabled}
-        value={userInstruction}
-        placeholder={resolvedPlaceholder}
-        onChange={(event) => setUserInstruction(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.shiftKey) return
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return
-          event.preventDefault()
-          event.stopPropagation()
-          if (!aiDisabled) {
-            void start()
-          }
-        }}
-        className="h-full min-w-0 flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed"
-      />
+      {mentionOptions && mentionOptions.length > 0 ? (
+        <MentionInput
+          inputRef={instructionInputRef}
+          type="text"
+          aria-label={`${label} AI 引导关键词`}
+          maxLength={PROMPT_USER_INSTRUCTION_MAX_LENGTH}
+          disabled={inputDisabled}
+          value={userInstruction}
+          placeholder={resolvedPlaceholder}
+          mentionOptions={mentionOptions}
+          mentionLang={bilingualState.displayLang}
+          onSelectMention={onSelectMention}
+          onValueChange={setUserInstruction}
+          onSubmitEnter={() => {
+            if (!aiDisabled) {
+              void start()
+            }
+          }}
+          className="h-full w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed"
+        />
+      ) : (
+        <input
+          ref={instructionInputRef}
+          type="text"
+          aria-label={`${label} AI 引导关键词`}
+          maxLength={PROMPT_USER_INSTRUCTION_MAX_LENGTH}
+          disabled={inputDisabled}
+          value={userInstruction}
+          placeholder={resolvedPlaceholder}
+          onChange={(event) => setUserInstruction(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey) return
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            event.preventDefault()
+            event.stopPropagation()
+            if (!aiDisabled) {
+              void start()
+            }
+          }}
+          className="h-full min-w-0 flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:cursor-not-allowed"
+        />
+      )}
       {userInstruction.length > 800 && (
         <span className="shrink-0 text-[10px] tabular-nums text-zinc-500">
           {userInstruction.length}/{PROMPT_USER_INSTRUCTION_MAX_LENGTH}
@@ -537,7 +588,9 @@ export default function PromptDraftControl({
             <span>
               {bilingualState.chineseDirty
                 ? (customDirtySummary || '中文已修改，尚未同步到英文原稿')
-                : '中文视图 · 实际生图保持英文原稿'}
+                : (isVideoPromptField
+                    ? '中文视图 · 实际生成视频保持英文原稿（原语言台词不变）'
+                    : '中文视图 · 实际生图保持英文原稿')}
             </span>
           </span>
           {!readOnly && bilingualState.chineseDirty && (
@@ -591,7 +644,9 @@ export default function PromptDraftControl({
       {candidate !== null && (
         <div className="space-y-2 rounded-xl border border-white/[0.14] bg-[#16161a] p-3 text-xs animate-studio-fade">
           <strong className="block text-[11px] font-semibold text-zinc-200">
-            {bilingualEnabled ? 'AI 建议（纯英文）' : 'AI 建议'}
+            {bilingualEnabled
+              ? (isVideoPromptField ? 'AI 建议（英文 9 模块）' : 'AI 建议（纯英文）')
+              : 'AI 建议'}
           </strong>
           <p className="whitespace-pre-wrap leading-relaxed text-zinc-200">{candidate.value || '留空'}</p>
           {candidate.valueZh && (

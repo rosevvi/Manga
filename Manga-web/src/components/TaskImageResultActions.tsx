@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Check, RefreshCw } from 'lucide-react'
 import { adoptGeneratedArtifact, previewArtifactAdoption } from '@/api/generationApi'
 import { getCreativeChangeSet } from '@/api/creativeChangeSetApi'
 import { REVISION_CONFLICT_CODE } from '@/constants/changeSet'
 import { IMAGE_PROMPT_MAX_LENGTH } from '@/constants/generation'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
-import MediaImage from './MediaImage'
 import GeneratedMediaPreview from './GeneratedMediaPreview'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -18,7 +18,7 @@ interface TaskImageResultActionsProps {
   canRegenerate?: boolean
 }
 
-/** 在任务结果中展示采用前的参考图及重生成表单，写入时使用已展示的项目版本。 */
+/** 直接展示生成的镜头图片，并将“设为镜头参考图 / 重新生成”作为轻量化内联操作呈现。 */
 export default function TaskImageResultActions({
   accessToken,
   job,
@@ -89,54 +89,72 @@ export default function TaskImageResultActions({
     if (prompt.trim() && canRegenerate) void perform(() => onRegenerate(proposal, job, prompt))
   }
 
-  return (
-    <section aria-label="图片生成结果" className="space-y-3 rounded-xl border border-white/[0.09] bg-[#16161a] p-3.5 text-xs">
-      <div>
-        <strong className="block text-zinc-100">
-          {!hasImage ? '要重新生成这张图吗？' : isCurrent ? '已设为当前参考图' : '将这张图设为当前分镜的参考图？'}
-        </strong>
-        {target && <small className="text-[11px] text-zinc-500">分镜 #{target.shotId} · {target.title}</small>}
-      </div>
+  const inlineActions = (
+    <>
+      {hasImage && ((conflicted || previewError) ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={refreshPreview}
+          className="h-7 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[11px] text-zinc-300 hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white"
+        >
+          刷新状态
+        </Button>
+      ) : isCurrent ? (
+        <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-300">
+          <Check size={12} aria-hidden="true" />
+          <span>已设为参考图</span>
+        </span>
+      ) : (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={!target || busy}
+          onClick={() => { void apply() }}
+          className="h-7 rounded-lg border border-white/[0.12] bg-white/[0.06] px-2.5 text-[11px] text-zinc-100 hover:bg-white/[0.12]"
+        >
+          {target ? '设为镜头参考图' : '读取分镜…'}
+        </Button>
+      ))}
+      {!proposal && canRegenerate && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => { void prepareRegeneration() }}
+          className="h-7 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[11px] text-zinc-300 hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white"
+        >
+          <RefreshCw size={11} />
+          <span>{hasImage ? '重新生成' : '修改提示词重生成'}</span>
+        </Button>
+      )}
+    </>
+  )
 
-      {hasImage && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {!isCurrent && target?.imageUrl && (
-            <div className="space-y-1">
-              <small className="block text-[11px] text-zinc-500">当前参考图</small>
-              <div className="grid min-h-28 place-items-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#0b0b0d]">
-                <MediaImage src={target.imageUrl} alt="当前分镜参考图" showErrorText className="max-h-48 object-contain" />
-              </div>
-            </div>
-          )}
-          <div className="space-y-1">
-            <small className="block text-[11px] text-zinc-500">{isCurrent ? '当前参考图' : '新生成的图片'}</small>
-            <GeneratedMediaPreview accessToken={accessToken} job={job} src={preview?.artifactUrl || job.artifactUrl} />
-          </div>
+  return (
+    <div className="space-y-2.5 text-xs">
+      {hasImage ? (
+        <GeneratedMediaPreview
+          accessToken={accessToken}
+          job={job}
+          src={preview?.artifactUrl || job.artifactUrl}
+          inline
+          extraActions={inlineActions}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {inlineActions}
         </div>
       )}
 
-      {conflicted && <p role="alert" className="text-amber-300">分镜或项目已有更新。刷新参考图后再确认。</p>}
+      {conflicted && <p role="alert" className="text-amber-300">分镜或项目已有更新，请刷新后再设为参考图。</p>}
       {previewError && <p role="alert" className="text-red-300">{previewError}</p>}
 
-      <div className="flex flex-wrap gap-2">
-        {hasImage && ((conflicted || previewError) ? (
-          <Button size="sm" disabled={busy} onClick={refreshPreview}>刷新参考图</Button>
-        ) : !isCurrent ? (
-          <Button size="sm" disabled={!target || busy} onClick={() => { void apply() }}>
-            {target ? '设为当前分镜参考图' : '正在读取分镜…'}
-          </Button>
-        ) : null)}
-        {!proposal && (
-          <Button variant="secondary" size="sm" disabled={busy || !canRegenerate} onClick={() => { void prepareRegeneration() }}>
-            重新生成
-          </Button>
-        )}
-      </div>
-
       {proposal && (
-        <form className="space-y-2.5 border-t border-white/[0.08] pt-3" onSubmit={handleRegenerate}>
+        <form className="max-w-[420px] space-y-2 rounded-xl border border-white/[0.1] bg-[#141418] p-3" onSubmit={handleRegenerate}>
           <div className="space-y-1.5">
-            <Label>下一张图的画面提示词</Label>
+            <Label>画面提示词</Label>
             <Textarea
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
@@ -146,19 +164,16 @@ export default function TaskImageResultActions({
               required
             />
           </div>
-          <small className="block text-[11px] text-zinc-500">
-            沿用 {proposal.proposed?.model} 和原尺寸。新提案仍需确认后才会生成。
-          </small>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button variant="secondary" size="sm" onClick={() => setProposal(null)} disabled={busy}>取消</Button>
             <Button type="submit" size="sm" disabled={busy || !canRegenerate || !prompt.trim()}>
-              创建新一轮图片提案
+              开始重新生成
             </Button>
           </div>
         </form>
       )}
 
       {error && !conflicted && <p role="alert" className="text-red-300">{error}</p>}
-    </section>
+    </div>
   )
 }

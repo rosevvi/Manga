@@ -21,7 +21,7 @@ import { getCreativeConversationHistory, listCreativeConversations } from '@/api
 import { listAssistantModels } from '@/api/agentProfileApi'
 import { CREATIVE_MESSAGE_ROLE, CREATIVE_PERMISSION } from '@/constants/creative'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
-import { OPEN_CREATIVE_TASK } from './creativeTaskEvents'
+import { creativeTaskName, OPEN_CREATIVE_TASK } from './creativeTaskEvents'
 import CreativeRunDetails, { ConversationTurnHistory } from './CreativeRunDetails'
 import { ConversationLoading } from './ConversationTimeline'
 import { ConversationUserTurn } from './ConversationTurns'
@@ -325,6 +325,28 @@ export default function MangaAssistant({
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); setStopRequested(null) }
   }
 
+  const handleRunRetried = useCallback((nextRun: any) => {
+    if (!nextRun?.runId) return
+    setActivityVersion((value) => value + 1)
+    setError('')
+    if (linkedRunId || taskProjectId) {
+      showOperation(nextRun.runId)
+      return
+    }
+    const targetConversationId = nextRun.conversationId || selectedRef.current
+    if (targetConversationId) {
+      lastReportedRunRef.current = null
+      setLinkedRunId(null)
+      setLastRunId(nextRun.runId)
+      setActiveRun(nextRun)
+      void Promise.all([refreshHistory(targetConversationId), refreshList()]).catch((failure: Error) => {
+        if (selectedRef.current === targetConversationId) setError(failure.message)
+      })
+      return
+    }
+    showOperation(nextRun.runId)
+  }, [linkedRunId, taskProjectId, showOperation, refreshHistory, refreshList])
+
   const detailRunId = linkedRunId || activeRun?.runId || lastRunId || messages.at(-1)?.runId
   const taskView = Boolean(linkedRunId)
   const showConversation = !taskProjectId && !taskView
@@ -417,7 +439,11 @@ export default function MangaAssistant({
                 <div>
                   <h1 id="task-center-title" className="text-sm font-semibold text-zinc-50">项目管理助手</h1>
                   <small className="block text-[11px] text-zinc-400">
-                    {taskView ? '任务详情' : taskProjectId ? '项目任务' : conversation?.title || '新会话'}
+                    {taskView
+                      ? (linkedRun ? creativeTaskName(linkedRun) : '项目任务')
+                      : taskProjectId
+                        ? '项目任务'
+                        : conversation?.title || '新会话'}
                   </small>
                 </div>
               </div>
@@ -475,6 +501,7 @@ export default function MangaAssistant({
                       accessToken={token}
                       projectId={taskProjectId}
                       onSelect={showOperation}
+                      onRetried={handleRunRetried}
                     />
                   )}
 
@@ -520,6 +547,7 @@ export default function MangaAssistant({
                           runId={message.runId}
                           answer={message.content}
                           onOpenTask={showOperation}
+                          onRetried={handleRunRetried}
                         />
                       )
                     })}
@@ -557,6 +585,7 @@ export default function MangaAssistant({
                         }
                       }}
                       onRunChanged={showOperation}
+                      onRetried={handleRunRetried}
                       onRegenerate={setInstruction}
                       onOpenTask={showOperation}
                     />

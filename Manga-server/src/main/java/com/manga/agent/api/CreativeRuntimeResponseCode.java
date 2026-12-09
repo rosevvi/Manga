@@ -37,6 +37,12 @@ public enum CreativeRuntimeResponseCode implements ResponseCode {
     INVALID_STEP_STATE_TRANSITION(
             "INVALID_STEP_STATE_TRANSITION",
             "创作 Step 不允许从 %s 转换到 %s"
+    ),
+
+    /** 仅终态失败或已停止的 Creative Run 允许重试。 */
+    RUN_NOT_RETRYABLE(
+            "RUN_NOT_RETRYABLE",
+            "仅已失败或已停止的创作任务支持重试"
     );
 
     /** 稳定业务编码。 */

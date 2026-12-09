@@ -375,8 +375,13 @@ class AgnesVideoProviderTests {
                     .configSnapshotJson(codec.write(snapshot)).requestJson(codec.write(keyframeChange)).build();
             assertThat(provider.submit(keyframeJob).providerJobId()).isEqualTo("video_multi");
 
-            // 2. 普通参考图 + 参考音频模式：发送 mode=reference + images + audios，不含 first_frame/last_frame
-            var refChange = new VideoGenerationChange(2L, CONFIG_ID, "Animate <Picture 1> with <Audio 1>", 8, "16:9",
+            // 2. 普通参考图 + 参考音频模式：发送 mode=reference + images + audios，并验证分模块标签剥离与 @ 标记编译
+            String modularPrompt = """
+                    [Visual Style & Tone] Modern Chinese xianxia anime.
+                    [Subject & Appearance] Animate @Picture1 smoothly in moonlit courtyard.
+                    [Audio & SFX] Sync resonant bell with @Audio1.
+                    """;
+            var refChange = new VideoGenerationChange(2L, CONFIG_ID, modularPrompt, 8, "16:9",
                     config.defaultModel(), snapshot, VideoGenerationMode.REFERENCE,
                     null, null, List.of("/uploads/video-refs/hero.png"), List.of("/uploads/video-audios/voice.mp3"));
             var refJob = GenerationJob.builder().jobId("job-ref").userId(USER_ID).configId(CONFIG_ID)
@@ -394,6 +399,8 @@ class AgnesVideoProviderTests {
 
             JsonNode refJson = mapper.readTree(capturedBodies.get(1));
             assertThat(refJson.path("mode").asText()).isEqualTo("reference");
+            assertThat(refJson.path("prompt").asText())
+                    .isEqualTo("Modern Chinese xianxia anime. Animate <Picture 1> smoothly in moonlit courtyard. Sync resonant bell with <Audio 1>.");
             assertThat(refJson.path("images").get(0).asText()).isEqualTo("data:image/png;base64,SEVSTw==");
             assertThat(refJson.path("audios").get(0).asText()).isEqualTo("data:audio/mpeg;base64,Vk9JQ0U=");
             assertThat(refJson.has("first_frame")).isFalse();

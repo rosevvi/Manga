@@ -8,11 +8,13 @@ import com.manga.agent.api.CreativeManualRunPage;
 import com.manga.agent.api.CreativeRunResponse;
 import com.manga.agent.api.CreativeRuntimeResponseCode;
 import com.manga.agent.api.CreativeTimelinePage;
+import com.manga.agent.api.RetryCreativeRunRequest;
 import com.manga.agent.application.CreativeTimelineQueryService;
 import com.manga.agent.application.CancelCreativeRunCommand;
 import com.manga.agent.application.CreativeEventStreamService;
 import com.manga.agent.application.CreativeManualRunQueryService;
 import com.manga.agent.application.CreativeRunQueryService;
+import com.manga.agent.application.CreativeRunRetryService;
 import com.manga.agent.application.CreativeRunStartResult;
 import com.manga.agent.application.CreativeRuntime;
 import com.manga.agent.application.StartCreativeRunCommand;
@@ -61,6 +63,7 @@ public class CreativeRunController {
     private final CreativeManualRunQueryService manualRunQueryService;
     private final CreativeRuntime creativeRuntime;
     private final CreativeRunQueryService runQueryService;
+    private final CreativeRunRetryService runRetryService;
     private final CreativeEventStreamService eventStreamService;
     private final CreativeTimelineQueryService timeline;
 
@@ -123,6 +126,22 @@ public class CreativeRunController {
         log.info("Creative Run cancellation requested userId={} runId={}", userId, runId);
         creativeRuntime.cancel(new CancelCreativeRunCommand(runId, userId));
         return ApiResponse.success(null);
+    }
+
+    /** 基于失败或已停止的 Creative Run 原参数重新发起运行。 */
+    @Operation(summary = "重试 Creative Run", description = "沿用失败或已停止 Run 的原始参数发起新运行，requestId 用于重试幂等。")
+    @PostMapping("/{runId}/retry")
+    public ResponseEntity<ApiResponse<CreativeRunResponse>> retry(
+            @PathVariable String runId,
+            @Valid @RequestBody(required = false) RetryCreativeRunRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String requestId = Objects.isNull(request) ? null : request.requestId();
+        log.info("Creative Run retry requested userId={} runId={} requestId={}", userId, runId, requestId);
+        CreativeRunStartResult started = runRetryService.retry(runId, userId, requestId);
+        CreativeRunResponse response = runQueryService.findOwned(started.runId(), userId);
+        log.info("Creative Run retry accepted userId={} sourceRunId={} newRunId={} runtimeStatus={}",
+                userId, runId, response.runId(), response.status());
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.success(response));
     }
 
     /** 从查询参数或 Last-Event-ID 指定的游标后回放事件，再通过 SSE 持续推送。 */

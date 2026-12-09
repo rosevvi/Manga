@@ -2,23 +2,22 @@ import { useEffect, useRef, useState } from 'react'
 import {
   acknowledgeUnknownJob,
   adoptGeneratedArtifact,
-  cancelGenerationJob,
   listGenerationJobs,
   previewArtifactAdoption,
 } from '@/api/generationApi'
+import { isDuplicateRunError } from './assistantActivitySummary'
 import MediaImage from './MediaImage'
 import GeneratedMediaPreview from './GeneratedMediaPreview'
+import MediaLoadingPlaceholder from './MediaLoadingPlaceholder'
 import TaskImageResultActions from './TaskImageResultActions'
 import { CREATIVE_PROJECT_CHANGED, notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { CHANGE_SET_KIND, REVISION_CONFLICT_CODE } from '@/constants/changeSet'
 import {
   GENERATION_PAGE_SIZE,
   GENERATION_POLL_MS,
-  GENERATION_STATUS_LABEL,
   GENERATION_TERMINAL,
 } from '@/constants/generation'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 
 interface GenerationJobsPanelProps {
   accessToken: string
@@ -30,12 +29,16 @@ interface GenerationJobsPanelProps {
   compact?: boolean
   wakeSequence?: number
   waitingForJob?: boolean
+  /** 媒体作业尚未落库前优先显示的占位类型（图片点阵流光 / 视频柔焦渐变）。 */
+  pendingMediaKind?: 'IMAGE' | 'VIDEO' | null
+  /** 外层 Run 已展示的错误信息，用于过滤重复的作业级失败横幅。 */
+  runErrorMessage?: string | null
   onImageRegenerate?: (proposal: any, job: any, prompt: string) => Promise<void>
   canRegenerate?: boolean
   onAdopted?: () => void
 }
 
-/** 所有卡片从持久化快照恢复；分页期间也轮询正在查看的页（Obsidian 纯黑卡片）。 */
+/** 直接展示图片与视频产物及现代加载占位态，不堆砌作业标题、耗时或内部调试记录。 */
 export default function GenerationJobsPanel({
   accessToken,
   projectId,
@@ -46,6 +49,8 @@ export default function GenerationJobsPanel({
   compact = false,
   wakeSequence = 0,
   waitingForJob = false,
+  pendingMediaKind = null,
+  runErrorMessage = null,
   onImageRegenerate,
   canRegenerate = false,
   onAdopted,
@@ -57,6 +62,8 @@ export default function GenerationJobsPanel({
   const refreshRef = useRef<(() => Promise<void>) | null>(null)
   const waiting = useRef(waitingForJob)
   waiting.current = waitingForJob
+  const pendingRef = useRef(pendingMediaKind)
+  pendingRef.current = pendingMediaKind
   const cursor = cursors.at(-1)
 
   useEffect(() => {
@@ -82,7 +89,10 @@ export default function GenerationJobsPanel({
         })
         if (scope.current === expected) {
           setJobs(result); setError('')
-          if ((waiting.current && !result.length) || result.some((job: any) => !GENERATION_TERMINAL.has(job.status))) {
+          const shouldContinue =
+            ((waiting.current || Boolean(pendingRef.current)) && !result.length)
+            || result.some((job: any) => !GENERATION_TERMINAL.has(job.status))
+          if (shouldContinue) {
             timer = window.setTimeout(update, GENERATION_POLL_MS)
           }
         }
@@ -113,25 +123,54 @@ export default function GenerationJobsPanel({
   }, [accessToken, projectId, runId, conversationId, cursor, shotId, mediaType])
 
   useEffect(() => {
-    if (wakeSequence || waitingForJob) void refreshRef.current?.()
-  }, [wakeSequence, waitingForJob])
+    if (wakeSequence || waitingForJob || pendingMediaKind) void refreshRef.current?.()
+  }, [wakeSequence, waitingForJob, pendingMediaKind])
 
-  if (runId && !jobs.length && !error && cursors.length === 1) return null
+  if (runId && !jobs.length && !error && cursors.length === 1) {
+    if (!pendingMediaKind) return null
+    return <MediaLoadingPlaceholder kind={pendingMediaKind} status="QUEUED" />
+  }
 
   const displayedJobs = compact ? jobs.filter((job) => job.artifactUrl).slice(0, 3) : jobs
+  const seenErrors = new Set<string>()
+  const visibleEntries = displayedJobs
+    .map((job) => {
+      const normalizedError = job.status === 'FAILED' ? (job.errorMessage?.trim() || '') : ''
+      const showJobError = Boolean(
+        normalizedError
+          && !isDuplicateRunError(normalizedError, runErrorMessage)
+          && !seenErrors.has(normalizedError),
+      )
+      if (showJobError) seenErrors.add(normalizedError)
+      const video = job.mediaKind === CHANGE_SET_KIND.VIDEO_GENERATION
+      const shotImage = !video && job.shotId != null
+      const inProgress = !GENERATION_TERMINAL.has(job.status)
+      const inlineImage = Boolean(shotImage && onImageRegenerate && (job.artifactUrl || job.status === 'FAILED'))
+      const hasVisibleContent = Boolean(
+        inProgress
+          || showJobError
+          || job.status === 'CANCELLED'
+          || job.status === 'UNKNOWN'
+          || inlineImage
+          || job.artifactUrl,
+      )
+      return { job, showJobError, hasVisibleContent }
+    })
+    .filter((entry) => entry.hasVisibleContent)
+
+  if (!visibleEntries.length && !error && cursors.length === 1) {
+    return null
+  }
 
   return (
-    <section aria-label="媒体生成作业" className="space-y-3 text-xs">
-      {!compact && (jobs.length > 0 || error || cursors.length > 1) && (
-        <h3 className="text-xs font-semibold text-zinc-200">媒体生成作业</h3>
-      )}
-
-      {displayedJobs.length > 0 ? (
+    <div className="space-y-3 text-xs">
+      {visibleEntries.length > 0 && (
         <div className={compact ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3' : 'space-y-3'}>
-          {displayedJobs.map((job) => (
-            <GenerationCard
+          {visibleEntries.map(({ job, showJobError }) => (
+            <GenerationResultItem
               key={job.jobId}
               job={job}
+              showJobError={showJobError}
               accessToken={accessToken}
               onChanged={() => { void refreshRef.current?.() }}
               onAdopted={onAdopted}
@@ -140,32 +179,31 @@ export default function GenerationJobsPanel({
             />
           ))}
         </div>
-      ) : (
-        <p className="text-xs text-zinc-500">暂无生成产物。也可以在项目管理助手中申请生成。</p>
       )}
 
       {(cursors.length > 1 || jobs.length === GENERATION_PAGE_SIZE) && (
         <div className="flex flex-wrap gap-2">
           {cursors.length > 1 && (
             <Button variant="secondary" size="sm" onClick={() => setCursors((v) => v.slice(0, -1))}>
-              较新作业
+              较新内容
             </Button>
           )}
           {jobs.length === GENERATION_PAGE_SIZE && (
             <Button variant="secondary" size="sm" onClick={() => setCursors((v) => [...v, jobs.at(-1).id])}>
-              更早作业
+              更早内容
             </Button>
           )}
         </div>
       )}
 
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-    </section>
+    </div>
   )
 }
 
-function GenerationCard({
+function GenerationResultItem({
   job,
+  showJobError,
   accessToken,
   onChanged,
   onImageRegenerate,
@@ -173,6 +211,7 @@ function GenerationCard({
   onAdopted,
 }: {
   job: any
+  showJobError: boolean
   accessToken: string
   onChanged: () => void
   onImageRegenerate?: (proposal: any, job: any, prompt: string) => Promise<void>
@@ -189,14 +228,6 @@ function GenerationCard({
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-
-  const elapsed = Math.max(
-    0,
-    Math.floor(
-      ((job.finishedAt ? new Date(job.finishedAt).getTime() : Date.now())
-        - new Date(job.submittedAt || job.createdAt).getTime()) / 1000,
-    ),
-  )
 
   const act = async (operation: () => Promise<unknown>) => {
     setBusy(true); setError('')
@@ -235,37 +266,38 @@ function GenerationCard({
   }
 
   const video = job.mediaKind === CHANGE_SET_KIND.VIDEO_GENERATION
+  const mediaKind: 'IMAGE' | 'VIDEO' = video ? 'VIDEO' : 'IMAGE'
   const shotImage = !video && job.shotId != null
+  const inProgress = !GENERATION_TERMINAL.has(job.status)
   const inlineImage = Boolean(shotImage && onImageRegenerate && (job.artifactUrl || job.status === 'FAILED'))
 
+  // 生成中：直接展示图片点阵流光 / 视频柔焦渐变占位卡片
+  if (inProgress) {
+    return (
+      <div className="space-y-2">
+        <MediaLoadingPlaceholder
+          kind={mediaKind}
+          status={job.status}
+          progress={job.progress}
+          note={job.errorMessage}
+        />
+        {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+      </div>
+    )
+  }
+
+  // 已完成：直接展示图片或视频，无多余技术卡片包装
   return (
-    <article className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#141418] p-3.5 text-xs">
-      <header className="flex items-center justify-between gap-2">
-        <strong className="truncate font-semibold text-zinc-100">
-          {job.shotId == null ? '资产图片' : `镜头 #${job.shotId}`} · {job.provider}
-        </strong>
-        <Badge variant={job.status === 'SUCCEEDED' ? 'success' : job.status === 'FAILED' ? 'destructive' : 'secondary'}>
-          {(GENERATION_STATUS_LABEL as Record<string, string>)[job.status] || job.status}
-        </Badge>
-      </header>
-
-      {job.progress != null && (
-        <progress max={100} value={job.progress} aria-label={`生成进度 ${job.progress}%`} className="h-1.5 w-full overflow-hidden rounded-full" />
-      )}
-      <small className="block text-[11px] text-zinc-500">
-        {job.progress != null ? `${job.progress}% · ` : ''}耗时 {elapsed} 秒 · 更新于 {job.updatedAt?.replace('T', ' ')}
-      </small>
-
-      {job.cancelRequested && <p className="text-zinc-400">已撤销结果采用，供应商可能继续执行。</p>}
-      {job.errorMessage && (
-        <p
-          role="status"
-          className={GENERATION_TERMINAL.has(job.status) ? 'text-red-300' : 'text-zinc-400'}
-        >
+    <div className="space-y-2.5">
+      {showJobError && job.errorMessage && (
+        <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
           {job.errorMessage}
         </p>
       )}
-      {job.reconciliationNote && <p className="text-zinc-300">核对说明：{job.reconciliationNote}</p>}
+
+      {job.status === 'CANCELLED' && (
+        <p className="text-xs text-zinc-400">已停止生成</p>
+      )}
 
       {inlineImage && onImageRegenerate && (
         <TaskImageResultActions
@@ -278,24 +310,29 @@ function GenerationCard({
       )}
 
       {job.artifactUrl && !inlineImage && (
-        <GeneratedMediaPreview accessToken={accessToken} job={job} src={job.artifactUrl} video={video} />
-      )}
-
-      {job.artifactUrl && shotImage && !inlineImage && (
-        <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void previewAdoption() }}>
-          用作镜头图片
-        </Button>
-      )}
-
-      {job.adoptedAt && (
-        <small className="block text-[11px] text-zinc-500">
-          最近采用：{job.adoptedAt.replace('T', ' ')} · 用户 #{job.adoptedBy}
-        </small>
+        <GeneratedMediaPreview
+          accessToken={accessToken}
+          job={job}
+          src={job.artifactUrl}
+          video={video}
+          inline
+          extraActions={shotImage ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => { void previewAdoption() }}
+              className="h-7 rounded-lg border border-white/[0.12] bg-white/[0.06] px-2.5 text-[11px] text-zinc-100 hover:bg-white/[0.12]"
+            >
+              设为镜头参考图
+            </Button>
+          ) : undefined}
+        />
       )}
 
       {adoption && (
-        <section aria-label="确认采用图片" className="space-y-2.5 rounded-xl border border-white/[0.12] bg-[#101013] p-3">
-          <strong className="block text-zinc-100">替换镜头「{adoption.target.title}」的图片</strong>
+        <section aria-label="确认采用图片" className="max-w-[460px] space-y-2.5 rounded-xl border border-white/[0.12] bg-[#141418] p-3">
+          <strong className="block text-zinc-100">替换镜头「{adoption.target.title}」的参考图</strong>
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
               <small className="text-[11px] text-zinc-500">当前图片</small>
@@ -310,10 +347,7 @@ function GenerationCard({
               </div>
             </div>
           </div>
-          <p className="text-[11px] text-zinc-400">
-            只替换该镜头图片，不修改正文、对白或备注。预览后若项目发生变化，需要重新确认。
-          </p>
-          {adoptionConflict && <p role="alert" className="text-amber-300">项目已被修改，尚未采用。请重新预览最新图片。</p>}
+          {adoptionConflict && <p role="alert" className="text-amber-300">项目已被修改，请重新预览后确认。</p>}
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => { setAdoption(null); setAdoptionConflict(false) }}>
               取消
@@ -331,15 +365,9 @@ function GenerationCard({
         </section>
       )}
 
-      {!GENERATION_TERMINAL.has(job.status) && !job.cancelRequested && (
-        <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void act(() => cancelGenerationJob(accessToken, job.jobId)) }}>
-          取消结果采用
-        </Button>
-      )}
-
       {job.status === 'UNKNOWN' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-          <p className="text-amber-200">该历史作业停留在旧版待核对状态，可直接关闭释放队列。</p>
+        <div className="flex max-w-[460px] flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+          <p className="text-amber-200">该历史任务处于异常状态，可直接关闭释放队列。</p>
           <Button
             variant="secondary"
             size="sm"
@@ -351,17 +379,7 @@ function GenerationCard({
         </div>
       )}
 
-      <details className="text-[11px] text-zinc-500">
-        <summary className="cursor-pointer hover:text-zinc-300">来源记录</summary>
-        <div className="mt-1.5 space-y-0.5 font-mono text-[10px]">
-          <div>Run：{job.runId}</div>
-          <div>Step：{job.stepId}</div>
-          <div>提案：{job.changeSetId}</div>
-          <div>Job：{job.jobId}</div>
-        </div>
-      </details>
-
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-    </article>
+    </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowDown,
@@ -27,11 +27,12 @@ import {
   reorderStoryboardShots,
   updateStoryboardShot,
 } from '@/api/projectApi'
+import { listChapterAssets } from '@/api/projectAssetApi'
 import { createManualRun, listProjectCreativeRuns } from '@/api/creativeRunApi'
-import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
+import { PROMPT_DRAFT_FIELD, type PromptLanguage } from '@/api/promptDraftApi'
 import { PROJECT_LIMITS, STORYBOARD_SHOT_STATUS } from '@/constants/project'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
-import { DEFAULT_VIDEO_SETTINGS, VIDEO_SECONDS_RANGE } from '@/constants/generation'
+import { DEFAULT_VIDEO_SETTINGS, VIDEO_GENERATION_MODE, VIDEO_SECONDS_RANGE } from '@/constants/generation'
 import { queryClient, queryKeys } from '@/lib/queryClient'
 import { toast } from '@/stores/toastStore'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
@@ -53,7 +54,21 @@ import StoryboardChapterAssets from './StoryboardChapterAssets'
 import StoryboardMediaPreview, { StoryboardVideoThumbnail } from './StoryboardMediaPreview'
 import ProjectStudioHeader from './ProjectStudioHeader'
 import PromptDraftControl from './PromptDraftControl'
+import ModularVisualPromptEditor from './ModularVisualPromptEditor'
 import WorkspaceSelect from './WorkspaceSelect'
+import {
+  EMPTY_VIDEO_MEDIA_SELECTION,
+  maxVideoReferenceImages,
+  type VideoMediaItem,
+  type VideoMediaSelection,
+} from './videoMediaReferences'
+import {
+  buildVideoMentionOptions,
+  buildVideoReferenceHints,
+  recommendVideoDuration,
+  type VideoDurationRecommendation,
+  type VideoMentionOption,
+} from './videoPromptHelpers'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -187,6 +202,9 @@ export default function StoryboardModule({
   const [sidePanel, setSidePanel] = useState<'video' | 'assets'>(STORYBOARD_SIDE_PANEL.VIDEO)
   const [railStatus, setRailStatus] = useState<string>(ALL)
   const [videoSettings, setVideoSettings] = useState<{ seconds: number; aspectRatio: string }>(DEFAULT_VIDEO_SETTINGS)
+  const [videoMedia, setVideoMedia] = useState<VideoMediaSelection>(EMPTY_VIDEO_MEDIA_SELECTION)
+  const [selectedVideoModel, setSelectedVideoModel] = useState<string | null>(null)
+  const [chapterAssets, setChapterAssets] = useState<any[]>([])
   const [serverChapterRuns, setServerChapterRuns] = useState<Record<string, ChapterStoryboardRun>>(() => initialActiveRuns)
   const [optimisticChapterRuns, setOptimisticChapterRuns] = useState<Record<string, ChapterStoryboardRun>>({})
   const [revealChapterSignal, setRevealChapterSignal] = useState<{ chapterId: string; version: number } | null>(null)
@@ -249,6 +267,7 @@ export default function StoryboardModule({
   const assetChapterId = editing ? form.chapterId : chapterId
   const promptSource = editing ? form : selectedShot
   const promptScope = `${projectId}:${selectedShot?.id ?? 'new'}:${promptSource?.chapterId ?? UNASSIGNED}`
+  const videoReferenceHints = useMemo(() => buildVideoReferenceHints(videoMedia), [videoMedia])
   const promptTarget = promptSource ? {
     chapterId: promptSource.chapterId ?? null,
     shotId: selectedShot?.id,
@@ -261,16 +280,107 @@ export default function StoryboardModule({
       content: promptSource.content ?? '',
       dialogue: promptSource.dialogue ?? '',
       soundEffect: promptSource.soundEffect ?? '',
+      notes: promptSource.notes ?? '',
       videoPrompt: promptSource.videoPrompt ?? undefined,
     },
   } : null
+
+  const recommendedDuration = useMemo(
+    () => recommendVideoDuration({
+      dialogue: promptSource?.dialogue,
+      durationSeconds: promptSource?.durationSeconds,
+      content: promptSource?.content,
+    }),
+    [promptSource?.dialogue, promptSource?.durationSeconds, promptSource?.content],
+  )
+
+  const shotImageItem = useMemo<VideoMediaItem | null>(() => {
+    const rawUrl = selectedShot?.imageUrl?.trim()
+    if (!rawUrl) return null
+    const preview = selectedShot?.imagePreviewUrl?.trim() || rawUrl
+    return {
+      value: rawUrl,
+      previewUrl: preview,
+      label: selectedShot?.title ? `当前镜头 · ${selectedShot.title}` : '当前镜头图',
+    }
+  }, [selectedShot?.imageUrl, selectedShot?.imagePreviewUrl, selectedShot?.title])
+
+  const videoMentionOptions = useMemo(
+    () => buildVideoMentionOptions(videoMedia, chapterAssets, shotImageItem),
+    [videoMedia, chapterAssets, shotImageItem],
+  )
+
+  const handleSelectVideoMention = useCallback(
+    (option: VideoMentionOption, lang: PromptLanguage): string | null => {
+      if (option.attached) {
+        if (videoMedia.mode === VIDEO_GENERATION_MODE.TEXT) {
+          if (option.kind === 'FIRST_FRAME' || option.kind === 'LAST_FRAME') {
+            setVideoMedia((prev) => ({ ...prev, mode: VIDEO_GENERATION_MODE.KEYFRAME }))
+          } else if (option.kind === 'IMAGE' || option.kind === 'AUDIO') {
+            setVideoMedia((prev) => ({ ...prev, mode: VIDEO_GENERATION_MODE.REFERENCE }))
+          }
+        }
+        return lang === 'ZH' ? option.tokenZh : option.tokenEn
+      }
+      if (!option.mediaItem) return null
+      const existingIndex = videoMedia.referenceImages.findIndex((item) => item.value === option.mediaItem!.value)
+      if (existingIndex >= 0) {
+        if (videoMedia.mode !== VIDEO_GENERATION_MODE.REFERENCE) {
+          setVideoMedia((prev) => ({ ...prev, mode: VIDEO_GENERATION_MODE.REFERENCE }))
+        }
+        return lang === 'ZH' ? `@图${existingIndex + 1}` : `@Picture${existingIndex + 1}`
+      }
+      const maxImages = maxVideoReferenceImages(selectedVideoModel)
+      if (videoMedia.referenceImages.length >= maxImages) {
+        toast.warning(`当前模型最多支持 ${maxImages} 张参考图，请先在右侧移除后再关联`)
+        return null
+      }
+      const nextIndex = videoMedia.referenceImages.length + 1
+      setVideoMedia((prev) => ({
+        ...prev,
+        mode: VIDEO_GENERATION_MODE.REFERENCE,
+        referenceImages: [...prev.referenceImages, option.mediaItem!],
+      }))
+      toast.info(`已关联至参考图 <Picture ${nextIndex}>：${option.label}`)
+      return lang === 'ZH' ? `@图${nextIndex}` : `@Picture${nextIndex}`
+    },
+    [videoMedia, selectedVideoModel],
+  )
 
   useEffect(() => {
     setMobileView(stage === 'GENERATION' ? 'media' : 'content')
     if (stage === 'GENERATION') setSidePanel(STORYBOARD_SIDE_PANEL.VIDEO)
   }, [stage])
 
-  useEffect(() => { setVideoSettings(DEFAULT_VIDEO_SETTINGS) }, [projectId, selectedShot?.id])
+  useEffect(() => {
+    setVideoSettings(DEFAULT_VIDEO_SETTINGS)
+    setVideoMedia(EMPTY_VIDEO_MEDIA_SELECTION)
+  }, [projectId, selectedShot?.id])
+
+  useEffect(() => {
+    if (!accessToken || !projectId || !assetChapterId) {
+      setChapterAssets([])
+      return
+    }
+    const cached = queryClient.getQueryData<any[]>(queryKeys.projects.chapterAssets(projectId, assetChapterId))
+    if (Array.isArray(cached)) {
+      setChapterAssets(cached)
+      return
+    }
+    let active = true
+    queryClient
+      .fetchQuery({
+        queryKey: queryKeys.projects.chapterAssets(projectId, assetChapterId),
+        queryFn: () => listChapterAssets(accessToken, projectId, assetChapterId),
+      })
+      .then((items) => {
+        if (active) setChapterAssets(Array.isArray(items) ? items : [])
+      })
+      .catch(() => {
+        if (active) setChapterAssets([])
+      })
+    return () => { active = false }
+  }, [accessToken, projectId, assetChapterId])
   useEffect(() => { if (shotDetails.current) shotDetails.current.scrollTop = 0 }, [selectedShot?.id])
   useEffect(() => { if (mediaPreview.current) mediaPreview.current.scrollTop = 0 }, [selectedShot?.id, assetChapterId, sidePanel])
 
@@ -895,6 +1005,12 @@ export default function StoryboardModule({
               promptScope={promptScope}
               promptTarget={promptTarget}
               videoSettings={videoSettings}
+              onVideoSettingsChange={(patch) => setVideoSettings((s) => ({ ...s, ...patch }))}
+              videoMode={videoMedia.mode}
+              videoReferenceHints={videoReferenceHints}
+              videoMentionOptions={videoMentionOptions}
+              onSelectVideoMention={handleSelectVideoMention}
+              recommendedDuration={recommendedDuration}
             />
 
             {!editing && selectedShot && (
@@ -1003,6 +1119,10 @@ export default function StoryboardModule({
               unsavedShot={editing && dirty}
               videoSettings={videoSettings}
               onVideoSettingsChange={(patch) => setVideoSettings((s) => ({ ...s, ...patch }))}
+              videoMedia={videoMedia}
+              onVideoMediaChange={setVideoMedia}
+              recommendedDuration={recommendedDuration}
+              onSelectedModelChange={setSelectedVideoModel}
             />
           </div>
 
@@ -1161,6 +1281,12 @@ function ShotDetailsFields({
   promptScope,
   promptTarget,
   videoSettings,
+  onVideoSettingsChange,
+  videoMode,
+  videoReferenceHints,
+  videoMentionOptions,
+  onSelectVideoMention,
+  recommendedDuration,
 }: {
   shot: any
   shotId?: number | null
@@ -1175,6 +1301,12 @@ function ShotDetailsFields({
   promptScope: string
   promptTarget: any
   videoSettings: { seconds: number; aspectRatio: string }
+  onVideoSettingsChange: (patch: Partial<{ seconds: number; aspectRatio: string }>) => void
+  videoMode: string
+  videoReferenceHints: Array<{ token: string; kind: string; label: string }>
+  videoMentionOptions: VideoMentionOption[]
+  onSelectVideoMention: (option: VideoMentionOption, lang: PromptLanguage) => string | null
+  recommendedDuration: VideoDurationRecommendation
 }) {
   const chapter = chapters.find((item) => String(item.id) === String(shot.chapterId))
   const chapterName = chapter?.title || (shot.chapterId ? '—' : '未归属章节')
@@ -1270,16 +1402,88 @@ function ShotDetailsFields({
 
       <dl className="space-y-3.5">
         {SHOT_TEXT_FIELDS.map(([field, label, max, Icon, draftField]) => {
-          const value = field === 'videoPrompt' ? shotVideoPrompt(shot) : shot[field] || ''
+          const isVideoPromptField = draftField === PROMPT_DRAFT_FIELD.VIDEO_PROMPT
+          const value = isVideoPromptField ? (shot.videoPrompt ?? '') : shot[field] || ''
           const request = promptTarget ? { ...promptTarget, field: draftField } : null
           let unavailableReason: string | undefined
-          if (request && draftField === PROMPT_DRAFT_FIELD.VIDEO_PROMPT) {
-            request.shot = { ...request.shot, seconds, aspectRatio }
+          if (request && isVideoPromptField) {
+            request.shot = {
+              ...request.shot,
+              seconds,
+              aspectRatio,
+              videoMode,
+              ...(videoReferenceHints.length > 0 ? { videoReferences: videoReferenceHints } : {}),
+            }
             if (!validVideoSeconds) {
               unavailableReason = `请将视频时长设为 ${VIDEO_SECONDS_RANGE.min}–${VIDEO_SECONDS_RANGE.max} 秒的整数`
             }
           }
-          const isBilingualField = draftField === PROMPT_DRAFT_FIELD.VIDEO_PROMPT
+          if (isVideoPromptField) {
+            const durationPill = (
+              <span
+                title={recommendedDuration.reason}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px]',
+                  recommendedDuration.exceedsMax
+                    ? 'border-amber-500/35 bg-amber-500/12 text-amber-200'
+                    : 'border-white/[0.08] bg-white/[0.04] text-zinc-300',
+                )}
+              >
+                <Clock size={11} className="shrink-0 text-zinc-400" aria-hidden="true" />
+                <span>
+                  建议 {recommendedDuration.seconds} 秒
+                  <span className="hidden sm:inline text-zinc-400">（{recommendedDuration.reason}）</span>
+                </span>
+                {seconds !== recommendedDuration.seconds && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onVideoSettingsChange({ seconds: recommendedDuration.seconds })
+                    }}
+                    className="cursor-pointer rounded bg-white/[0.12] px-1.5 py-0.5 text-[10px] font-medium text-white transition-colors hover:bg-white/[0.22] disabled:opacity-40"
+                  >
+                    应用
+                  </button>
+                )}
+              </span>
+            )
+
+            return (
+              <div key={`${promptScope}:${field}`} className="pt-0.5">
+                <ModularVisualPromptEditor
+                  key={`${promptScope}:${field}`}
+                  label={label}
+                  icon={<Icon size={14} aria-hidden="true" />}
+                  value={value}
+                  zhValue={shot.videoPromptZh ?? ''}
+                  limit={max}
+                  accessToken={accessToken}
+                  projectId={projectId}
+                  request={request}
+                  field={draftField}
+                  shotId={shotId ?? null}
+                  disabled={saving}
+                  readOnly={!editing}
+                  allowDraftInReadOnly={Boolean(shotId)}
+                  instructionMode={editing ? undefined : 'collapsible'}
+                  unavailableReason={unavailableReason}
+                  headerExtra={durationPill}
+                  showFullPromptFooter
+                  mentionOptions={videoMentionOptions}
+                  onSelectMention={onSelectVideoMention}
+                  onChange={(candidate) => onChange('videoPrompt', candidate)}
+                  onChangeChinese={(zh) => onChange('videoPromptZh', zh)}
+                  onChangeBilingual={(en, zh) => onChangePatch({ videoPrompt: en, videoPromptZh: zh })}
+                  onApplyAndSave={!editing && onSaveDraftPatch
+                    ? (en, zh) => onSaveDraftPatch({ videoPrompt: en, videoPromptZh: zh ?? '' })
+                    : undefined}
+                />
+              </div>
+            )
+          }
+
           return (
             <PromptDraftControl
               key={`${promptScope}:${field}`}
@@ -1288,26 +1492,15 @@ function ShotDetailsFields({
               request={request}
               label={label}
               value={value}
-              zhValue={isBilingualField ? (shot.videoPromptZh ?? '') : undefined}
               disabled={saving}
               readOnly={!editing}
               allowDraftInReadOnly={Boolean(shotId)}
               instructionMode={editing ? undefined : 'collapsible'}
-              bilingual={isBilingualField}
               field={draftField}
-              shotId={isBilingualField ? (shotId ?? null) : null}
               unavailableReason={unavailableReason}
               onApply={(candidate) => onChange(field, candidate)}
-              onApplyChinese={isBilingualField ? (zh) => onChange('videoPromptZh', zh) : undefined}
-              onApplyBilingual={isBilingualField
-                ? (en, zh) => onChangePatch({ videoPrompt: en, videoPromptZh: zh })
-                : undefined}
               onApplyAndSave={!editing && onSaveDraftPatch
-                ? (en, zh) => onSaveDraftPatch(
-                  isBilingualField
-                    ? { videoPrompt: en, videoPromptZh: zh ?? '' }
-                    : { [field]: en },
-                )
+                ? (en) => onSaveDraftPatch({ [field]: en })
                 : undefined}
             >
               {(trigger: ReactNode, feedback: ReactNode, binding, instructionBar: ReactNode) => (
@@ -1321,7 +1514,7 @@ function ShotDetailsFields({
                   <dd>
                     {editing ? (
                       <Textarea
-                        rows={isBilingualField ? 4 : 3}
+                        rows={3}
                         aria-label={label}
                         maxLength={max}
                         placeholder="—"

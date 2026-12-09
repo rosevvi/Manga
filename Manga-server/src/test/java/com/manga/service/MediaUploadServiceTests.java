@@ -8,6 +8,9 @@ import com.manga.service.storage.AliyunOssStorageStrategy;
 import com.manga.service.storage.LocalStorageStrategy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.util.unit.DataSize;
@@ -85,5 +88,42 @@ class MediaUploadServiceTests {
         var tooLarge = new MockMultipartFile("file", "big.mp3", "audio/mpeg", oversized);
         assertThatThrownBy(() -> service.uploadAudio(1L, tooLarge, "video-audios", request))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void mediaUploadPropertiesBindDefaultsAndCustomValues() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(MediaUploadPropertiesBindingConfig.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    MediaUploadProperties props = context.getBean(MediaUploadProperties.class);
+                    assertThat(props.directory()).isEqualTo(Path.of("uploads"));
+                    assertThat(props.publicPath()).isEqualTo("/uploads");
+                    assertThat(props.maxImageSize()).isEqualTo(DataSize.ofMegabytes(8));
+                    assertThat(props.maxAudioSize()).isEqualTo(DataSize.ofMegabytes(15));
+                });
+
+        new ApplicationContextRunner()
+                .withUserConfiguration(MediaUploadPropertiesBindingConfig.class)
+                .withPropertyValues(
+                        "manga.upload.directory=custom-uploads",
+                        "manga.upload.public-path=/media",
+                        "manga.upload.max-image-size=10MB",
+                        "manga.upload.max-audio-size=20MB"
+                )
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    MediaUploadProperties props = context.getBean(MediaUploadProperties.class);
+                    assertThat(props.directory()).isEqualTo(Path.of("custom-uploads"));
+                    assertThat(props.publicPath()).isEqualTo("/media");
+                    assertThat(props.maxImageSize()).isEqualTo(DataSize.ofMegabytes(10));
+                    assertThat(props.maxAudioSize()).isEqualTo(DataSize.ofMegabytes(20));
+                });
+    }
+
+    /** 仅用于验证 MediaUploadProperties 配置绑定的最小测试配置。 */
+    @Configuration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(MediaUploadProperties.class)
+    static class MediaUploadPropertiesBindingConfig {
     }
 }

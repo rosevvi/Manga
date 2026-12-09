@@ -1,6 +1,7 @@
 package com.manga.config.properties;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.util.unit.DataSize;
 
 import java.nio.file.Path;
@@ -22,6 +23,8 @@ public record MediaUploadProperties(
         this(directory, publicPath, maxImageSize, DataSize.ofMegabytes(15));
     }
 
+    /** 显式标注全参规范构造作为 Spring Boot 配置绑定入口，避免多构造重载时绑定歧义。 */
+    @ConstructorBinding
     public MediaUploadProperties {
         if (directory == null) {
             directory = Path.of("uploads");

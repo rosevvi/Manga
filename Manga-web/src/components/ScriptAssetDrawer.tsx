@@ -4,8 +4,10 @@ import { Copy, Image as ImageIcon, LoaderCircle, Maximize2, Plus, RotateCw, Star
 import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { toast } from '@/stores/toastStore'
 import ChapterAssetImage from './ChapterAssetImage'
+import { shortVisualKindLabel } from './ChapterAssetCatalog'
 import ImageLightboxDialog from './ImageLightboxDialog'
 import ModularVisualPromptEditor from './ModularVisualPromptEditor'
+import { buildPromptDraftResumeKey, clearPendingPromptDraft } from './pendingPromptDraftStore'
 import ScriptAssetReferencePicker from './ScriptAssetReferencePicker'
 import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import WorkspaceSelect from './WorkspaceSelect'
@@ -42,6 +44,10 @@ interface ScriptAssetDrawerProps {
   asset: ChapterAssetView
   group: ChapterImageGroup
   image?: ChapterVisualItem | null
+  /** 新建图片时的独立草稿槽位标识，支持同一分组并发生成多条提示词。 */
+  draftSlotId?: string | null
+  initialVisualKind?: string | null
+  initialLabel?: string | null
   assets: ChapterAssetView[]
   modelOptions?: ImageModelOption[]
   modelError?: string
@@ -61,6 +67,9 @@ export default function ScriptAssetDrawer({
   asset,
   group,
   image,
+  draftSlotId,
+  initialVisualKind,
+  initialLabel,
   assets,
   modelOptions = [],
   modelError,
@@ -78,10 +87,10 @@ export default function ScriptAssetDrawer({
   const confirm = useWorkspaceConfirm()
   const locale = i18n.language
   const [ownerId, setOwnerId] = useState(asset.id)
-  const [kind, setKind] = useState(image?.visualKind || group.types[0].value)
+  const [kind, setKind] = useState(image?.visualKind || initialVisualKind || group.types[0].value)
   const [savedId, setSavedId] = useState<number | null>(image?.id || null)
   const [draft, setDraft] = useState(() => ({
-    label: image?.displayName || '',
+    label: image?.displayName || initialLabel || '',
     prompt: image?.prompt || '',
     promptZh: image?.promptZh || '',
     model: image?.provider
@@ -115,7 +124,8 @@ export default function ScriptAssetDrawer({
   const sizes = selected?.sizes || []
   const size = sizes.includes(draft.size) ? draft.size : sizes[0]
   const [imageWidth, imageHeight] = (size || draft.size || '').split('x').map(Number)
-  const promptScope = `${projectId}:${chapterId}:${owner.id}:${savedId ?? kind}`
+  const activeSlotId = savedId ? null : (draftSlotId ?? null)
+  const promptScope = `${projectId}:${chapterId}:${owner.id}:${savedId ?? `${kind}:${activeSlotId ?? 'default'}`}`
   const promptTarget = {
     chapterId,
     assetId: owner.id,
@@ -127,6 +137,22 @@ export default function ScriptAssetDrawer({
       width: imageWidth || undefined,
       height: imageHeight || undefined,
     },
+  }
+  const promptResumeKey = buildPromptDraftResumeKey({
+    projectId,
+    field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT,
+    visualId: savedId,
+    slotId: activeSlotId,
+    request: promptTarget,
+  })
+  const promptPendingMeta = {
+    projectId: String(projectId),
+    field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT,
+    assetId: owner.id,
+    visualId: savedId,
+    visualKind: kind,
+    slotId: activeSlotId,
+    label: draft.label.trim() || shortVisualKindLabel(kind),
   }
   const waiting = Boolean(busy || image?.busy)
   const generatedAt = image?.generatedAt
@@ -162,6 +188,7 @@ export default function ScriptAssetDrawer({
         imageHeight: imageHeight || null,
         referenceVisualIds: draft.referenceVisualIds,
       })
+      clearPendingPromptDraft(promptResumeKey)
       setSavedId(result.id)
       const run = generate && onGenerate ? await onGenerate(result.id) : null
       onClose?.(owner.id, run)
@@ -363,6 +390,8 @@ export default function ScriptAssetDrawer({
               field={PROMPT_DRAFT_FIELD.IMAGE_PROMPT}
               visualKind={kind}
               visualId={savedId}
+              resumeKey={promptResumeKey}
+              pendingMeta={promptPendingMeta}
               disabled={waiting}
               readOnly={readOnly}
               onChange={(prompt) => changeDraft({ prompt })}

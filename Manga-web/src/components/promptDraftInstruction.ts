@@ -44,7 +44,7 @@ export function resolvePromptInstructionPlaceholder(
     case PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT:
       return '可选：输入关键词引导 AI（如：角色现出镜子真身、仰拍剪影、冷月逆光…），回车生成'
     case PROMPT_DRAFT_FIELD.VIDEO_PROMPT:
-      return '可选：输入关键词引导 AI（如：慢推近景、镜面泛起涟漪、衣袂随风扬起…），回车生成'
+      return '可选：输入关键词或 @ 关联素材引导 AI（如：慢推近景、@Picture1 镜面泛起涟漪、衣袂随风扬起…），回车生成'
     default:
       return '可选：输入补充关键词或要求引导 AI，回车生成'
   }

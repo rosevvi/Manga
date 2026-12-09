@@ -15,6 +15,7 @@ import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.domain.CreativeStepInput;
 import com.manga.agent.domain.SystemActor;
 import com.manga.agent.execution.AgentStepResult;
+import com.manga.agent.generation.VideoGenerationMode;
 import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.common.exception.BusinessException;
@@ -23,6 +24,7 @@ import com.manga.entity.CreativeRun;
 import com.manga.entity.CreativeStep;
 import com.manga.entity.MangaProject;
 import com.manga.entity.ProjectAsset;
+import com.manga.entity.StoryboardShot;
 import com.manga.mapper.AssetVisualMapper;
 import com.manga.mapper.AssetVisualReferenceMapper;
 import com.manga.mapper.CreativeArtifactMapper;
@@ -143,6 +145,97 @@ class PromptDraftServiceTests {
                 "Show faint weathered scar on left cheek",
                 "90-degree side profile view",
                 "#FFFFFF");
+    }
+
+    @Test
+    void startVideoPromptEnrichesNotesNeighborShotsFallbackChapterAssetsAndReferences() {
+        long chapterId = 55L;
+        long shotId = 202L;
+        MangaProject project = MangaProject.builder()
+                .id(PROJECT_ID)
+                .name("玄鉴仙族")
+                .description("古风家族修仙")
+                .genre("仙侠")
+                .aspectRatio("16:9")
+                .artStyle("anime_cn")
+                .build();
+
+        StoryboardShot prevShot = new StoryboardShot();
+        prevShot.setId(201L);
+        prevShot.setChapterId(chapterId);
+        prevShot.setShotNumber("SHOT-001");
+        prevShot.setTitle("推门而入");
+        prevShot.setContent("少年推开静室木门");
+
+        StoryboardShot currentShot = new StoryboardShot();
+        currentShot.setId(shotId);
+        currentShot.setChapterId(chapterId);
+        currentShot.setShotNumber("SHOT-002");
+        currentShot.setTitle("铜镜发声");
+        currentShot.setNotes("镜头紧盯镜面微光波动");
+
+        StoryboardShot nextShot = new StoryboardShot();
+        nextShot.setId(203L);
+        nextShot.setChapterId(chapterId);
+        nextShot.setShotNumber("SHOT-003");
+        nextShot.setTitle("惊退半步");
+        nextShot.setContent("少年神色大变，后退半步");
+
+        ProjectAsset mirrorAsset = new ProjectAsset();
+        mirrorAsset.setId(301L);
+        mirrorAsset.setProjectId(PROJECT_ID);
+        mirrorAsset.setAssetKind(ProjectAssetKind.PROP);
+        mirrorAsset.setDisplayName("玄鉴古镜");
+        mirrorAsset.setMaterialDescription("氧化青铜，镜面暗纹");
+
+        ProjectAsset heroAsset = new ProjectAsset();
+        heroAsset.setId(302L);
+        heroAsset.setProjectId(PROJECT_ID);
+        heroAsset.setAssetKind(ProjectAssetKind.CHARACTER);
+        heroAsset.setDisplayName("陆江仙");
+        heroAsset.setCostumeDescription("月白长袍");
+
+        when(revisions.lock(PROJECT_ID, USER_ID)).thenReturn(project);
+        when(runs.findByRequestId(USER_ID, "req-video-ctx")).thenReturn(Optional.empty());
+        when(shots.findByProjectAndId(PROJECT_ID, shotId)).thenReturn(Optional.of(currentShot));
+        when(shots.findAllByProjectId(PROJECT_ID, chapterId)).thenReturn(List.of(prevShot, currentShot, nextShot));
+        when(assets.findChapter(PROJECT_ID, chapterId)).thenReturn(List.of(mirrorAsset, heroAsset));
+        when(assets.findVisuals(any())).thenReturn(List.of());
+        when(admissionProvider.getObject()).thenReturn(admission);
+        when(admission.admit(any(StartCreativeRunCommand.class))).thenReturn(new CreativeRunStartResult(
+                "run-video-ctx", null, PROJECT_ID, CreativeRunStatus.ACTIVE, LocalDateTime.now(), null, null, null));
+
+        var request = new PromptDraftRequest(
+                "req-video-ctx",
+                PromptDraftRequest.Field.VIDEO_PROMPT,
+                chapterId,
+                null,
+                null,
+                shotId,
+                null,
+                new PromptDraftRequest.ShotDraft(
+                        "铜镜发声", "静室", "特写", "慢推", 4,
+                        "他紧盯案上古镜，镜面忽然泛起水波般的白光。",
+                        "「将《太阴吐纳练气诀》与《月华纪要秘旨》交出，我等可以只废去你修为。」",
+                        "低沉嗡鸣", "", 8, "16:9",
+                        null,
+                        VideoGenerationMode.REFERENCE,
+                        List.of(new PromptDraftRequest.VideoReferenceHint("@Picture1", "IMAGE", "陆江仙 · 正面"))),
+                null);
+
+        service.start(PROJECT_ID, USER_ID, request);
+
+        var captor = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
+        verify(admission).admit(captor.capture());
+        String instruction = PromptDraftRuntime.instruction(captor.getValue().instruction(), codec);
+        assertThat(instruction).contains(
+                "镜头紧盯镜面微光波动",
+                "推门而入",
+                "惊退半步",
+                "玄鉴古镜",
+                "陆江仙",
+                "\"recommendedSeconds\":8",
+                "@Picture1 (IMAGE: 陆江仙 · 正面)");
     }
 
     @Test

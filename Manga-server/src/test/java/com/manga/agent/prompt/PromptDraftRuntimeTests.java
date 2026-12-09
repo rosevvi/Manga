@@ -2,10 +2,12 @@ package com.manga.agent.prompt;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.generation.VideoGenerationMode;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.prompt.PromptDraftRequest.Field;
 import com.manga.agent.prompt.PromptDraftRequest.ImageDraft;
 import com.manga.agent.prompt.PromptDraftRequest.ShotDraft;
+import com.manga.agent.prompt.PromptDraftRequest.VideoReferenceHint;
 import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.dto.ProjectAssetContracts;
@@ -282,5 +284,97 @@ class PromptDraftRuntimeTests {
                 .contains("PURE ENGLISH", "1000 characters");
         assertThatThrownBy(() -> PromptDraftRuntime.parseOutput(storedReverse, "{\"value\":\"\"}", codec, "step-translate"))
                 .isInstanceOf(AgentRuntimeException.class);
+    }
+
+    @Test
+    void videoPromptInstructionIncludesNineModulesReferenceModesVerbatimDialogueAndAdvisor() {
+        PromptProjectContext project = PromptProjectContext.builder()
+                .name("玄鉴仙族")
+                .description("家族修仙古风世界观")
+                .genre("仙侠")
+                .aspectRatio("16:9")
+                .artStyle("anime_cn")
+                .artStyleDescription("新国风2D厚涂")
+                .artStyleImagePrompt("Modern 2D Chinese xianxia anime.")
+                .build();
+
+        ShotDraft refShot = new ShotDraft(
+                "梦魇白光", "黑暗空间", "特写", "固定", 4,
+                "无边黑暗中，一道白光刺破黑暗，金色咒文迸发，玻璃碎裂。",
+                "「将《太阴吐纳练气诀》与《月华纪要秘旨》交出，我等可以只废去你修为。」",
+                "玻璃破碎声、咒文嗡鸣",
+                "",
+                8,
+                "16:9",
+                "强调镜面裂痕与冷峻压迫感",
+                VideoGenerationMode.REFERENCE,
+                List.of(
+                        new VideoReferenceHint("@Picture1", "IMAGE", "陆江仙 · 正面"),
+                        new VideoReferenceHint("@Audio1", "AUDIO", "冷峻女声.mp3")));
+
+        PromptDraftContext refContext = PromptDraftContext.builder()
+                .field(Field.VIDEO_PROMPT)
+                .project(project)
+                .references(List.of())
+                .anchorVisuals(List.of())
+                .shot(refShot)
+                .shotAssets(List.of())
+                .previousShot(PromptShotNeighborContext.builder()
+                        .shotNumber("SHOT-000").title("前情入梦").content("少年陷入昏迷").build())
+                .nextShot(PromptShotNeighborContext.builder()
+                        .shotNumber("SHOT-002").title("惊醒").content("白光散去，露出古镜").build())
+                .recommendedSeconds(8)
+                .build();
+
+        String refInstruction = PromptDraftRuntime.instruction(
+                codec.write(PromptDraftSnapshot.generate("fp-video-ref", refContext)), codec);
+        assertThat(refInstruction).contains(
+                "[Visual Style & Tone]",
+                "[Camera & Cinematography]",
+                "[Scene & Environment]",
+                "[Subject & Appearance]",
+                "[Action & Choreography]",
+                "[Expression & Gaze]",
+                "[Lighting & VFX]",
+                "[Audio & SFX]",
+                "[Dialogue & Voice]",
+                "NEVER translate Chinese spoken lines into English",
+                "【画风与质感】【镜头与运镜】【场景与空间】【主体与外观】【秒级动作编排】【神态与微表情】【光影与特效】【环境音与音效】【对白与声线】",
+                "[ACTIVE VIDEO MODE: MULTIMODAL REFERENCES]",
+                "@Picture1 (IMAGE: 陆江仙 · 正面)",
+                "@Audio1 (AUDIO: 冷峻女声.mp3)",
+                "强调镜面裂痕与冷峻压迫感",
+                "前情入梦",
+                "惊醒");
+
+        ShotDraft keyframeShot = new ShotDraft(
+                "镜光流转", "静室", "中景", "慢推", 6, "铜镜泛起涟漪", "", "低频嗡鸣", "", 6, "16:9",
+                null, VideoGenerationMode.KEYFRAME,
+                List.of(
+                        new VideoReferenceHint("@FirstFrame", "FIRST_FRAME", "静室首帧"),
+                        new VideoReferenceHint("@LastFrame", "LAST_FRAME", "铜镜尾帧")));
+        PromptDraftContext kfContext = PromptDraftContext.builder()
+                .field(Field.VIDEO_PROMPT)
+                .project(project)
+                .references(List.of())
+                .anchorVisuals(List.of())
+                .shot(keyframeShot)
+                .shotAssets(List.of())
+                .build();
+        String kfInstruction = PromptDraftRuntime.instruction(
+                codec.write(PromptDraftSnapshot.generate("fp-video-kf", kfContext)), codec);
+        assertThat(kfInstruction).contains(
+                "[ACTIVE VIDEO MODE: KEYFRAME TRANSITION]",
+                "@FirstFrame",
+                "@LastFrame",
+                "@首帧",
+                "@尾帧");
+
+        // 验证时长推荐算法与中英文对白边界
+        assertThat(VideoDurationAdvisor.recommendSeconds(null, 4, "简单静景")).isEqualTo(4);
+        assertThat(VideoDurationAdvisor.recommendSeconds(
+                "「将《太阴吐纳练气诀》与《月华纪要秘旨》交出，我等可以只废去你修为。」", 4, "黑暗中白光闪现"))
+                .isEqualTo(8);
+        assertThat(VideoDurationAdvisor.recommendSeconds("一".repeat(60), 4, "")).isEqualTo(12);
     }
 }

@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Box, ChevronDown, Image as ImageIcon, LoaderCircle, Mountain, Plus, Star, UserRound, UsersRound } from 'lucide-react'
+import { Box, ChevronDown, Image as ImageIcon, LoaderCircle, Mountain, Plus, Sparkles, Star, UserRound, UsersRound, X } from 'lucide-react'
 import { listChapterAssets } from '@/api/projectAssetApi'
+import { getPromptDraft, PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
+import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { CHAPTER_ASSET_CATEGORY } from '@/constants/project'
 import ChapterAssetImage from './ChapterAssetImage'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
 import { OPEN_CREATIVE_TASK } from './creativeTaskEvents'
+import {
+  clearPendingPromptDraft,
+  listPendingPromptDrafts,
+  PENDING_PROMPT_DRAFTS_CHANGED,
+  updatePendingPromptDraftStatus,
+  type PendingPromptDraftEntry,
+} from './pendingPromptDraftStore'
 import {
   chapterAssetView,
   flattenChapterImageGroups,
@@ -18,7 +27,25 @@ import { queryClient, queryKeys } from '@/lib/queryClient'
 import { cn } from '@/lib/utils'
 
 const ASSET_REFRESH_INTERVAL_MS = 3000
+const PROMPT_DRAFT_POLL_INTERVAL_MS = 2500
 const { CHARACTER, SCENE, PROP } = CHAPTER_ASSET_CATEGORY
+
+const VISUAL_KIND_SHORT_LABEL: Record<string, string> = {
+  FRONT: '正面',
+  SIDE: '侧面',
+  BACK: '背面',
+  TURNAROUND: '三视图',
+  EXPRESSIONS: '表情集',
+  STATE: '状态图',
+  CONTEXT: '场景图',
+  SCENE_DESIGN: '场景设定图',
+  PROP_DESIGN: '道具设定图',
+}
+
+export function shortVisualKindLabel(visualKind?: string | null): string {
+  if (!visualKind) return '新图片'
+  return VISUAL_KIND_SHORT_LABEL[visualKind] || visualKind
+}
 
 export const CHAPTER_ASSET_CATEGORIES = Object.freeze([
   { value: CHARACTER, kind: 'CHARACTER', label: '角色', overviewTitle: '主要角色', icon: UsersRound },
@@ -33,6 +60,7 @@ export interface ChapterAssetCatalogState {
   assets: Record<string, ChapterAssetView[]>
   items: ChapterAssetView[]
   asset: ChapterAssetView | undefined
+  pendingPromptDrafts: PendingPromptDraftEntry[]
   select: (value: string, assetId?: number | null) => void
   refresh: () => Promise<void>
   ready: boolean
@@ -62,8 +90,80 @@ export function useChapterAssetCatalog(
   const [chapterAssets, setChapterAssets] = useState<any[] | null>(
     () => queryClient.getQueryData<any[]>(queryKeys.projects.chapterAssets(projectId, chapterId)) ?? null,
   )
+  const [pendingPromptDrafts, setPendingPromptDrafts] = useState<PendingPromptDraftEntry[]>(() =>
+    listPendingPromptDrafts(projectId).filter((entry) => entry.field === PROMPT_DRAFT_FIELD.IMAGE_PROMPT),
+  )
   const [error, setError] = useState('')
   const request = useRef(0)
+
+  const syncPendingPromptDrafts = useCallback(() => {
+    setPendingPromptDrafts(
+      listPendingPromptDrafts(projectId).filter((entry) => entry.field === PROMPT_DRAFT_FIELD.IMAGE_PROMPT),
+    )
+  }, [projectId])
+
+  useEffect(() => {
+    syncPendingPromptDrafts()
+    window.addEventListener(PENDING_PROMPT_DRAFTS_CHANGED, syncPendingPromptDrafts)
+    window.addEventListener('storage', syncPendingPromptDrafts)
+    return () => {
+      window.removeEventListener(PENDING_PROMPT_DRAFTS_CHANGED, syncPendingPromptDrafts)
+      window.removeEventListener('storage', syncPendingPromptDrafts)
+    }
+  }, [syncPendingPromptDrafts])
+
+  const runningPromptDrafts = useMemo(
+    () => pendingPromptDrafts.filter((entry) => entry.status !== 'READY'),
+    [pendingPromptDrafts],
+  )
+  const runningPromptDraftsRef = useRef(runningPromptDrafts)
+  runningPromptDraftsRef.current = runningPromptDrafts
+  const runningPromptSignature = runningPromptDrafts.map((entry) => `${entry.key}:${entry.runId}`).join('|')
+
+  // 后台轮询正在生成的提示词草稿，抽屉关闭后仍能感知完成并切为就绪态
+  useEffect(() => {
+    if (!accessToken || !projectId || !runningPromptSignature) return undefined
+    let disposed = false
+    let timer: number | undefined
+
+    const poll = async () => {
+      const current = runningPromptDraftsRef.current
+      if (!current.length) return
+      await Promise.all(
+        current.map(async (entry) => {
+          try {
+            const draft = await getPromptDraft(accessToken, projectId, entry.runId)
+            if (disposed) return
+            if (draft.status === 'COMPLETED') {
+              updatePendingPromptDraftStatus(entry.key, entry.runId, 'READY')
+            } else if (CREATIVE_TERMINAL_STATUSES.has(draft.status)) {
+              clearPendingPromptDraft(entry.key, entry.runId)
+            }
+          } catch (failure: any) {
+            if (disposed) return
+            const status = failure?.status ?? 0
+            if (status === 400 || status === 403 || status === 404) {
+              clearPendingPromptDraft(entry.key, entry.runId)
+            }
+          }
+        }),
+      )
+      if (!disposed && runningPromptDraftsRef.current.length > 0) {
+        timer = window.setTimeout(() => { void poll() }, PROMPT_DRAFT_POLL_INTERVAL_MS)
+      }
+    }
+
+    timer = window.setTimeout(() => { void poll() }, PROMPT_DRAFT_POLL_INTERVAL_MS)
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+    }
+  }, [accessToken, projectId, runningPromptSignature])
+
+  const runningAssetIds = useMemo(
+    () => new Set(runningPromptDrafts.map((entry) => entry.assetId).filter((id): id is number => id != null)),
+    [runningPromptDrafts],
+  )
 
   const category = CHAPTER_ASSET_CATEGORIES.find((item) => item.value === selection.category)
     ?? CHAPTER_ASSET_CATEGORIES[0]
@@ -74,10 +174,13 @@ export function useChapterAssetCatalog(
         value,
         (chapterAssets || [])
           .filter((item) => item.assetKind === kind)
-          .map((item) => chapterAssetView(item, value)),
+          .map((item) => {
+            const view = chapterAssetView(item, value)
+            return runningAssetIds.has(view.id) ? { ...view, generating: true } : view
+          }),
       ]),
     ) as Record<string, ChapterAssetView[]>,
-    [chapterAssets],
+    [chapterAssets, runningAssetIds],
   )
 
   const items = assets[category.value]
@@ -134,13 +237,14 @@ export function useChapterAssetCatalog(
     return () => { stopped = true; window.clearTimeout(timer) }
   }, [hasPending, refresh])
 
-  return { category, assets, items, asset, select, refresh, ready: chapterAssets !== null, error, setError }
+  return { category, assets, items, asset, pendingPromptDrafts, select, refresh, ready: chapterAssets !== null, error, setError }
 }
 
 interface ChapterAssetCatalogProps {
   catalog: ChapterAssetCatalogState
   onOpen: (group: ChapterImageGroup, image?: ChapterVisualItem) => void
   onAddImage?: (group: ChapterImageGroup) => void
+  onOpenPendingDraft?: (group: ChapterImageGroup, draft: PendingPromptDraftEntry) => void
   children?: ReactNode
 }
 
@@ -149,9 +253,10 @@ export default function ChapterAssetCatalog({
   catalog,
   onOpen,
   onAddImage,
+  onOpenPendingDraft,
   children,
 }: ChapterAssetCatalogProps) {
-  const { category, asset, items, select, ready, error, refresh } = catalog
+  const { category, asset, items, pendingPromptDrafts, select, ready, error, refresh } = catalog
 
   return (
     <div className="space-y-2.5 text-[13px]">
@@ -218,10 +323,13 @@ export default function ChapterAssetCatalog({
           {asset.groups.map((group) => (
             <AssetImageGroup
               key={`${asset.id}-${group.id}`}
+              assetId={asset.id}
               group={group}
               baselineImageId={asset.primaryVisualId}
+              pendingPromptDrafts={pendingPromptDrafts}
               onOpen={onOpen}
               onAdd={onAddImage}
+              onOpenPendingDraft={onOpenPendingDraft}
             />
           ))}
         </div>
@@ -295,22 +403,47 @@ function AssetInformation({
 }
 
 function AssetImageGroup({
+  assetId,
   group,
   baselineImageId,
+  pendingPromptDrafts,
   onOpen,
   onAdd,
+  onOpenPendingDraft,
   nested = false,
 }: {
+  assetId: number
   group: ChapterImageGroup
   baselineImageId?: number | null
+  pendingPromptDrafts: PendingPromptDraftEntry[]
   onOpen: (group: ChapterImageGroup, image?: ChapterVisualItem) => void
   onAdd?: (group: ChapterImageGroup) => void
+  onOpenPendingDraft?: (group: ChapterImageGroup, draft: PendingPromptDraftEntry) => void
   nested?: boolean
 }) {
-  const gallery = group.images.length || onAdd ? (
+  const groupKindSet = useMemo(() => new Set(group.types.map((type) => type.value)), [group.types])
+  const pendingNewDrafts = useMemo(
+    () => pendingPromptDrafts.filter(
+      (entry) => entry.visualId == null
+        && entry.assetId === assetId
+        && Boolean(entry.visualKind && groupKindSet.has(entry.visualKind)),
+    ),
+    [pendingPromptDrafts, assetId, groupKindSet],
+  )
+  const runningVisualIds = useMemo(
+    () => new Set(
+      pendingPromptDrafts
+        .filter((entry) => entry.visualId != null && entry.status !== 'READY')
+        .map((entry) => entry.visualId!),
+    ),
+    [pendingPromptDrafts],
+  )
+
+  const gallery = group.images.length || pendingNewDrafts.length || onAdd ? (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(86px,100%),1fr))] gap-2 pt-2">
       {group.images.map((image) => {
         const isBaseline = baselineImageId === image.id
+        const tileBusy = Boolean(image.busy || runningVisualIds.has(image.id))
         return (
           <button
             key={image.id}
@@ -324,14 +457,14 @@ function AssetImageGroup({
               data-baseline={isBaseline || undefined}
               className={cn(
                 'relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-lg border bg-[#0b0b0d] transition-colors',
-                image.busy
+                tileBusy
                   ? 'border-amber-400/45 bg-amber-500/[0.06] ring-1 ring-amber-400/20'
                   : isBaseline
                     ? 'border-white/60 ring-1 ring-white/25'
                     : 'border-white/[0.09] group-hover/tile:border-white/35',
               )}
             >
-              <ChapterAssetImage preview={image.preview} busy={Boolean(image.busy)} compact />
+              <ChapterAssetImage preview={image.preview} busy={tileBusy} compact />
               {isBaseline && (
                 <span
                   title="基准图"
@@ -342,15 +475,57 @@ function AssetImageGroup({
               )}
             </span>
             <span className="truncate text-[11px] font-medium leading-tight text-zinc-200">{image.label}</span>
-            {image.busy ? (
-              <small className="inline-flex items-center justify-center gap-1 text-[10px] leading-tight text-amber-300">
-                <LoaderCircle size={10} aria-hidden="true" className="shrink-0 animate-spin" />
-                <span>生成中…</span>
-              </small>
-            ) : !image.preview ? (
+            {!tileBusy && !image.preview && (
               <small className="text-[10px] leading-tight text-zinc-500">待生成</small>
-            ) : null}
+            )}
           </button>
+        )
+      })}
+      {pendingNewDrafts.map((draft) => {
+        const ready = draft.status === 'READY'
+        const tileLabel = draft.label?.trim() || shortVisualKindLabel(draft.visualKind)
+        return (
+          <div key={draft.key} className="group/pending relative flex min-w-0 flex-col items-stretch gap-1 text-center">
+            <button
+              type="button"
+              aria-label={ready ? `查看已生成提示词 ${tileLabel}` : `正在生成提示词 ${tileLabel}`}
+              title={ready ? '提示词已生成，点击继续' : '正在生成提示词，点击查看'}
+              aria-haspopup="dialog"
+              onClick={() => (onOpenPendingDraft ? onOpenPendingDraft(group, draft) : onAdd?.(group))}
+              className="flex min-w-0 cursor-pointer flex-col items-stretch gap-1 bg-transparent p-0 text-center transition-opacity hover:opacity-95"
+            >
+              <span
+                className={cn(
+                  'relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-lg border transition-colors',
+                  ready
+                    ? 'border-emerald-400/45 bg-emerald-500/[0.07] ring-1 ring-emerald-400/20'
+                    : 'border-amber-400/45 bg-amber-500/[0.06] ring-1 ring-amber-400/20',
+                )}
+              >
+                {ready ? (
+                  <Sparkles size={17} aria-hidden="true" className="text-emerald-300" />
+                ) : (
+                  <LoaderCircle size={18} aria-hidden="true" className="animate-spin text-amber-300" />
+                )}
+              </span>
+              <span className="truncate text-[11px] font-medium leading-tight text-zinc-200">{tileLabel}</span>
+              {ready && (
+                <small className="text-[10px] leading-tight text-emerald-300/90">提示词就绪</small>
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label={`移除待保存草稿 ${tileLabel}`}
+              title="移除该草稿"
+              onClick={(event) => {
+                event.stopPropagation()
+                clearPendingPromptDraft(draft.key, draft.runId)
+              }}
+              className="absolute right-1 top-1 z-[3] inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded bg-black/70 text-zinc-400 opacity-0 transition-opacity hover:bg-black/90 hover:text-white group-hover/pending:opacity-100"
+            >
+              <X size={10} aria-hidden="true" />
+            </button>
+          </div>
         )
       })}
       {onAdd && (
@@ -397,10 +572,13 @@ function AssetImageGroup({
       {group.sections?.map((section) => (
         <AssetImageGroup
           key={section.id}
+          assetId={assetId}
           group={section}
           baselineImageId={baselineImageId}
+          pendingPromptDrafts={pendingPromptDrafts}
           onOpen={onOpen}
           onAdd={onAdd}
+          onOpenPendingDraft={onOpenPendingDraft}
           nested
         />
       ))}

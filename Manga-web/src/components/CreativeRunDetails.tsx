@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Clock3, Square } from 'lucide-react'
-import { cancelCreativeRun, createConversationRun, createManualRun } from '@/api/creativeRunApi'
+import { RefreshCw, Square } from 'lucide-react'
+import { cancelCreativeRun, createConversationRun, createManualRun, retryCreativeRun } from '@/api/creativeRunApi'
 import { getPromptDraft } from '@/api/promptDraftApi'
 import { CHANGE_SET_KIND, CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { CREATIVE_OPERATION, CREATIVE_TRIGGER } from '@/constants/creative'
-import { AGENT_PROFILE_LABEL, CREATIVE_STEP_STATUS_LABEL } from '@/constants/collaboration'
-import { CHAPTER_EXTRACTION_STARTED, RUN_STATUS_LABEL, creativeTaskName } from './creativeTaskEvents'
+import { isRetryableCreativeRun, resolveRunMediaKind } from './assistantActivitySummary'
+import { CHAPTER_EXTRACTION_STARTED, creativeTaskName } from './creativeTaskEvents'
 import CreativeChangeSetPanel from './CreativeChangeSetPanel'
 import GenerationJobsPanel from './GenerationJobsPanel'
-import CreativeExecutionTimeline, { CreativeTaskEventLog } from './CreativeExecutionTimeline'
+import CreativeExecutionTimeline from './CreativeExecutionTimeline'
 import ConversationTimeline, { ConversationLoading } from './ConversationTimeline'
 import ConversationMarkdown from './ConversationMarkdown'
 import { ConversationAssistantTurn } from './ConversationTurns'
@@ -17,17 +17,17 @@ import useCreativeRunActivity from './useCreativeRunActivity'
 import { imageProposalInstruction, imageRegenerationRequest, regenerationInstruction, shotImageRunRequest } from './changeSetPreview'
 import { taskActionSequences } from './creativeTimeline'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 
 interface ConversationTurnHistoryProps {
   accessToken: string
   runId: string
   answer?: string
   onOpenTask?: (runId: string) => void
+  onRetried?: (run: any) => void
 }
 
 /** 还原当前可见历史轮次的事件和正文，避免加载整段会话时并发拉取所有运行。 */
-export function ConversationTurnHistory({ accessToken, runId, answer, onOpenTask }: ConversationTurnHistoryProps) {
+export function ConversationTurnHistory({ accessToken, runId, answer, onOpenTask, onRetried }: ConversationTurnHistoryProps) {
   const [visible, setVisible] = useState(false)
   const marker = useRef<HTMLElement>(null)
 
@@ -50,7 +50,7 @@ export function ConversationTurnHistory({ accessToken, runId, answer, onOpenTask
   return (
     <ConversationAssistantTurn ref={marker}>
       {visible ? (
-        <RestoredConversationTurn accessToken={accessToken} runId={runId} answer={answer} onOpenTask={onOpenTask} />
+        <RestoredConversationTurn accessToken={accessToken} runId={runId} answer={answer} onOpenTask={onOpenTask} onRetried={onRetried} />
       ) : (
         <ConversationTimeline events={[]} persistedAnswer={answer} historyOnly />
       )}
@@ -58,13 +58,62 @@ export function ConversationTurnHistory({ accessToken, runId, answer, onOpenTask
   )
 }
 
-function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask }: ConversationTurnHistoryProps) {
-  const { run, graph, events, error, refreshRef } = useCreativeRunActivity(accessToken, runId, { historyOnly: true })
+function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask, onRetried }: ConversationTurnHistoryProps) {
+  const { run, graph, events, error, setError, refreshRef } = useCreativeRunActivity(accessToken, runId, { historyOnly: true })
+  const [retrying, setRetrying] = useState(false)
+  const canRetry = Boolean(isRetryableCreativeRun(run) && onRetried)
+
+  const handleRetry = async () => {
+    if (!run || retrying || !onRetried) return
+    setRetrying(true)
+    try {
+      const next = await retryCreativeRun(accessToken, runId)
+      onRetried(next)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setRetrying(false)
+    }
+  }
+
   return (
     <div className="space-y-3">
       <ConversationTimeline events={events} graph={graph} run={run} persistedAnswer={answer} onOpenTask={onOpenTask} historyOnly />
-      <CreativeChangeSetPanel accessToken={accessToken} runId={runId} onOpenTask={onOpenTask} historyOnly />
-      {run?.errorMessage && <p role="alert" className="text-xs text-red-300">{run.errorMessage}</p>}
+      {run?.projectId && (
+        <GenerationJobsPanel
+          accessToken={accessToken}
+          projectId={run.projectId}
+          runId={runId}
+          runErrorMessage={run?.errorMessage}
+        />
+      )}
+      <CreativeChangeSetPanel
+        accessToken={accessToken}
+        runId={runId}
+        onOpenTask={onOpenTask}
+        mediaFailed={Boolean(run?.status === 'FAILED' && resolveRunMediaKind(run?.operationType))}
+        historyOnly
+      />
+      {run?.errorMessage && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300"
+        >
+          <span className="min-w-0 flex-1 break-words leading-relaxed">{run.errorMessage}</span>
+          {canRetry && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={retrying}
+              onClick={() => { void handleRetry() }}
+              className="h-7 shrink-0 border-red-400/30 bg-red-500/15 px-2.5 text-[11px] text-red-100 hover:bg-red-500/25 hover:text-white"
+            >
+              <RefreshCw size={11} className={retrying ? 'animate-spin' : undefined} />
+              <span>{retrying ? '重试中…' : '重试'}</span>
+            </Button>
+          )}
+        </div>
+      )}
       {error && (
         <p role="alert" className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
           <span>{error}</span>
@@ -104,6 +153,7 @@ interface CreativeRunDetailsProps {
   assistantFallback?: string
   originalInstruction?: string
   onRunChanged?: (runId: string) => void
+  onRetried?: (run: any) => void
   onChanged?: (run: any) => void
   onRegenerate?: (prompt: string) => void
   conversationView?: boolean
@@ -112,13 +162,14 @@ interface CreativeRunDetailsProps {
   onOpenTask?: (runId: string) => void
 }
 
-/** 对话与项目任务共用回复、工具结果和业务操作，任务详情同时展示任务状态。 */
+/** 对话与项目任务统一呈现：文字直出文字、图片直出图片、视频直出视频、操作浓缩为紧凑折叠摘要。 */
 export default function CreativeRunDetails({
   accessToken,
   runId,
   assistantFallback,
   originalInstruction,
   onRunChanged,
+  onRetried,
   onChanged,
   onRegenerate,
   conversationView = false,
@@ -127,9 +178,8 @@ export default function CreativeRunDetails({
   onOpenTask,
 }: CreativeRunDetailsProps) {
   const [busy, setBusy] = useState(false)
-  const [clock, setClock] = useState(Date.now())
-  const callbacks = useRef({ onRunChanged, onRegenerate })
-  callbacks.current = { onRunChanged, onRegenerate }
+  const callbacks = useRef({ onRunChanged, onRegenerate, onRetried })
+  callbacks.current = { onRunChanged, onRegenerate, onRetried }
 
   const { run, graph, events, repairs, error, setError, appliedSequence, refreshRef } = useCreativeRunActivity(
     accessToken,
@@ -137,26 +187,35 @@ export default function CreativeRunDetails({
     { onChanged },
   )
   const terminal = CREATIVE_TERMINAL_STATUSES.has(run?.status)
-
-  useEffect(() => {
-    if (conversationView || terminal) return undefined
-    const timer = window.setInterval(() => setClock(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [conversationView, terminal])
-
-  const current = ['RUNNING', 'WAITING_REPAIR_CONFIRMATION', 'WAITING_APPROVAL', 'WAITING_JOB', 'READY', 'WAITING_CHILDREN']
-    .map((status) => graph?.nodes?.find((node: any) => node.status === status))
-    .find(Boolean)
-  const stage = current
-    ? `${current.displayName || (AGENT_PROFILE_LABEL as Record<string, string>)[current.profileId] || '创作步骤'} · ${(CREATIVE_STEP_STATUS_LABEL as Record<string, string>)[current.status]}`
-    : (RUN_STATUS_LABEL as Record<string, string>)[run?.status]
   const chatOutput = conversationView || taskView
+  const runMediaKind = resolveRunMediaKind(run?.operationType)
+  const isDirectMediaTask = Boolean(taskView && runMediaKind)
 
   const stop = async () => {
     setBusy(true)
     try { await cancelCreativeRun(accessToken, runId); await refreshRef.current?.() }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
     finally { setBusy(false) }
+  }
+
+  const retryRun = async () => {
+    if (!run || busy || !isRetryableCreativeRun(run)) return
+    setBusy(true)
+    setError('')
+    try {
+      const next = await retryCreativeRun(accessToken, runId)
+      if (run.operationType === CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS) {
+        window.dispatchEvent(new CustomEvent(CHAPTER_EXTRACTION_STARTED, {
+          detail: { projectId: run.projectId, chapterId: run.targetId },
+        }))
+      }
+      if (callbacks.current.onRetried) callbacks.current.onRetried(next)
+      else callbacks.current.onRunChanged?.(next.runId)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setBusy(false)
+    }
   }
 
   const regenerate = async (proposal?: any) => {
@@ -179,14 +238,14 @@ export default function CreativeRunDetails({
           : run.operationType === CREATIVE_OPERATION.GENERATE_CHAPTER_STORYBOARD
             ? '重新为当前章节生成分镜并自动保存。'
             : proposal?.kind === CHANGE_SET_KIND.VIDEO_GENERATION
-          ? JSON.stringify(proposal.proposed)
-          : proposal?.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed.shotId != null
-            ? imageProposalInstruction(proposal.proposed)
-            : proposal
-              ? regenerationInstruction(proposal)
-              : conversational
-                ? originalInstruction
-                : `重新执行${creativeTaskName(run)}。读取当前目标的最新内容，生成提案并等待审批。`
+              ? JSON.stringify(proposal.proposed)
+              : proposal?.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed.shotId != null
+                ? imageProposalInstruction(proposal.proposed)
+                : proposal
+                  ? regenerationInstruction(proposal)
+                  : conversational
+                    ? originalInstruction
+                    : `重新执行${creativeTaskName(run)}。读取当前目标的最新内容并直接执行。`
       if (!prompt?.trim()) return
       if (conversational && callbacks.current.onRegenerate) { callbacks.current.onRegenerate(prompt); return }
       const request = {
@@ -222,90 +281,101 @@ export default function CreativeRunDetails({
     callbacks.current.onRunChanged?.(next.runId)
   }
 
-  const elapsed = run?.startedAt
-    ? Math.max(0, Math.floor(((run.finishedAt ? new Date(run.finishedAt).getTime() : clock) - new Date(run.startedAt).getTime()) / 1000))
-    : 0
-  const last = events.at(-1)
+  const current = ['RUNNING', 'WAITING_REPAIR_CONFIRMATION', 'WAITING_APPROVAL', 'WAITING_JOB', 'READY', 'WAITING_CHILDREN']
+    .map((status) => graph?.nodes?.find((node: any) => node.status === status))
+    .find(Boolean)
   const { approval, media } = taskActionSequences(events)
-  const finalSummary = taskView && run?.status === 'COMPLETED'
+  const finalSummary = taskView && run?.status === 'COMPLETED' && !isDirectMediaTask
     ? graph?.nodes?.find((node: any) => !node.parentStepId && node.resultSummary)?.resultSummary
     : undefined
-  const canRetry = ['FAILED', 'CANCELLED'].includes(run?.status) && (
-    (run.triggerSource === CREATIVE_TRIGGER.CONVERSATION && originalInstruction?.trim() && callbacks.current.onRegenerate)
-    || (run.triggerSource === CREATIVE_TRIGGER.MANUAL
-      && ['PARSE_SCRIPT', 'GENERATE_SCRIPT_CHAPTER', 'GENERATE_CHAPTER_STORYBOARD', CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS].includes(run.operationType))
+  const canRetry = isRetryableCreativeRun(run)
+  const showInlineStop = !conversationView && !stopInComposer && Boolean(run && !terminal)
+  const showBottomRetry = canRetry && !run?.errorMessage
+
+  const mediaOutput = run?.projectId ? (
+    <GenerationJobsPanel
+      accessToken={accessToken}
+      projectId={run.projectId}
+      runId={runId}
+      wakeSequence={media}
+      waitingForJob={graph?.nodes?.some((node: any) => node.status === 'WAITING_JOB')}
+      pendingMediaKind={!terminal ? runMediaKind : null}
+      runErrorMessage={run?.errorMessage}
+      canRegenerate={terminal}
+      onImageRegenerate={regenerateImage}
+      onAdopted={() => { void refreshRef.current?.() }}
+    />
+  ) : null
+
+  const changeSetSummary = (
+    <CreativeChangeSetPanel
+      accessToken={accessToken}
+      runId={runId}
+      wakeSequence={approval}
+      terminal={terminal}
+      mediaFailed={Boolean(isDirectMediaTask && run?.status === 'FAILED')}
+      onDecided={() => refreshRef.current?.()}
+      onOpenTask={onOpenTask}
+      onRegenerate={terminal ? regenerate : undefined}
+    />
   )
 
   const detail = (
     <section className="task-detail grid min-w-0 gap-3" data-event-sequence={appliedSequence}>
-      {!conversationView && (
-        <header className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#141418] p-3.5">
-          <div className="min-w-0 space-y-1">
-            <h2 className="truncate text-sm font-semibold text-zinc-50">{creativeTaskName(run)}</h2>
-            <p className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge variant={run?.status === 'COMPLETED' ? 'success' : run?.status === 'FAILED' ? 'destructive' : 'secondary'}>
-                {stage || '正在恢复任务…'}
-              </Badge>
-              <span className="inline-flex items-center gap-1 tabular-nums text-zinc-400">
-                <Clock3 size={12} /> {elapsed} 秒
-              </span>
-            </p>
-            <small className="block text-[11px] text-zinc-500">
-              最后活动 {last?.occurredAt?.replace('T', ' ') || '等待执行记录'}
-            </small>
-          </div>
-          <div className="flex items-center gap-2">
-            {!stopInComposer && run && !CREATIVE_TERMINAL_STATUSES.has(run.status) && (
-              <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void stop() }}>
-                <Square size={12} />
-                <span>停止</span>
-              </Button>
-            )}
-            {canRetry && (
-              <Button size="sm" disabled={busy} onClick={() => { void regenerate() }}>
-                重新生成
-              </Button>
-            )}
-          </div>
-        </header>
-      )}
-
       {run?.errorMessage && (
-        <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
-          {!conversationView && run.errorCode && <strong className="mr-2 font-mono">{run.errorCode}</strong>}
-          <span>{run.errorMessage}</span>
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300"
+        >
+          <span className="min-w-0 flex-1 break-words leading-relaxed">{run.errorMessage}</span>
+          {canRetry && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => { void retryRun() }}
+              className="h-7 shrink-0 border-red-400/30 bg-red-500/15 px-2.5 text-[11px] text-red-100 hover:bg-red-500/25 hover:text-white"
+            >
+              <RefreshCw size={11} className={busy ? 'animate-spin' : undefined} />
+              <span>{busy ? '重试中…' : '重试'}</span>
+            </Button>
+          )}
         </div>
       )}
 
-      {chatOutput ? (
-        <ConversationTimeline
-          events={events}
-          graph={graph}
-          run={run}
-          persistedAnswer={assistantFallback || finalSummary}
-          loadingText={taskView ? current?.waitingReason || (!run ? '正在恢复任务…' : undefined) : undefined}
-          onOpenTask={onOpenTask}
-        />
+      {isDirectMediaTask ? (
+        <>
+          {mediaOutput}
+          {changeSetSummary}
+        </>
       ) : (
-        <CreativeExecutionTimeline
-          runId={runId}
-          graph={graph}
-          events={events}
-          run={run}
-          assistantFallback={assistantFallback}
-        />
-      )}
+        <>
+          {chatOutput ? (
+            <ConversationTimeline
+              events={events}
+              graph={graph}
+              run={run}
+              persistedAnswer={assistantFallback || finalSummary}
+              loadingText={taskView ? current?.waitingReason || (!run ? '正在读取…' : undefined) : undefined}
+              onOpenTask={onOpenTask}
+            />
+          ) : (
+            <CreativeExecutionTimeline
+              runId={runId}
+              graph={graph}
+              events={events}
+              run={run}
+              assistantFallback={assistantFallback}
+            />
+          )}
 
-      {taskView && run?.projectId && run.operationType === CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT && run.status === 'COMPLETED' && (
-        <PromptDraftTaskResult accessToken={accessToken} projectId={run.projectId} runId={runId} />
-      )}
+          {taskView && run?.projectId && run.operationType === CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT && run.status === 'COMPLETED' && (
+            <PromptDraftTaskResult accessToken={accessToken} projectId={run.projectId} runId={runId} />
+          )}
 
-      {conversationView && canRetry && (
-        <div>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void regenerate() }}>
-            重试本轮
-          </Button>
-        </div>
+          {mediaOutput}
+          {changeSetSummary}
+        </>
       )}
 
       <CreativeRepairPanel
@@ -315,38 +385,33 @@ export default function CreativeRunDetails({
         onChanged={() => refreshRef.current?.()}
       />
 
-      <CreativeChangeSetPanel
-        accessToken={accessToken}
-        runId={runId}
-        wakeSequence={approval}
-        terminal={terminal}
-        onDecided={() => refreshRef.current?.()}
-        onOpenTask={onOpenTask}
-        onRegenerate={terminal ? regenerate : undefined}
-      />
-
-      {run?.projectId && (
-        <GenerationJobsPanel
-          accessToken={accessToken}
-          projectId={run.projectId}
-          runId={runId}
-          wakeSequence={media}
-          waitingForJob={graph?.nodes?.some((node: any) => node.status === 'WAITING_JOB')}
-          canRegenerate={terminal}
-          onImageRegenerate={regenerateImage}
-          onAdopted={() => { void refreshRef.current?.() }}
-        />
-      )}
-
-      {taskView && events.length > 0 && (
-        <details className="project-task-events rounded-xl border border-white/[0.08] bg-[#121215] p-3 text-xs">
-          <summary className="cursor-pointer font-medium text-zinc-400 hover:text-zinc-200">
-            任务与调度记录
-          </summary>
-          <div className="mt-2.5 border-t border-white/[0.06] pt-2.5">
-            <CreativeTaskEventLog events={events} />
-          </div>
-        </details>
+      {(showInlineStop || showBottomRetry) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {showInlineStop && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => { void stop() }}
+              className="h-7 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 text-[11px] text-zinc-300 hover:bg-white/[0.1] hover:text-white"
+            >
+              <Square size={11} />
+              <span>停止</span>
+            </Button>
+          )}
+          {showBottomRetry && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => { void retryRun() }}
+              className="h-7 px-2.5 text-[11px]"
+            >
+              <RefreshCw size={11} className={busy ? 'animate-spin' : undefined} />
+              <span>{busy ? '重试中…' : (conversationView ? '重试本轮' : '重试')}</span>
+            </Button>
+          )}
+        </div>
       )}
 
       {error && (

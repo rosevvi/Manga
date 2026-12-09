@@ -15,6 +15,7 @@ import {
   validateVideoMediaSelection,
   type VideoMediaSelection,
 } from './videoMediaReferences'
+import type { VideoDurationRecommendation } from './videoPromptHelpers'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -36,6 +37,13 @@ interface ImageGenerationPanelProps {
   unsavedShot?: boolean
   videoSettings?: VideoSettings
   onVideoSettingsChange?: (patch: Partial<VideoSettings>) => void
+  /** 可选受控的视频生成模式与参考素材状态（用于与左侧视频提示词 @ 引用实时联动）。 */
+  videoMedia?: VideoMediaSelection
+  onVideoMediaChange?: (next: VideoMediaSelection) => void
+  /** 可选推荐时长建议（按对白字数与动作密度估算）。 */
+  recommendedDuration?: VideoDurationRecommendation | null
+  /** 选中视频模型变化回调，便于上层同步参考图上限校验。 */
+  onSelectedModelChange?: (model: string | null) => void
 }
 
 /** 镜头生成表单按媒体类型加载用户配置，直接提交用户选定的参数。 */
@@ -50,6 +58,10 @@ export default function ImageGenerationPanel({
   unsavedShot = false,
   videoSettings = DEFAULT_VIDEO_SETTINGS,
   onVideoSettingsChange,
+  videoMedia: controlledVideoMedia,
+  onVideoMediaChange,
+  recommendedDuration,
+  onSelectedModelChange,
 }: ImageGenerationPanelProps) {
   const video = mediaType === 'VIDEO'
   const { seconds, aspectRatio } = videoSettings
@@ -58,11 +70,14 @@ export default function ImageGenerationPanel({
   const [shotId, setShotId] = useState('')
   const [size, setSize] = useState<string>(IMAGE_SIZES[0])
   const [localPrompt, setLocalPrompt] = useState('')
-  const [videoMedia, setVideoMedia] = useState<VideoMediaSelection>(EMPTY_VIDEO_MEDIA_SELECTION)
+  const [localVideoMedia, setLocalVideoMedia] = useState<VideoMediaSelection>(EMPTY_VIDEO_MEDIA_SELECTION)
   const [runId, setRunId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const scope = useRef(0)
+
+  const videoMedia = controlledVideoMedia ?? localVideoMedia
+  const setVideoMedia = onVideoMediaChange ?? setLocalVideoMedia
 
   useEffect(() => {
     const expected = ++scope.current
@@ -82,11 +97,20 @@ export default function ImageGenerationPanel({
   useEffect(() => {
     setShotId(selectedShot ? String(selectedShot.id) : '')
     setLocalPrompt(selectedShot?.content || selectedShot?.title || '')
-    setVideoMedia(EMPTY_VIDEO_MEDIA_SELECTION)
-  }, [selectedShot?.id])
+    if (!controlledVideoMedia) {
+      setLocalVideoMedia(EMPTY_VIDEO_MEDIA_SELECTION)
+    }
+  }, [selectedShot?.id, controlledVideoMedia])
 
   const prompt = promptOverride ?? localPrompt
   const selected = options[Number(optionKey)]
+  const selectedModel = selected?.model ?? null
+
+  useEffect(() => {
+    if (video) {
+      onSelectedModelChange?.(selectedModel)
+    }
+  }, [video, selectedModel, onSelectedModelChange])
   const imageSizes: string[] = selected?.sizes?.length ? selected.sizes : [...IMAGE_SIZES]
   const selectedSize = imageSizes.includes(size) ? size : imageSizes[0]
   const videoMediaValidation = video ? validateVideoMediaSelection(videoMedia, selected?.model) : null
@@ -198,6 +222,30 @@ export default function ImageGenerationPanel({
                 </div>
               </div>
             </div>
+
+            {recommendedDuration && (
+              <div
+                className={
+                  recommendedDuration.exceedsMax
+                    ? 'flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200'
+                    : 'flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-white/[0.07] bg-[#101014] px-2.5 py-1.5 text-[10px] text-zinc-400'
+                }
+              >
+                <span>
+                  建议时长 <strong className="text-zinc-100">{recommendedDuration.seconds} 秒</strong>（{recommendedDuration.reason}）
+                </span>
+                {seconds !== recommendedDuration.seconds && onVideoSettingsChange && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onVideoSettingsChange({ seconds: recommendedDuration.seconds })}
+                    className="cursor-pointer rounded border border-white/[0.16] bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-medium text-white transition-colors hover:bg-white/[0.16] disabled:opacity-40"
+                  >
+                    应用 {recommendedDuration.seconds}s
+                  </button>
+                )}
+              </div>
+            )}
 
             <VideoMediaReferencesField
               accessToken={accessToken}

@@ -59,13 +59,15 @@ public class DirectorProjectTaskService {
         if (task.operationType().requiresLaunchApproval()) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID);
         }
-        boolean autoApproveMedia = task.operationType().runtimeType().isMediaGeneration()
-                && Boolean.TRUE.equals(run.getAutoApplyChanges())
-                && Boolean.TRUE.equals(run.getAutoApproveRiskyChanges());
-        boolean autoApproveStoryboard = task.operationType() == DirectorProjectTask.Operation.GENERATE_CHAPTER_STORYBOARD
-                && Boolean.TRUE.equals(run.getAutoApplyChanges());
+        boolean allowPropose = task.operationType().getPermission().allows(AgentPermissionPolicy.PROPOSE_CHANGES);
+        boolean autoApply = allowPropose && Boolean.TRUE.equals(run.getAutoApplyChanges());
+        boolean autoRisky = autoApply && Boolean.TRUE.equals(run.getAutoApproveRiskyChanges());
+        boolean childAutoApply = task.operationType().runtimeType().isMediaGeneration()
+                ? autoRisky
+                : autoApply;
+        boolean childAutoRisky = childAutoApply && autoRisky;
         return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task,
-                autoApproveMedia || autoApproveStoryboard, autoApproveMedia);
+                childAutoApply, childAutoRisky);
     }
 
     /** 恢复首版工具调用时保留已受理子任务的原幂等标识。 */

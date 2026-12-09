@@ -22,6 +22,7 @@ import ChapterAssetImage from './ChapterAssetImage'
 import ChapterAssetExtractionStatus from './ChapterAssetExtractionStatus'
 import ChapterAssetEditor from './ChapterAssetEditor'
 import { openCreativeTask } from './creativeTaskEvents'
+import type { PendingPromptDraftEntry } from './pendingPromptDraftStore'
 import ScriptAssetDrawer from './ScriptAssetDrawer'
 import {
   flattenChapterImageGroups,
@@ -56,7 +57,14 @@ export default function ScriptChapterWorkspace({
 }: ScriptChapterWorkspaceProps) {
   const { i18n } = useTranslation()
   const locale = i18n.language
-  const [detail, setDetail] = useState<{ assetId: number; groupId: string; imageId?: number } | null>(null)
+  const [detail, setDetail] = useState<{
+    assetId: number
+    groupId: string
+    imageId?: number
+    draftSlotId?: string
+    initialKind?: string
+    initialLabel?: string
+  } | null>(null)
   const [editor, setEditor] = useState<{ category: ChapterAssetCategory; asset?: ChapterAssetView } | null>(null)
   const [modelOptions, setModelOptions] = useState<any[]>([])
   const [modelError, setModelError] = useState('')
@@ -96,7 +104,22 @@ export default function ScriptChapterWorkspace({
 
   const openImage = (group: ChapterImageGroup, image?: ChapterVisualItem) => {
     if (!asset) return
-    setDetail({ assetId: asset.id, groupId: group.id, imageId: image?.id })
+    setDetail(
+      image
+        ? { assetId: asset.id, groupId: group.id, imageId: image.id }
+        : { assetId: asset.id, groupId: group.id, draftSlotId: globalThis.crypto.randomUUID() },
+    )
+  }
+
+  const openPendingDraft = (group: ChapterImageGroup, draft: PendingPromptDraftEntry) => {
+    if (!asset) return
+    setDetail({
+      assetId: asset.id,
+      groupId: group.id,
+      draftSlotId: draft.slotId ?? undefined,
+      initialKind: draft.visualKind ?? undefined,
+      initialLabel: draft.label ?? undefined,
+    })
   }
 
   const saveAsset = async (fields: Record<string, string>) => {
@@ -226,7 +249,12 @@ export default function ScriptChapterWorkspace({
         aria-label="章节资产"
         className={`${hideAssetsOnMobile} min-w-0 rounded-2xl border border-white/[0.08] bg-[#111113] p-3 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain`}
       >
-        <ChapterAssetCatalog catalog={catalog} onOpen={openImage} onAddImage={openImage}>
+        <ChapterAssetCatalog
+          catalog={catalog}
+          onOpen={openImage}
+          onAddImage={openImage}
+          onOpenPendingDraft={openPendingDraft}
+        >
           <div className="flex flex-wrap gap-1.5">
             <Button variant="secondary" size="sm" onClick={() => setEditor({ category })}>
               <Plus size={13} />
@@ -255,10 +283,13 @@ export default function ScriptChapterWorkspace({
 
       {detailAsset && detailGroup && (
         <ScriptAssetDrawer
-          key={detail?.imageId || detailGroup.id}
+          key={detail?.imageId || (detail?.draftSlotId ? `slot:${detail.draftSlotId}` : detailGroup.id)}
           asset={detailAsset}
           group={detailGroup}
           image={detailImage}
+          draftSlotId={detail?.draftSlotId}
+          initialVisualKind={detail?.initialKind}
+          initialLabel={detail?.initialLabel}
           assets={items}
           modelOptions={modelOptions}
           modelError={modelError}

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   applyTranslatedSections,
   findDirtySectionKeys,
+  formatVideoProviderPrompt,
   getVisualPromptSchema,
   parseModularPrompt,
   planPartialChineseSync,
   serializeModularPrompt,
   stripLeadingSectionTag,
+  VIDEO_PROMPT_SCHEMA_KEY,
 } from './visualPromptSections'
 
 const SAMPLE_EN = [
@@ -114,5 +116,57 @@ describe('visualPromptSections', () => {
     )
     expect(merged).toContain('[Hair & Headwear] Silver-white waist-length hair.')
     expect(merged).not.toContain('[Hair & Headwear] [Hair & Headwear]')
+  })
+
+  it('supports 9-module VIDEO_PROMPT parsing, partial sync, and provider compilation', () => {
+    const videoEn = [
+      '[Visual Style & Tone] Modern 2D Chinese xianxia anime, dark moody grading.',
+      '[Camera & Cinematography] Locked-off close-up pushing smoothly from @FirstFrame to @LastFrame.',
+      '[Scene & Environment] Ink-black void filled with shimmering golden seal runes.',
+      '[Subject & Appearance] Character @Picture1 gripping the cracked mirror @Picture2.',
+      '[Action & Choreography] 0-3s runes ignite; 3-8s darkness shatters like mirror glass.',
+      '[Expression & Gaze] Cold narrowed eyes locked forward without blinking.',
+      '[Lighting & VFX] Blinding white fissure light, zero subtitles, zero watermarks.',
+      '[Audio & SFX] Deep arcane hum layered with @Audio1 and shattering glass.',
+      '[Dialogue & Voice] Cold female Mandarin voiceover: "将《太阴吐纳练气诀》交出。"',
+    ].join('\n')
+
+    const videoZh = [
+      '【画风与质感】新国风2D厚涂仙侠动画，暗黑悬疑色调。',
+      '【镜头与运镜】固定特写，由@首帧平滑推入@尾帧。',
+      '【场景与空间】墨黑虚空浮现密密麻麻的金色符文。',
+      '【主体与外观】@图1角色紧握@图2古铜镜。',
+      '【秒级动作编排】0-3秒符文迸发；3-8秒黑暗如镜面碎裂。',
+      '【神态与微表情】眼神冰冷微眯，目光死死锁定前方。',
+      '【光影与特效】刺眼白光撕裂黑暗，无字幕无水印。',
+      '【环境音与音效】低沉符文嗡鸣叠加@音频1与玻璃碎裂声。',
+      '【对白与声线】冰冷古风女声画外音：“将《太阴吐纳练气诀》交出。”',
+    ].join('\n')
+
+    expect(getVisualPromptSchema(VIDEO_PROMPT_SCHEMA_KEY)).toHaveLength(9)
+    const parsedEn = parseModularPrompt(videoEn, VIDEO_PROMPT_SCHEMA_KEY)
+    expect(parsedEn.structured).toBe(true)
+    expect(serializeModularPrompt(parsedEn.values, VIDEO_PROMPT_SCHEMA_KEY, 'EN')).toBe(videoEn)
+
+    const editedZh = videoZh.replace(
+      '【秒级动作编排】0-3秒符文迸发；3-8秒黑暗如镜面碎裂。',
+      '【秒级动作编排】0-2秒白光骤亮；2-8秒漫天金符炸裂并伴随镜面崩塌。',
+    )
+    const plan = planPartialChineseSync(videoEn, videoZh, editedZh, VIDEO_PROMPT_SCHEMA_KEY)
+    expect(plan.canPartialSync).toBe(true)
+    expect(plan.dirtyKeys).toEqual(['action'])
+    expect(plan.toTranslate).toHaveLength(1)
+
+    const compiledEn = formatVideoProviderPrompt(videoEn, 'EN')
+    expect(compiledEn).not.toContain('[Visual Style & Tone]')
+    expect(compiledEn).not.toContain('@Picture1')
+    expect(compiledEn).toContain('from the starting frame to the ending frame.')
+    expect(compiledEn).toContain('Character <Picture 1> gripping the cracked mirror <Picture 2>.')
+    expect(compiledEn).toContain('layered with <Audio 1>')
+    expect(compiledEn).toContain('"将《太阴吐纳练气诀》交出。"')
+
+    const compiledZh = formatVideoProviderPrompt(videoZh, 'ZH')
+    expect(compiledZh).not.toContain('【画风与质感】')
+    expect(compiledZh).toContain('@图1角色紧握@图2古铜镜。')
   })
 })

@@ -431,6 +431,9 @@ public class PromptDraftService {
         String fallbackAspectRatio = StringUtils.hasText(projectContext.aspectRatio())
                 ? projectContext.aspectRatio()
                 : PromptDraftConstants.DEFAULT_VIDEO_ASPECT_RATIO;
+        String notes = working.notes() != null
+                ? working.notes()
+                : (saved == null ? null : saved.getNotes());
         ShotDraft shot = new ShotDraft(
                 working.title(),
                 working.sceneName(),
@@ -442,9 +445,34 @@ public class PromptDraftService {
                 working.soundEffect(),
                 working.videoPrompt(),
                 Objects.requireNonNullElse(working.seconds(), PromptDraftConstants.DEFAULT_VIDEO_SECONDS),
-                Objects.requireNonNullElse(working.aspectRatio(), fallbackAspectRatio));
+                Objects.requireNonNullElse(working.aspectRatio(), fallbackAspectRatio),
+                notes,
+                working.videoMode(),
+                working.videoReferences());
         ProjectScriptChapter chapter = chapter(projectId, chapterId);
         String cue = StringUtils.hasText(shot.sceneName()) ? shot.sceneName() : shot.title();
+        Long neighborChapterId = chapterId != null ? chapterId : (saved == null ? null : saved.getChapterId());
+        PromptShotNeighborContext previousShot = null;
+        PromptShotNeighborContext nextShot = null;
+        if (saved != null) {
+            List<StoryboardShot> chapterShots = shots.findAllByProjectId(projectId, neighborChapterId);
+            if (chapterShots != null) {
+                for (int i = 0; i < chapterShots.size(); i++) {
+                    if (Objects.equals(chapterShots.get(i).getId(), saved.getId())) {
+                        if (i > 0) {
+                            previousShot = toNeighborContext(chapterShots.get(i - 1));
+                        }
+                        if (i + 1 < chapterShots.size()) {
+                            nextShot = toNeighborContext(chapterShots.get(i + 1));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        Integer recommendedSeconds = request.field() == PromptDraftRequest.Field.VIDEO_PROMPT
+                ? VideoDurationAdvisor.recommendSeconds(shot.dialogue(), shot.durationSeconds(), shot.content())
+                : null;
         return PromptDraftContext.builder()
                 .field(request.field())
                 .project(projectContext)
@@ -453,6 +481,9 @@ public class PromptDraftService {
                 .anchorVisuals(List.of())
                 .shot(shot)
                 .shotAssets(relevantAssets(projectId, chapterId, shot))
+                .previousShot(previousShot)
+                .nextShot(nextShot)
+                .recommendedSeconds(recommendedSeconds)
                 .userInstruction(normalizeOptional(request.userInstruction()))
                 .build();
     }
@@ -470,31 +501,68 @@ public class PromptDraftService {
                 shot.getSoundEffect(),
                 shot.getVideoPrompt(),
                 PromptDraftConstants.DEFAULT_VIDEO_SECONDS,
-                PromptDraftConstants.DEFAULT_VIDEO_ASPECT_RATIO);
+                PromptDraftConstants.DEFAULT_VIDEO_ASPECT_RATIO,
+                shot.getNotes(),
+                null,
+                null);
     }
 
-    /** 提取当前镜头涉及的章节资产及其服饰、光照与基准设定图提示词锚点。 */
+    /** 将相邻分镜实体转换为轻量连续性摘要，裁剪长文案以控制上下文体积。 */
+    private static PromptShotNeighborContext toNeighborContext(StoryboardShot shot) {
+        return PromptShotNeighborContext.builder()
+                .shotNumber(shot.getShotNumber())
+                .title(shot.getTitle())
+                .sceneName(shot.getSceneName())
+                .shotType(shot.getShotType())
+                .cameraMovement(shot.getCameraMovement())
+                .durationSeconds(shot.getDurationSeconds())
+                .content(truncateOptional(shot.getContent(), PromptDraftConstants.MAX_NEIGHBOR_TEXT_CHARS))
+                .dialogue(truncateOptional(shot.getDialogue(), PromptDraftConstants.MAX_NEIGHBOR_TEXT_CHARS))
+                .build();
+    }
+
+    /** 提取当前镜头涉及的章节资产及其服饰、光照与基准设定图提示词锚点（优先精确命中，其余章节资产顺位补齐上限）。 */
     private List<PromptShotAssetContext> relevantAssets(long projectId, Long chapterId, ShotDraft shot) {
         if (chapterId == null) {
             return List.of();
         }
-        String description = "%s\n%s\n%s\n%s".formatted(
+        List<ProjectAsset> chapterAssets = assets.findChapter(projectId, chapterId);
+        if (chapterAssets == null || chapterAssets.isEmpty()) {
+            return List.of();
+        }
+        String referenceLabels = shot.videoReferences() == null
+                ? ""
+                : shot.videoReferences().stream()
+                        .map(PromptDraftRequest.VideoReferenceHint::label)
+                        .filter(StringUtils::hasText)
+                        .collect(Collectors.joining("\n"));
+        String description = "%s\n%s\n%s\n%s\n%s\n%s\n%s".formatted(
                 nullToEmpty(shot.title()),
                 nullToEmpty(shot.sceneName()),
                 nullToEmpty(shot.content()),
-                nullToEmpty(shot.dialogue()));
-        List<ProjectAsset> matched = assets.findChapter(projectId, chapterId).stream()
+                nullToEmpty(shot.dialogue()),
+                nullToEmpty(shot.notes()),
+                nullToEmpty(shot.videoPrompt()),
+                referenceLabels);
+        List<ProjectAsset> matched = chapterAssets.stream()
                 .filter(asset -> StringUtils.hasText(asset.getDisplayName()) && description.contains(asset.getDisplayName()))
+                .toList();
+        java.util.Set<Long> matchedIds = matched.stream()
+                .map(ProjectAsset::getId)
+                .collect(Collectors.toSet());
+        List<ProjectAsset> selected = java.util.stream.Stream.concat(
+                        matched.stream(),
+                        chapterAssets.stream().filter(asset -> !matchedIds.contains(asset.getId())))
                 .limit(PromptDraftConstants.MAX_SHOT_ASSETS)
                 .toList();
-        if (matched.isEmpty()) {
+        if (selected.isEmpty()) {
             return List.of();
         }
         Map<Long, List<AssetVisual>> visualsByAssetId = assets.findVisuals(
-                        matched.stream().map(ProjectAsset::getId).toList())
+                        selected.stream().map(ProjectAsset::getId).toList())
                 .stream()
                 .collect(Collectors.groupingBy(AssetVisual::getProjectAssetId));
-        return matched.stream()
+        return selected.stream()
                 .map(asset -> PromptShotAssetContext.builder()
                         .kind(asset.getAssetKind())
                         .name(asset.getDisplayName())
@@ -551,6 +619,15 @@ public class PromptDraftService {
     /** 规范化可选文本并去除首尾空白。 */
     private static String normalizeOptional(String value) {
         return StringUtils.hasText(value) ? value.strip() : null;
+    }
+
+    /** 截断可选摘要文本，保留紧凑上下文。 */
+    private static String truncateOptional(String value, int maxChars) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        String stripped = value.strip();
+        return stripped.length() <= maxChars ? stripped : stripped.substring(0, maxChars).strip() + "…";
     }
 
     /** 空字符串安全兜底。 */

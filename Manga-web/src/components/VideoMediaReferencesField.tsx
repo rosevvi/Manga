@@ -742,7 +742,7 @@ export default function VideoMediaReferencesField({
             )}
 
             <p className="text-[10px] text-zinc-500">
-              在提示词中可用 <code className="text-zinc-300">{'<Picture 1>'}</code>、<code className="text-zinc-300">{'<Picture 2>'}</code> 指代对应顺序的参考图。
+              在提示词中输入 <code className="text-zinc-300">@</code> 可快速关联（如 <code className="text-zinc-300">@Picture1</code> / <code className="text-zinc-300">@图1</code>），提交时自动编译为 <code className="text-zinc-300">{'<Picture 1>'}</code>。
             </p>
           </div>
 
@@ -860,7 +860,7 @@ export default function VideoMediaReferencesField({
             )}
 
             <p className="text-[10px] text-zinc-500">
-              支持 MP3/WAV/M4A/AAC/OGG（≤15MB），提示词中可用 <code className="text-zinc-300">{'<Audio 1>'}</code> 指代。
+              支持 MP3/WAV/M4A/AAC/OGG（≤15MB），提示词中可输入 <code className="text-zinc-300">@Audio1</code> / <code className="text-zinc-300">@音频1</code>，提交时自动编译为 <code className="text-zinc-300">{'<Audio 1>'}</code>。
             </p>
           </div>
         </div>

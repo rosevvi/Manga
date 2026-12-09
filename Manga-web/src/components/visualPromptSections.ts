@@ -125,7 +125,99 @@ const WHITE_STUDIO_SPEC: VisualPromptSectionSpec = {
   aliases: ['Background & Lighting Lock', '背景与布光', '白底与布光'],
 }
 
-/** 全部 9 类 AssetVisualKind 对应的分模块定义（顺序即生图最佳权重顺序）。 */
+export const VIDEO_PROMPT_SCHEMA_KEY = 'VIDEO_PROMPT'
+
+const VIDEO_STYLE_SPEC: VisualPromptSectionSpec = {
+  key: 'style',
+  enTag: 'Visual Style & Tone',
+  zhTag: '画风与质感',
+  group: 'creative',
+  placeholder: '项目画风、厚涂/线稿质感、电影级调色基调与画面比例质感',
+  rows: 2,
+  aliases: ['Art Style', '画风与基调', '画风与渲染'],
+}
+
+const VIDEO_CAMERA_SPEC: VisualPromptSectionSpec = {
+  key: 'camera',
+  enTag: 'Camera & Cinematography',
+  zhTag: '镜头与运镜',
+  group: 'creative',
+  placeholder: '景别（特写/近景/中景/远景）、机位角度、景深焦段与连贯运镜轨迹（慢推、横移、环绕、固定等）',
+  rows: 2,
+  aliases: ['Camera & Movement', 'Cinematography', '运镜与镜头', '摄影与运镜'],
+}
+
+const VIDEO_SCENE_SPEC: VisualPromptSectionSpec = {
+  key: 'scene',
+  enTag: 'Scene & Environment',
+  zhTag: '场景与空间',
+  group: 'creative',
+  placeholder: '前中后景层次、建筑与地形纹理、天气雾气、道具陈设与环境动态（飘雪、微风、浮尘等），支持 @ 关联参考图',
+  rows: 3,
+  aliases: ['场景与环境', 'Environment & Props'],
+}
+
+const VIDEO_SUBJECT_SPEC: VisualPromptSectionSpec = {
+  key: 'subject',
+  enTag: 'Subject & Appearance',
+  zhTag: '主体与外观',
+  group: 'creative',
+  placeholder: '出场角色、真身器物或核心视觉主体的五官发型、分层服饰材质与站位关系，输入 @ 可关联 @Picture1 / @FirstFrame 或章节资产',
+  rows: 3,
+  aliases: ['Subject & Character', '角色与外观', '主体与角色'],
+}
+
+const VIDEO_ACTION_SPEC: VisualPromptSectionSpec = {
+  key: 'action',
+  enTag: 'Action & Choreography',
+  zhTag: '秒级动作编排',
+  group: 'creative',
+  placeholder: '按时间分段编排可见物理动作（如 0-2s / 2-5s / 5-8s）：重心转换、手部交互、衣袂发丝惯性与首尾帧过渡动作',
+  rows: 4,
+  aliases: ['Motion & Choreography', '动作编排', '动作与节奏'],
+}
+
+const VIDEO_EXPRESSION_SPEC: VisualPromptSectionSpec = {
+  key: 'expression',
+  enTag: 'Expression & Gaze',
+  zhTag: '神态与微表情',
+  group: 'creative',
+  placeholder: '眉眼细微变化、瞳孔聚焦、视线转移、咬颌/口型微动与情绪递进（非人形器物可描述微光脉动或表面涟漪）',
+  rows: 2,
+  aliases: ['Facial Expression & Gaze', '微表情与视线', '表情与神态'],
+}
+
+const VIDEO_VFX_SPEC: VisualPromptSectionSpec = {
+  key: 'vfx',
+  enTag: 'Lighting & VFX',
+  zhTag: '光影与特效',
+  group: 'creative',
+  placeholder: '主光/轮廓光方向、冷暖对比、光斑粒子、灵力符文、碎裂折射等特效细节，并强调无字幕、无水印、无文字',
+  rows: 3,
+  aliases: ['Lighting, Color & VFX', 'VFX & Lighting', '特效与光影', '光照与特效'],
+}
+
+const VIDEO_AUDIO_SPEC: VisualPromptSectionSpec = {
+  key: 'audio',
+  enTag: 'Audio & SFX',
+  zhTag: '环境音与音效',
+  group: 'creative',
+  placeholder: '环境底噪与按时间触发的关键音效/拟音（如雨声、符文嗡鸣、玻璃碎裂），输入 @ 可关联 @Audio1 参考音频',
+  rows: 2,
+  aliases: ['Sound & SFX', '声音与音效', '音效与氛围'],
+}
+
+const VIDEO_DIALOGUE_SPEC: VisualPromptSectionSpec = {
+  key: 'dialogue',
+  enTag: 'Dialogue & Voice',
+  zhTag: '对白与声线',
+  group: 'creative',
+  placeholder: '说话者（口型同步/画外音）、声线音色、情绪语速，并用双引号原样保留中文台词；无对白请写 No spoken dialogue.',
+  rows: 2,
+  aliases: ['Dialogue & Lip-Sync', '对白与口型', '台词与声线'],
+}
+
+/** 全部 9 类 AssetVisualKind 与 9 模块视频提示词对应的分模块定义（顺序即模型最佳权重顺序）。 */
 const VISUAL_SCHEMAS: Readonly<Record<string, VisualPromptSectionSpec[]>> = Object.freeze({
   FRONT: [
     CHARACTER_BASE_SPEC_FRAMING,
@@ -368,6 +460,17 @@ const VISUAL_SCHEMAS: Readonly<Record<string, VisualPromptSectionSpec[]>> = Obje
     },
     WHITE_STUDIO_SPEC,
   ],
+  [VIDEO_PROMPT_SCHEMA_KEY]: [
+    VIDEO_STYLE_SPEC,
+    VIDEO_CAMERA_SPEC,
+    VIDEO_SCENE_SPEC,
+    VIDEO_SUBJECT_SPEC,
+    VIDEO_ACTION_SPEC,
+    VIDEO_EXPRESSION_SPEC,
+    VIDEO_VFX_SPEC,
+    VIDEO_AUDIO_SPEC,
+    VIDEO_DIALOGUE_SPEC,
+  ],
 })
 
 const SECTION_LINE_REGEX = /^\s*(?:\[([A-Za-z][A-Za-z0-9 &/\-]{1,40})\]|【([^】\r\n]{1,24})】)\s*[:：-]?\s*(.*)$/
@@ -539,4 +642,50 @@ export function applyTranslatedSections(
     merged[key] = stripLeadingSectionTag(translatedByKey[key] ?? '')
   }
   return serializeModularPrompt(merged, visualKind, 'EN')
+}
+
+const VIDEO_PICTURE_MENTION_RE = /(?<![A-Za-z0-9_.])@(?:picture\s*([1-9]\d*)|图\s*([1-9]\d*))(?![A-Za-z0-9_])/gi
+const VIDEO_AUDIO_MENTION_RE = /(?<![A-Za-z0-9_.])@(?:audio\s*([1-9]\d*)|音频\s*([1-9]\d*))(?![A-Za-z0-9_])/gi
+const VIDEO_FIRST_FRAME_MENTION_RE = /(?<![A-Za-z0-9_.])@(?:first[-_\s]?frame(?![A-Za-z0-9_])|首帧)/gi
+const VIDEO_LAST_FRAME_MENTION_RE = /(?<![A-Za-z0-9_.])@(?:last[-_\s]?frame(?![A-Za-z0-9_])|尾帧)/gi
+
+/**
+ * 将分模块视频提示词编译为最终送给下游视频模型（Agnes）的完整连贯提示词预览（与后端 VisualPromptFormatter.toVideoProviderPrompt 严格一致）：
+ * - 剥离规范的 [Section] / 【模块】 行首标签；
+ * - 英文视图下将 @PictureN / @图N 转为 <Picture N>，@AudioN / @音频N 转为 <Audio N>，
+ *   @FirstFrame / @首帧 转为 the starting frame，@LastFrame / @尾帧 转为 the ending frame。
+ */
+export function formatVideoProviderPrompt(
+  rawPrompt: string | null | undefined,
+  lang: PromptLanguage = 'EN',
+): string {
+  const raw = (rawPrompt ?? '').trim()
+  if (!raw) return ''
+
+  const parsed = parseModularPrompt(raw, VIDEO_PROMPT_SCHEMA_KEY)
+  let flattened = raw
+  if (parsed.structured) {
+    const schema = getVisualPromptSchema(VIDEO_PROMPT_SCHEMA_KEY)
+    const segments: string[] = []
+    for (const spec of schema) {
+      const body = (parsed.values[spec.key] ?? '').replace(/\s*\r?\n\s*/g, ' ').trim()
+      if (body) segments.push(body)
+    }
+    for (const extra of parsed.extras) {
+      const body = extra.value.replace(/\s*\r?\n\s*/g, ' ').trim()
+      if (body) segments.push(body)
+    }
+    flattened = segments.join(' ').trim()
+  }
+
+  if (lang === 'ZH') {
+    return flattened
+  }
+
+  return flattened
+    .replace(VIDEO_PICTURE_MENTION_RE, (_, enIdx, zhIdx) => `<Picture ${enIdx || zhIdx}>`)
+    .replace(VIDEO_AUDIO_MENTION_RE, (_, enIdx, zhIdx) => `<Audio ${enIdx || zhIdx}>`)
+    .replace(VIDEO_FIRST_FRAME_MENTION_RE, 'the starting frame')
+    .replace(VIDEO_LAST_FRAME_MENTION_RE, 'the ending frame')
+    .trim()
 }

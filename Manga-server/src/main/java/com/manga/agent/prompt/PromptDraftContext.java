@@ -1,5 +1,6 @@
 package com.manga.agent.prompt;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.manga.agent.prompt.PromptDraftRequest.Field;
 import com.manga.agent.prompt.PromptDraftRequest.ImageDraft;
 import com.manga.agent.prompt.PromptDraftRequest.ShotDraft;
@@ -8,7 +9,7 @@ import lombok.Builder;
 import java.util.List;
 
 /**
- * 提示词起草模式使用的可信聚合上下文，涵盖项目画风、章节摘录、资产设定、参考图锚点与分镜表单。
+ * 提示词起草模式使用的可信聚合上下文，涵盖项目画风、章节摘录、资产设定、参考图锚点、相邻镜头与分镜表单。
  */
 @Builder
 public record PromptDraftContext(
@@ -30,6 +31,15 @@ public record PromptDraftContext(
         ShotDraft shot,
         /** 镜头匹配到的章节关联资产视觉摘要。 */
         List<PromptShotAssetContext> shotAssets,
+        /** 上一个分镜镜头的轻量级连续性摘要（仅镜头字段有值）。 */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        PromptShotNeighborContext previousShot,
+        /** 下一个分镜镜头的轻量级连续性摘要（仅镜头字段有值）。 */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        PromptShotNeighborContext nextShot,
+        /** 根据对白与动作密度估算的推荐视频时长（秒，4–12）。 */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Integer recommendedSeconds,
         /** 用户或主助手附加的即时微调说明。 */
         String userInstruction
 ) {

@@ -4,13 +4,18 @@ import com.fasterxml.jackson.core.io.JsonEOFException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.domain.CreativeErrorCode;
+import com.manga.agent.generation.VideoGenerationMode;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.prompt.PromptDraftRequest.Field;
+import com.manga.agent.prompt.PromptDraftRequest.ShotDraft;
+import com.manga.agent.prompt.PromptDraftRequest.VideoReferenceHint;
 import com.manga.common.enums.AssetVisualKind;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 将已验证的创作上下文或翻译请求编译为提示词设计师指令，并严格校验模型输出的结构化单字段结果。
@@ -41,27 +46,39 @@ public final class PromptDraftRuntime {
     private static final String SHOT_SOUND_EFFECT_RULE =
             "整理与本镜头动作对应的环境声和音效（中文），必要时标明发生顺序；如果镜头无需音效，返回空字符串。";
 
-    /** 镜头视频纯英文提示词生成规则。 */
+    /** 镜头视频 9 模块电影级英文提示词生成规则（保留原语言引用对白，支持首尾帧与多模态 @ 引用）。 */
     private static final String VIDEO_PROMPT_RULE = """
-            视频模型只会收到你写的这一段文字。Output the final video prompt in PURE ENGLISH (NO markdown headings, NO bullet lists, NO field labels).
-            Integrate the shot's cinematography (shot type, camera angle, smooth camera movement choreography), matched character appearances/costumes and scene visuals from shotAssets, project art style, timed visible physical actions achievable within the specified seconds and aspectRatio, ambient sound/SFX cues in chronological order, and spoken dialogue (if dialogue exists, specify speaker tone/lip-sync and keep the exact spoken line cleanly quoted).
-            Prioritize explicit edits in the current shot form, keep no-dialogue or no-SFX settings when absent, and avoid referencing external form fields or adding meta commentary.
+            [TARGET ARTIFACT: Production-Grade 9-Module Cinematic Video Prompt]
+            The downstream video model ONLY sees your compiled prompt — make every module richly detailed, concrete, camera-visible, and physically coherent rather than brief or generic.
+            Format "value" as these 9 single-line modular sections in exact order, each starting with its exact [Section] tag followed by a single space and dense cinematic prose (NO markdown headings, NO bullet lists, NO extra blank lines inside a section):
+            [Visual Style & Tone] Apply the full project art style (artStyleImagePrompt and artStyleDescription), rendering texture, film color grading, contrast mood, and target aspectRatio framing aesthetic.
+            [Camera & Cinematography] Specify exact shot size (e.g., extreme close-up, medium close-up, medium shot, wide shot), lens/depth-of-field feel, camera angle, and smooth camera trajectory across the full shot duration (e.g., locked-off, slow push-in, tracking pan, subtle orbit, crane pull-back), matching previousShot/nextShot visual continuity when provided.
+            [Scene & Environment] Paint rich foreground, midground, and background spatial layers from matched scene assets, shot content, and notes: architectural structures, terrain, weathered textures, weather/atmospheric haze, practical props, and environmental motion (drifting mist, swaying cloth/foliage, dust motes). Strip any blank studio backdrop or static turnaround/A-pose wording inherited from reference sheets — always place subjects naturally inside the live story environment.
+            [Subject & Appearance] Lock every visible character, creature, non-human manifestation, or hero prop from shotAssets (facial features, hair, layered garments, fabrics, accessories, colors, surface wear/materials) and clearly establish screen position and spatial depth. If the shot is an empty/abstract/VFX scene with no visible character, describe the focal visual entity (e.g., glowing runes, dark void, ancient bronze mirror) in concrete physical detail.
+            [Action & Choreography] Choreograph concrete, camera-visible physical beats in chronological timestamp spans matching shot.seconds (e.g., 0-2s, 2-5s, 5-8s): body weight transfer, posture shifts, hand/object interactions, cloth/hair secondary physics, and pacing achievable naturally within shot.seconds. Honor shot.notes and maintain seamless entry/exit flow with previousShot and nextShot.
+            [Expression & Gaze] Detail nuanced micro-expressions (brow tension, eyelid movement, pupil focus, jaw set, lip parting/speech motion), eye-line direction, and emotional transition across the clip; for non-human objects or pure atmospheric shots, describe expressive visual cues such as eerie surface ripples, pulsing light cadence, or trembling tension.
+            [Lighting & VFX] Specify key/rim/fill light directions, light sources, color temperature contrast, moving shadows, volumetric rays, particles, weather effects, supernatural/arcane energy, reflections, or shatter/distortion effects with concrete physical behavior. Enforce strict visual purity: zero subtitles, zero on-screen text/captions, zero comic panels, zero UI/watermarks.
+            [Audio & SFX] Describe the layered ambient soundscape plus chronological foley and sound effects synchronized tightly with visual beats (reflecting shot.soundEffect; if no sound effects are appropriate, describe subtle natural room/environment ambience or silence).
+            [Dialogue & Voice] If shot.dialogue is present, specify who speaks (on-screen lip-sync or off-screen voiceover), voice timbre, emotional delivery, speaking pace, and spoken language (e.g., Mandarin Chinese), and KEEP THE EXACT SPOKEN DIALOGUE VERBATIM IN ITS ORIGINAL LANGUAGE inside double quotes (NEVER translate Chinese spoken lines into English). If shot.dialogue is empty, write "No spoken dialogue."
+            Prioritize explicit edits in the current shot form and director notes; never mention form field names or meta commentary.
             """;
 
     /** 英文转中文（阅读与审校预览）翻译指令，支持整篇分模块保真互译与单模块片段局部互译。 */
     private static final String TRANSLATE_EN_TO_ZH_RULE = """
             You are translating an AI image/video generation prompt (or a single modular prompt section) from English into clear, accurate Simplified Chinese so the creator can inspect and refine every visual detail.
-            - Preserve EVERY concrete detail faithfully: shot/sheet mode, orthographic angle, pure white background (#FFFFFF), studio lighting, anatomy/facial details, hairstyle, layered costume pieces, fabric/material textures, color proportions, spatial depth, camera movement, and negative exclusions.
+            - Preserve EVERY concrete detail faithfully: shot/sheet mode, orthographic angle, pure white background (#FFFFFF), studio lighting, anatomy/facial details, hairstyle, layered costume pieces, fabric/material textures, color proportions, spatial depth, camera movement, timed action beats, micro-expressions, VFX, audio cues, and negative exclusions.
             - Modular line fidelity: if sourceText contains multiple lines prefixed with [English Section] tags, preserve the EXACT same line order and count, translating each line prefix into its matching Chinese bracket tag 【中文模块名】 followed immediately by the translated section content (do NOT merge lines or drop sections). If sourceText is a single snippet WITHOUT any [Section] tag prefix, translate ONLY that snippet cleanly without inventing section tags.
-            - Use crisp, natural Chinese visual-design terminology (e.g., 正交三视图、纯白无影底 #FFFFFF、棚拍平光、工笔线稿、赛璐璐厚涂、空镜无人).
+            - Reference token & dialogue fidelity: map @PictureN to @图N, @AudioN to @音频N, @FirstFrame to @首帧, @LastFrame to @尾帧; preserve <Picture N> / <Audio N> tags and any verbatim quoted Chinese dialogue intact.
+            - Use crisp, natural Chinese visual-design and cinematography terminology (e.g., 正交三视图、纯白无影底 #FFFFFF、棚拍平光、工笔线稿、赛璐璐厚涂、空镜无人、慢推近景、浅景深).
             - Output ONLY the translated Chinese text inside {"value":"..."} with no explanations, no prefixes, and no Markdown.
             """;
 
     /** 中文转英文（回译为主提示词）翻译指令，支持整篇分模块保真回译与单模块片段局部回译。 */
     private static final String TRANSLATE_ZH_TO_EN_RULE = """
             You are translating a creator's Chinese prompt edits (or a single modular prompt section) back into a production-ready PURE ENGLISH AI image/video generation prompt.
-            - Preserve ALL visual requirements, edits, and technical sheet specifications with industrial prompt-engineering precision (e.g., "pure solid seamless white background (#FFFFFF)", "0-degree orthographic front view", "flat even shadowless studio lighting", "strictly empty scene with zero people").
+            - Preserve ALL visual requirements, edits, timed choreography beats, micro-expressions, lighting/VFX, audio cues, and technical sheet specifications with industrial prompt-engineering precision (e.g., "pure solid seamless white background (#FFFFFF)", "0-degree orthographic front view", "flat even shadowless studio lighting", "strictly empty scene with zero people").
             - Modular line fidelity: if sourceText contains multiple lines prefixed with 【中文模块名】 tags, preserve the EXACT same line order and count, translating each line prefix back into its matching English bracket tag [English Section] followed immediately by a space and the translated content (do NOT merge lines or drop sections). If sourceText is a single snippet WITHOUT any 【模块】 tag prefix, output ONLY the pure English prose for that snippet without inventing section tags.
+            - Reference token & dialogue fidelity: map @图N back to @PictureN, @音频N back to @AudioN, @首帧 back to @FirstFrame, @尾帧 back to @LastFrame; preserve <Picture N> / <Audio N> tags verbatim. For VIDEO_PROMPT, KEEP verbatim quoted Chinese dialogue inside quotes in original Chinese so the video model speaks the exact Chinese line!
             - Translate literary/abstract Chinese phrases into objective, camera-visible English visual descriptions without adding conflicting details.
             - Output ONLY pure English inside {"value":"..."} with no Chinese characters (except verbatim quoted dialogue in VIDEO_PROMPT if explicitly present), no explanations, and no Markdown.
             """;
@@ -147,13 +164,19 @@ public final class PromptDraftRuntime {
         Field field = context.field();
         String taskRule = generationTaskRule(context);
         boolean bilingualEnglish = field.getDefaultLanguage().isEnglish();
-        String languageRule = bilingualEnglish
-                ? (field == Field.IMAGE_PROMPT
-                    ? "Output Language Requirement: \"value\" MUST be written in PURE ENGLISH following the exact single-line [Section] modular structure above (zero Chinese characters). ALSO include \"%s\" containing an accurate, natural Simplified Chinese translation mirroring the EXACT same modular line order using the matching 【中文模块名】 prefixes so the creator can edit any module immediately without an extra translation call."
-                            .formatted(PromptDraftConstants.JSON_ZH_FIELD)
-                    : "Output Language Requirement: \"value\" MUST be written in PURE ENGLISH (convert any Chinese names, descriptions, chapter excerpts, or user instructions into objective, camera-visible English visual descriptions with zero Chinese characters). ALSO include \"%s\" containing an accurate, natural Simplified Chinese translation of \"value\" so the creator can inspect it immediately without an extra translation call."
-                            .formatted(PromptDraftConstants.JSON_ZH_FIELD))
-                : "输出语言要求：value 必须使用自然、简洁的中文。";
+        String languageRule;
+        if (!bilingualEnglish) {
+            languageRule = "输出语言要求：value 必须使用自然、简洁的中文。";
+        } else if (field == Field.IMAGE_PROMPT) {
+            languageRule = "Output Language Requirement: \"value\" MUST be written in PURE ENGLISH following the exact single-line [Section] modular structure above (zero Chinese characters). ALSO include \"%s\" containing an accurate, natural Simplified Chinese translation mirroring the EXACT same modular line order using the matching 【中文模块名】 prefixes so the creator can edit any module immediately without an extra translation call."
+                    .formatted(PromptDraftConstants.JSON_ZH_FIELD);
+        } else if (field == Field.VIDEO_PROMPT) {
+            languageRule = "Output Language Requirement: \"value\" MUST be written in PURE ENGLISH following the exact 9 single-line [Section] modular structure above (EXCEPT verbatim quoted spoken dialogue inside [Dialogue & Voice], which MUST stay in its exact original spoken language such as Chinese). ALSO include \"%s\" containing a faithful, vivid Simplified Chinese translation mirroring the EXACT same 9 modular lines using the matching 【中文模块名】 prefixes (【画风与质感】【镜头与运镜】【场景与空间】【主体与外观】【秒级动作编排】【神态与微表情】【光影与特效】【环境音与音效】【对白与声线】) and matching @图N/@音频N/@首帧/@尾帧 tokens."
+                    .formatted(PromptDraftConstants.JSON_ZH_FIELD);
+        } else {
+            languageRule = "Output Language Requirement: \"value\" MUST be written in PURE ENGLISH (convert any Chinese names, descriptions, chapter excerpts, or user instructions into objective, camera-visible English visual descriptions with zero Chinese characters). ALSO include \"%s\" containing an accurate, natural Simplified Chinese translation of \"value\" so the creator can inspect it immediately without an extra translation call."
+                    .formatted(PromptDraftConstants.JSON_ZH_FIELD);
+        }
         String formatRule = bilingualEnglish
                 ? "Return ONLY a single JSON object in the exact format {\"%s\":\"pure English prompt\",\"%s\":\"faithful Simplified Chinese translation\"} with no Markdown fences, no commentary, and no extra keys."
                         .formatted(PromptDraftConstants.JSON_VALUE_FIELD, PromptDraftConstants.JSON_ZH_FIELD)
@@ -204,6 +227,9 @@ public final class PromptDraftRuntime {
 
     /** 按目标视觉模板白名单明确非人形可省略模块，并强制中英文保持完全一致的模块标签与行序。 */
     private static String buildModularOverrideGuidance(PromptDraftContext context) {
+        if (context.field() == Field.VIDEO_PROMPT) {
+            return " Keep all 9 modular video sections defined by the target template in their exact order, and ensure both \"value\" and \"zh\" contain matching [English Section] and 【中文模块名】 tags in the exact same order.";
+        }
         if (context.field() != Field.IMAGE_PROMPT) {
             return "";
         }
@@ -251,8 +277,45 @@ public final class PromptDraftRuntime {
             case SHOT_CONTENT -> SHOT_CONTENT_RULE;
             case SHOT_DIALOGUE -> SHOT_DIALOGUE_RULE;
             case SHOT_SOUND_EFFECT -> SHOT_SOUND_EFFECT_RULE;
-            case VIDEO_PROMPT -> VIDEO_PROMPT_RULE;
+            case VIDEO_PROMPT -> buildVideoPromptRule(context);
         };
+    }
+
+    /** 结合当前视频生成模式（文生 / 首尾帧 / 参考素材）与已绑定 @ 引用素材动态拼装视频提示词专项规则。 */
+    private static String buildVideoPromptRule(PromptDraftContext context) {
+        ShotDraft shot = context.shot();
+        if (shot == null) {
+            return VIDEO_PROMPT_RULE;
+        }
+        StringBuilder rule = new StringBuilder(VIDEO_PROMPT_RULE);
+        VideoGenerationMode mode = shot.videoMode();
+        List<VideoReferenceHint> refs = shot.videoReferences() == null ? List.of() : shot.videoReferences();
+        if (mode == VideoGenerationMode.KEYFRAME) {
+            String summary = formatVideoReferenceSummary(refs);
+            rule.append("""
+                    [ACTIVE VIDEO MODE: KEYFRAME TRANSITION]
+                    This clip is conditioned on keyframe image(s)%s. Anchor the opening visual state to @FirstFrame (when provided) and smoothly resolve into @LastFrame (when provided). Focus heavily on physically plausible intermediate motion, camera path, micro-expression evolution, and lighting/VFX progression without contradicting the keyframe subject appearance. In "zh", mirror @FirstFrame as @首帧 and @LastFrame as @尾帧.
+                    """.formatted(summary.isEmpty() ? "" : " (" + summary + ")"));
+        } else if (mode == VideoGenerationMode.REFERENCE && !refs.isEmpty()) {
+            String summary = formatVideoReferenceSummary(refs);
+            rule.append("""
+                    [ACTIVE VIDEO MODE: MULTIMODAL REFERENCES]
+                    The creator has attached reference media: %s.
+                    Actively bind the relevant @PictureN tokens directly inside [Subject & Appearance], [Scene & Environment], or [Action & Choreography] to lock character/scene/prop identity, and bind @AudioN tokens inside [Audio & SFX] or [Dialogue & Voice] when audio references are present. Do NOT invent tokens outside the provided list. In "zh", mirror @PictureN as @图N and @AudioN as @音频N.
+                    """.formatted(summary));
+        }
+        return rule.toString();
+    }
+
+    private static String formatVideoReferenceSummary(List<VideoReferenceHint> refs) {
+        if (refs == null || refs.isEmpty()) {
+            return "";
+        }
+        return refs.stream()
+                .map(ref -> StringUtils.hasText(ref.label())
+                        ? ref.token() + " (" + ref.kind() + ": " + ref.label().strip() + ")"
+                        : ref.token() + " (" + ref.kind() + ")")
+                .collect(Collectors.joining("; "));
     }
 
     /** 从资产图片上下文中解析对应的 {@link VisualPromptTemplate}。 */

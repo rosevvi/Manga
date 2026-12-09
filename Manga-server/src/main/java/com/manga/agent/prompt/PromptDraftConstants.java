@@ -19,7 +19,13 @@ public final class PromptDraftConstants {
     public static final int CHAPTER_EXCERPT_BEFORE_MATCH = 300;
 
     /** 镜头提示词上下文最多关联的章节资产数量。 */
-    public static final int MAX_SHOT_ASSETS = 6;
+    public static final int MAX_SHOT_ASSETS = 10;
+
+    /** 镜头视频提示词最多携带的参考素材提示数量（含首尾帧、参考图与参考音频）。 */
+    public static final int MAX_VIDEO_REFERENCES = 12;
+
+    /** 相邻镜头摘要字段最大字符数，避免挤占主镜头上下文预算。 */
+    public static final int MAX_NEIGHBOR_TEXT_CHARS = 240;
 
     /** 未手动指定参考图时，自动回填同资产一致性锚点图的最大数量。 */
     public static final int MAX_AUTO_ANCHOR_VISUALS = 2;

@@ -89,7 +89,8 @@ public record StartCreativeRunCommand(
         validateScope(triggerSource, operationType, conversationId, projectId, target);
         boolean autoScopeAllowed = triggerSource == CreativeRunTriggerSource.CONVERSATION
                 || operationType.isMediaGeneration()
-                || operationType == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD;
+                || operationType == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD
+                || operationType == CreativeOperationType.GENERATE_SCRIPT_CHAPTER;
         if (Objects.nonNull(shotImage) && (triggerSource != CreativeRunTriggerSource.MANUAL
                 || operationType != CreativeOperationType.GENERATE_SHOT_IMAGE)) {
             throw new IllegalArgumentException(CreativeRuntimeMessages.REQUEST_SCOPE_INVALID);
@@ -116,18 +117,18 @@ public record StartCreativeRunCommand(
         return manual(userId, requestId, null, projectId, operationType, target, permissionPolicy, instruction, null);
     }
 
-    /** 页面媒体生成与章节分镜系统任务可直接执行，历史文本镜头生图请求沿用提案审批。 */
+    /** 页面发起的项目任务默认最高权限（媒体生成、章节分镜与新章节均直接执行并保存，无需人工审批）。 */
     public static StartCreativeRunCommand manual(long userId, String requestId, String conversationId, Long projectId,
             CreativeOperationType operationType, CreativeResourceReference target,
             AgentPermissionPolicy permissionPolicy, String instruction, ShotImageGenerationInput shotImage) {
         boolean allowPropose = permissionPolicy != null && permissionPolicy.allows(AgentPermissionPolicy.PROPOSE_CHANGES);
-        boolean autoMedia = (operationType == CreativeOperationType.GENERATE_SHOT_VIDEO
-                || operationType == CreativeOperationType.GENERATE_ASSET_IMAGE || shotImage != null)
-                && allowPropose;
-        boolean autoStoryboard = operationType == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD && allowPropose;
+        boolean autoTask = allowPropose && (operationType.isMediaGeneration()
+                || operationType == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD
+                || operationType == CreativeOperationType.GENERATE_SCRIPT_CHAPTER
+                || shotImage != null);
         return new StartCreativeRunCommand(userId, requestId, CreativeRunTriggerSource.MANUAL,
                 operationType, conversationId, projectId, target, permissionPolicy, instruction, null,
-                autoMedia || autoStoryboard, autoMedia, shotImage);
+                autoTask, autoTask, shotImage);
     }
 
     /** 创建显式指定审批授权的手动运行命令，供项目助手对话按用户本轮选择调度媒体任务。 */

@@ -3,6 +3,8 @@ import { ChevronDown, Video } from 'lucide-react'
 import { resolveMediaUrl } from '@/api/mediaUrl'
 import GeneratedMediaPreview from './GeneratedMediaPreview'
 import ImageGenerationPanel from './ImageGenerationPanel'
+import type { VideoMediaSelection } from './videoMediaReferences'
+import type { VideoDurationRecommendation } from './videoPromptHelpers'
 
 interface StoryboardMediaPreviewProps {
   accessToken: string
@@ -14,6 +16,10 @@ interface StoryboardMediaPreviewProps {
   unsavedShot: boolean
   videoSettings: { seconds: number; aspectRatio: string }
   onVideoSettingsChange: (patch: Partial<{ seconds: number; aspectRatio: string }>) => void
+  videoMedia?: VideoMediaSelection
+  onVideoMediaChange?: (next: VideoMediaSelection) => void
+  recommendedDuration?: VideoDurationRecommendation | null
+  onSelectedModelChange?: (model: string | null) => void
 }
 
 /** 工作台与镜头条共用镜头响应中的视频，生成参数按需展开（保留 .storyboard-video-generation 契约）。 */
@@ -27,6 +33,10 @@ export default function StoryboardMediaPreview({
   unsavedShot,
   videoSettings,
   onVideoSettingsChange,
+  videoMedia,
+  onVideoMediaChange,
+  recommendedDuration,
+  onSelectedModelChange,
 }: StoryboardMediaPreviewProps) {
   const [generationOpened, setGenerationOpened] = useState(false)
   const preview = shot?.videoPreview
@@ -77,6 +87,10 @@ export default function StoryboardMediaPreview({
               unsavedShot={unsavedShot}
               videoSettings={videoSettings}
               onVideoSettingsChange={onVideoSettingsChange}
+              videoMedia={videoMedia}
+              onVideoMediaChange={onVideoMediaChange}
+              recommendedDuration={recommendedDuration}
+              onSelectedModelChange={onSelectedModelChange}
             />
           )}
         </details>

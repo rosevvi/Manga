@@ -1,24 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, ListChecks, RefreshCw } from 'lucide-react'
 import { decideCreativeChangeSet, getCreativeChangeSet, listCreativeChangeSets } from '@/api/creativeChangeSetApi'
 import {
   APPROVAL_DECISION,
   APPROVAL_POLL_MS,
-  APPROVAL_SOURCE,
   APPROVAL_STATUS,
   CHANGE_SET_KIND,
   CHANGE_SET_STATUS,
-  CHANGE_SET_STATUS_LABEL,
 } from '@/constants/changeSet'
 import { CREATIVE_OPERATION } from '@/constants/creative'
 import { resolveMediaUrl } from '@/api/mediaUrl'
+import { cn } from '@/lib/utils'
+import { summarizeChangeSet } from './assistantActivitySummary'
 import { scriptDifferences } from './changeSetPreview'
-import { formatMediaLabel, videoModeLabel } from './videoMediaReferences'
+import { formatMediaLabel } from './videoMediaReferences'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { CHAPTER_EXTRACTION_STARTED, creativeTaskName } from './creativeTaskEvents'
 import ProjectTaskApprovalStatus from './ProjectTaskApprovalStatus'
-import ProjectEditPreview, { projectEditTitle } from './ProjectEditPreview'
+import ProjectEditPreview from './ProjectEditPreview'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
 
 interface CreativeChangeSetPanelProps {
@@ -31,9 +31,15 @@ interface CreativeChangeSetPanelProps {
   wakeSequence?: number
   historyOnly?: boolean
   terminal?: boolean
+  /** 直接媒体生成任务失败时，避免把关联生成操作误标为绿色成功。 */
+  mediaFailed?: boolean
 }
 
-/** 会话和手动任务共用审批面板；差异、评论和最终状态都由服务端恢复。 */
+/**
+ * 紧凑操作摘要面板（仿 Codex / Antigravity 活动卡片）：
+ * - 已执行或自动完成的变更默认折叠为单行摘要，点击单行可按需展开详情；
+ * - 仅在对话显式需要确认（PENDING）时展示极简确认条，隐藏所有内部调试与审批冗余文案。
+ */
 export default function CreativeChangeSetPanel({
   accessToken,
   conversationId,
@@ -44,6 +50,7 @@ export default function CreativeChangeSetPanel({
   wakeSequence = 0,
   historyOnly = false,
   terminal = false,
+  mediaFailed = false,
 }: CreativeChangeSetPanelProps) {
   const [proposals, setProposals] = useState<any[]>([])
   const [error, setError] = useState('')
@@ -156,28 +163,43 @@ export default function CreativeChangeSetPanel({
     if (scope.current === expected) await onDecided?.()
   }
 
-  const visible = historyOnly ? proposals.filter((proposal) => proposal.kind === CHANGE_SET_KIND.PROJECT_TASK) : proposals
+  const visible = historyOnly
+    ? proposals.filter((proposal) => proposal.kind === CHANGE_SET_KIND.PROJECT_TASK || proposal.status === CHANGE_SET_STATUS.APPLIED)
+    : proposals
   if (!visible.length && !error && !hasMore) return null
 
+  const pendingProposals = visible.filter((proposal) => proposal.status === CHANGE_SET_STATUS.PENDING)
+  const settledProposals = visible.filter((proposal) => proposal.status !== CHANGE_SET_STATUS.PENDING)
+
   return (
-    <section aria-label="AI 变更提案" className="space-y-3 text-xs">
-      {visible.map((proposal) => (
-        <ProposalCard
+    <div className="space-y-2.5 text-xs">
+      {pendingProposals.map((proposal) => (
+        <PendingConfirmationCard
           key={proposal.changeSetId}
           proposal={proposal}
           accessToken={accessToken}
           onDecide={decide}
-          onRegenerate={onRegenerate}
           onOpenTask={onOpenTask}
         />
       ))}
+
+      {settledProposals.length > 0 && (
+        <SettledActivityCard
+          proposals={settledProposals}
+          accessToken={accessToken}
+          mediaFailed={mediaFailed}
+          onRegenerate={onRegenerate}
+          onOpenTask={onOpenTask}
+        />
+      )}
+
       {hasMore && (
         <Button variant="secondary" size="sm" onClick={() => { void loadMore() }} disabled={loadingMore}>
-          更早提案
+          更早记录
         </Button>
       )}
       {error && <p role="alert" className="text-red-300">{error}</p>}
-    </section>
+    </div>
   )
 }
 
@@ -188,25 +210,149 @@ function notifyChapterExtractionStarted(proposal: any) {
   }))
 }
 
-function ProposalCard({
+/** 紧凑折叠活动卡片：默认展示单行动作列表，点击行可查看详情，底部支持整体收起/展开。 */
+function SettledActivityCard({
+  proposals,
+  accessToken,
+  mediaFailed = false,
+  onRegenerate,
+  onOpenTask,
+}: {
+  proposals: any[]
+  accessToken: string
+  mediaFailed?: boolean
+  onRegenerate?: (proposal: any) => void
+  onOpenTask?: (runId: string) => void
+}) {
+  const [listOpen, setListOpen] = useState(true)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+
+  return (
+    <section
+      aria-label="执行摘要"
+      className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#131317]"
+    >
+      <div className="flex items-center justify-between gap-2 px-3 py-2">
+        <div className="flex items-center gap-2 text-zinc-200">
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.04] text-zinc-400">
+            <ListChecks size={12} aria-hidden="true" />
+          </span>
+          <span className="text-xs font-medium">
+            {proposals.length === 1 ? '已执行 1 项操作' : `已执行 ${proposals.length} 项操作`}
+          </span>
+        </div>
+      </div>
+
+      {listOpen && (
+        <div className="divide-y divide-white/[0.05] border-t border-white/[0.06]">
+          {proposals.map((proposal) => {
+            const summary = summarizeChangeSet(proposal, { mediaFailed })
+            const open = expandedId === proposal.changeSetId
+            const retryable = [
+              CHANGE_SET_STATUS.CONFLICTED,
+              CHANGE_SET_STATUS.REJECTED,
+              CHANGE_SET_STATUS.EXPIRED,
+            ].includes(proposal.status)
+            const canRetry = retryable
+              && proposal.kind !== CHANGE_SET_KIND.PROJECT_TASK
+              && proposal.kind !== CHANGE_SET_KIND.PROJECT_EDIT
+              && Boolean(onRegenerate)
+
+            return (
+              <div key={proposal.changeSetId} className="min-w-0">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setExpandedId(open ? null : proposal.changeSetId)}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-white/[0.03]"
+                >
+                  <span
+                    className={cn(
+                      'inline-flex shrink-0 items-center justify-center rounded border px-1.5 py-0.5 text-[10px] font-medium leading-none',
+                      summary.statusTone === 'failed'
+                        ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                        : 'border-white/[0.1] bg-white/[0.04] text-zinc-300',
+                    )}
+                  >
+                    {summary.badge}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-zinc-100">
+                    {summary.title}
+                  </span>
+                  {summary.meta && (
+                    <span className="hidden max-w-[42%] shrink-0 truncate font-mono text-[11px] text-zinc-500 sm:inline">
+                      {summary.meta}
+                    </span>
+                  )}
+                  {summary.statusTone === 'failed' ? (
+                    <CircleAlert size={13} className="shrink-0 text-amber-300" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 size={13} className="shrink-0 text-emerald-400/80" aria-hidden="true" />
+                  )}
+                </button>
+
+                {open && (
+                  <div className="space-y-2.5 border-t border-white/[0.05] bg-[#0f0f13] px-3 py-2.5">
+                    <ProposalDetailBody
+                      proposal={proposal}
+                      accessToken={accessToken}
+                      onOpenTask={onOpenTask}
+                    />
+                    {proposal.status === CHANGE_SET_STATUS.CONFLICTED && (
+                      <p role="alert" className="text-[11px] text-amber-300">
+                        项目内容已更新，该操作未写入。请基于最新内容重新执行。
+                      </p>
+                    )}
+                    {canRetry && (
+                      <Button variant="secondary" size="sm" onClick={() => onRegenerate?.(proposal)}>
+                        <RefreshCw size={12} />
+                        <span>重新执行</span>
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="border-t border-white/[0.06] px-3 py-1.5">
+        <button
+          type="button"
+          aria-expanded={listOpen}
+          onClick={() => setListOpen((prev) => !prev)}
+          className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-zinc-400 transition-colors hover:text-zinc-200"
+        >
+          <span>{listOpen ? '收起记录' : `展开记录（${proposals.length}）`}</span>
+          {listOpen ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+/** 仅用于对话中显式等待确认（PENDING）时的极简确认卡片。 */
+function PendingConfirmationCard({
   proposal,
   accessToken,
   onDecide,
-  onRegenerate,
   onOpenTask,
 }: {
   proposal: any
   accessToken: string
   onDecide: (proposal: any, decision: string, comment: string) => Promise<void>
-  onRegenerate?: (proposal: any) => void
   onOpenTask?: (runId: string) => void
 }) {
   const [comment, setComment] = useState('')
+  const [showDetails, setShowDetails] = useState(
+    proposal.kind === CHANGE_SET_KIND.PROJECT_EDIT || proposal.kind === CHANGE_SET_KIND.ASSET_EDIT,
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-
-  const pending = proposal.status === CHANGE_SET_STATUS.PENDING
-  const retryable = [CHANGE_SET_STATUS.CONFLICTED, CHANGE_SET_STATUS.REJECTED, CHANGE_SET_STATUS.EXPIRED].includes(proposal.status)
+  const summary = summarizeChangeSet(proposal)
+  const projectTask = proposal.kind === CHANGE_SET_KIND.PROJECT_TASK
+  const taskName = projectTask ? creativeTaskName({ operationType: proposal.proposed?.operationType }) : ''
 
   const decide = async (decision: string) => {
     setBusy(true); setError('')
@@ -215,306 +361,213 @@ function ProposalCard({
     finally { setBusy(false) }
   }
 
+  return (
+    <article className="overflow-hidden rounded-xl border border-amber-400/25 bg-[#141418] text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex shrink-0 rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+            {summary.badge}
+          </span>
+          <strong className="truncate font-medium text-zinc-100">
+            {projectTask ? `确认启动「${taskName}」？` : summary.title}
+          </strong>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowDetails((prev) => !prev)}
+          className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+        >
+          <span>{showDetails ? '收起详情' : '查看详情'}</span>
+          {showDetails ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        </button>
+      </div>
+
+      {showDetails && (
+        <div className="border-t border-white/[0.06] bg-[#101014] px-3 py-2.5">
+          <ProposalDetailBody proposal={proposal} accessToken={accessToken} onOpenTask={onOpenTask} />
+        </div>
+      )}
+
+      <div className="space-y-2 border-t border-white/[0.06] px-3 py-2.5">
+        <details className="text-zinc-400">
+          <summary className="cursor-pointer text-[11px] hover:text-zinc-200">添加备注（可选）</summary>
+          <Textarea
+            aria-label="确认备注"
+            maxLength={2000}
+            rows={2}
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+            disabled={busy}
+            className="mt-1.5"
+          />
+        </details>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void decide(APPROVAL_DECISION.REJECT) }}>
+            取消
+          </Button>
+          <Button size="sm" disabled={busy} onClick={() => { void decide(APPROVAL_DECISION.APPROVE) }}>
+            {busy ? '处理中…' : '确认执行'}
+          </Button>
+        </div>
+        {error && <p role="alert" className="text-red-300">{error}</p>}
+      </div>
+    </article>
+  )
+}
+
+/** 单条操作按需展开后的干净内容视图（不含审批说教与内部调试元数据）。 */
+function ProposalDetailBody({
+  proposal,
+  accessToken,
+  onOpenTask,
+}: {
+  proposal: any
+  accessToken: string
+  onOpenTask?: (runId: string) => void
+}) {
   const video = proposal.kind === CHANGE_SET_KIND.VIDEO_GENERATION
   const media = video || proposal.kind === CHANGE_SET_KIND.IMAGE_GENERATION
-  const directMedia = media && proposal.status === CHANGE_SET_STATUS.APPLIED
-    && proposal.approvalSource === APPROVAL_SOURCE.DIRECT_MEDIA
-  const directStoryboard = proposal.kind === CHANGE_SET_KIND.STORYBOARD
-    && proposal.status === CHANGE_SET_STATUS.APPLIED
-    && proposal.approvalSource === APPROVAL_SOURCE.DIRECT_STORYBOARD
-  const directSystem = directMedia || directStoryboard
-  const projectTask = proposal.kind === CHANGE_SET_KIND.PROJECT_TASK
-  const projectEdit = proposal.kind === CHANGE_SET_KIND.PROJECT_EDIT || proposal.kind === CHANGE_SET_KIND.ASSET_EDIT
-  const assetExtraction = projectTask && proposal.proposed.operationType === CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS
-  const taskName = projectTask ? creativeTaskName({ operationType: proposal.proposed.operationType }) : ''
-  const title = projectTask
-    ? `${taskName}提案`
-    : projectEdit
-      ? `${projectEditTitle(proposal.proposed.action)}提案`
-      : directMedia
-        ? (video ? '视频生成参数' : '图片生成参数')
-        : media
-          ? (video ? '视频生成提案' : '图片生成提案')
-          : proposal.kind === CHANGE_SET_KIND.SCRIPT
-            ? (proposal.chapterId ? '章节改写提案' : '新章节提案')
-            : directStoryboard
-              ? '分镜草稿'
-              : '分镜草稿提案'
 
-  let status = (CHANGE_SET_STATUS_LABEL as Record<string, string>)[proposal.status] || proposal.status
-  if (proposal.status === CHANGE_SET_STATUS.APPLIED) {
-    if (projectTask) status = '已批准'
-    else if (directMedia) status = '已提交生成'
-    else if (directStoryboard) status = '已自动保存'
-    else if (media) status = '已批准，请查看生成作业'
+  if (proposal.kind === CHANGE_SET_KIND.PROJECT_TASK) {
+    return (
+      <div className="space-y-2 text-zinc-300">
+        {proposal.taskRunId ? (
+          <ProjectTaskApprovalStatus
+            key={proposal.taskRunId}
+            accessToken={accessToken}
+            taskRunId={proposal.taskRunId}
+            projectId={proposal.projectId}
+            onOpenTask={onOpenTask}
+          />
+        ) : (
+          <p className="text-zinc-400">
+            目标：{proposal.proposed?.chapterTitle || `#${proposal.proposed?.resourceId}`}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  if (proposal.kind === CHANGE_SET_KIND.PROJECT_EDIT || proposal.kind === CHANGE_SET_KIND.ASSET_EDIT) {
+    return <ProjectEditPreview proposed={proposal.proposed} before={proposal.before} />
+  }
+
+  if (proposal.kind === CHANGE_SET_KIND.SCRIPT) {
+    return (
+      <div className="space-y-2">
+        {scriptDifferences(proposal.before, proposal.proposed).map((difference: any) => (
+          <details key={difference.field} open={difference.changed} className="rounded-lg border border-white/[0.07] bg-[#131317] p-2">
+            <summary className="cursor-pointer font-medium text-zinc-200">
+              {difference.label} · {difference.changed ? '已变更' : '未变更'}
+            </summary>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <small className="text-[10px] text-zinc-500">原内容</small>
+                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg bg-black/40 p-2 text-zinc-400">
+                  {difference.previous || '（空）'}
+                </pre>
+              </div>
+              <div>
+                <small className="text-[10px] text-zinc-500">新内容</small>
+                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg bg-[#16161b] p-2 text-zinc-100">
+                  {difference.next || '（空）'}
+                </pre>
+              </div>
+            </div>
+          </details>
+        ))}
+      </div>
+    )
+  }
+
+  if (media) {
+    return (
+      <div className="space-y-2.5 text-zinc-300">
+        {proposal.proposed?.prompt && (
+          <div className="space-y-1">
+            <span className="text-[10px] font-medium text-zinc-500">提示词</span>
+            <p className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/[0.06] bg-[#141418] px-2.5 py-2 text-[11px] leading-relaxed text-zinc-200">
+              {proposal.proposed.prompt}
+            </p>
+          </div>
+        )}
+
+        {video && (proposal.proposed?.firstFrameImage || proposal.proposed?.lastFrameImage) && (
+          <div className="grid max-w-sm grid-cols-2 gap-2">
+            {proposal.proposed.firstFrameImage && (
+              <div className="space-y-1">
+                <span className="text-[10px] text-zinc-500">首帧图</span>
+                <img
+                  src={resolveMediaUrl(proposal.proposed.firstFrameImage)}
+                  alt="首帧图"
+                  className="aspect-video w-full rounded-lg border border-white/[0.08] object-cover"
+                />
+              </div>
+            )}
+            {proposal.proposed.lastFrameImage && (
+              <div className="space-y-1">
+                <span className="text-[10px] text-zinc-500">尾帧图</span>
+                <img
+                  src={resolveMediaUrl(proposal.proposed.lastFrameImage)}
+                  alt="尾帧图"
+                  className="aspect-video w-full rounded-lg border border-white/[0.08] object-cover"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {video && (proposal.proposed?.referenceImages?.length > 0 || proposal.proposed?.referenceAudios?.length > 0) && (
+          <div className="space-y-2">
+            {proposal.proposed.referenceImages?.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {proposal.proposed.referenceImages.map((src: string, index: number) => (
+                  <div key={`${src}-${index}`} className="w-16 space-y-0.5">
+                    <img
+                      src={resolveMediaUrl(src)}
+                      alt={`参考图 ${index + 1}`}
+                      className="aspect-square w-full rounded-md border border-white/[0.08] object-cover"
+                    />
+                    <span className="block text-center font-mono text-[9px] text-zinc-500">{`<Picture ${index + 1}>`}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {proposal.proposed.referenceAudios?.length > 0 && (
+              <ul className="space-y-1">
+                {proposal.proposed.referenceAudios.map((src: string, index: number) => (
+                  <li key={`${src}-${index}`} className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                    <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
+                      {`<Audio ${index + 1}>`}
+                    </span>
+                    <span className="truncate">{formatMediaLabel(src, `音频 ${index + 1}`)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
-    <article className="space-y-3 rounded-xl border border-white/[0.1] bg-[#141418] p-3.5">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
-        <strong className="text-[13px] font-semibold text-zinc-100">{title}</strong>
-        <Badge variant={proposal.status === CHANGE_SET_STATUS.APPLIED ? 'success' : pending ? 'warning' : 'secondary'}>
-          {status}
-        </Badge>
-      </header>
-
-      {projectTask ? (
-        <div className="space-y-2 text-zinc-300">
-          <p>{assetExtraction ? '目标章节' : '目标资源'} {proposal.proposed.chapterTitle || `#${proposal.proposed.resourceId}`}</p>
-          {pending && (
-            <p className="text-zinc-400">
-              {assetExtraction ? '批准后，识别本章的角色、场景和道具，保存到项目并关联本章。' : `批准后启动${taskName}。`}
-            </p>
-          )}
-          {proposal.taskRunId && (
-            <ProjectTaskApprovalStatus
-              key={proposal.taskRunId}
-              accessToken={accessToken}
-              taskRunId={proposal.taskRunId}
-              projectId={proposal.projectId}
-              onOpenTask={onOpenTask}
-            />
-          )}
+    <div className="space-y-1.5 text-zinc-300">
+      {(proposal.proposed?.shots ?? []).map((shot: any, index: number) => (
+        <div
+          key={index}
+          className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#141418] px-2.5 py-1.5 text-[11px]"
+        >
+          <span className="truncate text-zinc-100">
+            {index + 1}. {shot.title || '未命名镜头'}
+          </span>
+          <span className="shrink-0 text-[10px] text-zinc-500">
+            {[shot.sceneName, shot.shotType, shot.durationSeconds != null ? `${shot.durationSeconds}秒` : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
         </div>
-      ) : projectEdit ? (
-        <ProjectEditPreview proposed={proposal.proposed} before={proposal.before} />
-      ) : proposal.kind === CHANGE_SET_KIND.SCRIPT ? (
-        <div className="space-y-2">
-          {scriptDifferences(proposal.before, proposal.proposed).map((difference: any) => (
-            <details key={difference.field} open={difference.changed} className="rounded-lg border border-white/[0.08] bg-[#101013] p-2.5">
-              <summary className="cursor-pointer font-medium text-zinc-200">
-                {difference.label} · {difference.changed ? '有变化' : '无变化'}
-              </summary>
-              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div>
-                  <small className="text-[10px] text-zinc-500">修改前</small>
-                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg bg-black/40 p-2 text-zinc-400">
-                    {difference.previous || '（空）'}
-                  </pre>
-                </div>
-                <div>
-                  <small className="text-[10px] text-zinc-500">批准后</small>
-                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg bg-[#16161b] p-2 text-zinc-100">
-                    {difference.next || '（空）'}
-                  </pre>
-                </div>
-              </div>
-            </details>
-          ))}
-        </div>
-      ) : media ? (
-        <div className="space-y-2.5 text-zinc-300">
-          <dl className="grid grid-cols-1 gap-1.5 rounded-lg border border-white/[0.07] bg-[#101013] p-2.5 sm:grid-cols-2">
-            <div>
-              <dt className="text-[10px] text-zinc-500">{proposal.proposed.shotId == null ? '生成对象' : '目标镜头'}</dt>
-              <dd>{proposal.proposed.shotId == null ? '项目资产图片' : `#${proposal.proposed.shotId} · ${proposal.before?.title}`}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-zinc-500">供应商 / 模型</dt>
-              <dd>{video ? 'Agnes' : proposal.proposed.provider} / {proposal.proposed.model}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-zinc-500">配置</dt>
-              <dd>{proposal.proposed.configId ? `#${proposal.proposed.configId}` : '流程模拟器'}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-zinc-500">输出</dt>
-              <dd>
-                {video
-                  ? `720P · ${proposal.proposed.aspectRatio} · ${proposal.proposed.seconds} 秒`
-                  : `${proposal.proposed.width} × ${proposal.proposed.height} · 1 张 PNG`}
-              </dd>
-            </div>
-            {video && (
-              <div>
-                <dt className="text-[10px] text-zinc-500">生成模式</dt>
-                <dd>
-                  {videoModeLabel(
-                    proposal.proposed.mode
-                    || (proposal.proposed.firstFrameImage || proposal.proposed.lastFrameImage
-                      ? 'KEYFRAME'
-                      : (proposal.proposed.referenceImages?.length || proposal.proposed.referenceAudios?.length)
-                        ? 'REFERENCE'
-                        : 'TEXT'),
-                  )}
-                </dd>
-              </div>
-            )}
-            {proposal.proposed.configSnapshot?.baseUrl && (
-              <div className="sm:col-span-2">
-                <dt className="text-[10px] text-zinc-500">生成端点</dt>
-                <dd className="break-all font-mono text-[11px]">{proposal.proposed.configSnapshot.baseUrl}</dd>
-              </div>
-            )}
-          </dl>
-          {video && (proposal.proposed.firstFrameImage || proposal.proposed.lastFrameImage) && (
-            <div className="space-y-1.5 rounded-lg border border-white/[0.07] bg-[#101013] p-2.5">
-              <div className="text-[11px] font-medium text-zinc-200">首尾帧参考</div>
-              <div className="grid grid-cols-2 gap-2">
-                {proposal.proposed.firstFrameImage && (
-                  <div className="space-y-1">
-                    <span className="text-[10px] text-zinc-400">首帧图</span>
-                    <img
-                      src={resolveMediaUrl(proposal.proposed.firstFrameImage)}
-                      alt="首帧图"
-                      className="aspect-video w-full rounded border border-white/[0.08] object-cover"
-                    />
-                  </div>
-                )}
-                {proposal.proposed.lastFrameImage && (
-                  <div className="space-y-1">
-                    <span className="text-[10px] text-zinc-400">尾帧图</span>
-                    <img
-                      src={resolveMediaUrl(proposal.proposed.lastFrameImage)}
-                      alt="尾帧图"
-                      className="aspect-video w-full rounded border border-white/[0.08] object-cover"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-          {video && (proposal.proposed.referenceImages?.length > 0 || proposal.proposed.referenceAudios?.length > 0) && (
-            <div className="space-y-2 rounded-lg border border-white/[0.07] bg-[#101013] p-2.5">
-              {proposal.proposed.referenceImages?.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-medium text-zinc-200">
-                    普通参考图（{proposal.proposed.referenceImages.length} 张）
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {proposal.proposed.referenceImages.map((src: string, index: number) => (
-                      <div key={`${src}-${index}`} className="space-y-0.5">
-                        <span className="font-mono text-[10px] text-zinc-400">{`<Picture ${index + 1}>`}</span>
-                        <img
-                          src={resolveMediaUrl(src)}
-                          alt={`参考图 ${index + 1}`}
-                          className="aspect-square w-full rounded border border-white/[0.08] object-cover"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {proposal.proposed.referenceAudios?.length > 0 && (
-                <div className="space-y-1">
-                  <div className="text-[11px] font-medium text-zinc-200">
-                    参考音频（{proposal.proposed.referenceAudios.length} 段）
-                  </div>
-                  <ul className="space-y-1">
-                    {proposal.proposed.referenceAudios.map((src: string, index: number) => (
-                      <li key={`${src}-${index}`} className="flex items-center gap-1.5 text-[11px] text-zinc-300">
-                        <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
-                          {`<Audio ${index + 1}>`}
-                        </span>
-                        <span className="truncate">{formatMediaLabel(src, `音频 ${index + 1}`)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-          <p className="text-zinc-400">批准后提交生成。已提交的作业可能无法远程取消。</p>
-          <details open className="rounded-lg border border-white/[0.07] bg-[#101013] p-2.5">
-            <summary className="cursor-pointer font-medium text-zinc-200">批准的画面提示词</summary>
-            <pre className="mt-1.5 whitespace-pre-wrap text-zinc-200">{proposal.proposed.prompt}</pre>
-          </details>
-          <p className="text-zinc-400">
-            {video
-              ? '生成结果将在任务内提供播放和下载。'
-              : proposal.proposed.shotId == null
-                ? '生成成功后，图片会更新到剧本页对应的资产。'
-                : '生成完成后，可在这条任务里预览并设为分镜参考图。'}
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-2 text-zinc-300">
-          <p>保留已有 {proposal.before?.length || 0} 个镜头，追加 {proposal.proposed.shots.length} 个草稿。</p>
-          {proposal.proposed.shots.map((shot: any, index: number) => (
-            <details key={index} open={index === 0} className="rounded-lg border border-white/[0.07] bg-[#101013] p-2.5">
-              <summary className="cursor-pointer font-medium text-zinc-100">新增 {index + 1} · {shot.title}</summary>
-              <dl className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {Object.entries({
-                  场景: shot.sceneName, 景别: shot.shotType, 运镜: shot.cameraMovement, 时长: shot.durationSeconds,
-                  画面: shot.content, 对白: shot.dialogue, 音效: shot.soundEffect, 备注: shot.notes,
-                }).map(([label, value]) => (
-                  <div key={label}>
-                    <dt className="text-[10px] text-zinc-500">{label}</dt>
-                    <dd className="text-zinc-200">{value ?? '（空）'}</dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
-          ))}
-        </div>
-      )}
-
-      {pending && (
-        <div className="space-y-2.5 rounded-xl border border-white/[0.1] bg-[#101013] p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong className="text-zinc-100">
-              {projectTask ? `要启动${taskName}吗？` : media ? '要按以上参数开始生成吗？' : '要将以上提案应用到项目吗？'}
-            </strong>
-            <small className="text-[11px] text-zinc-500">审批截止 {proposal.expiresAt?.replace('T', ' ')}</small>
-          </div>
-          <details className="text-zinc-400">
-            <summary className="cursor-pointer hover:text-zinc-200">添加审批评论</summary>
-            <Textarea
-              aria-label="审批评论"
-              maxLength={2000}
-              rows={2}
-              value={comment}
-              onChange={(event) => setComment(event.target.value)}
-              disabled={busy}
-              className="mt-2"
-            />
-          </details>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void decide(APPROVAL_DECISION.REJECT) }}>
-              不执行
-            </Button>
-            <Button size="sm" disabled={busy} onClick={() => { void decide(APPROVAL_DECISION.APPROVE) }}>
-              {busy
-                ? '处理中…'
-                : projectTask
-                  ? (assetExtraction ? '确认并识别' : '确认并启动')
-                  : media
-                    ? '确认并生成'
-                    : '确认并应用'}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {proposal.status === CHANGE_SET_STATUS.CONFLICTED && (
-        <p role="alert" className="text-amber-300">
-          {projectTask
-            ? '项目或章节已经变化，请基于最新内容重新发起任务。'
-            : '项目、章节或生成配置已经变化，本提案没有应用。请基于最新内容重新生成。'}
-        </p>
-      )}
-      {!projectTask && !projectEdit && retryable && onRegenerate && (
-        <Button variant="secondary" size="sm" onClick={() => onRegenerate(proposal)}>
-          基于最新内容重新生成
-        </Button>
-      )}
-      {!directSystem && proposal.comment && <p className="text-zinc-400">审批评论：{proposal.comment}</p>}
-      {!directSystem && proposal.decidedBy && (
-        <small className="block text-[11px] text-zinc-500">
-          审批人 #{proposal.decidedBy} · {proposal.decidedAt?.replace('T', ' ')}
-        </small>
-      )}
-      <details className="text-[11px] text-zinc-500">
-        <summary className="cursor-pointer hover:text-zinc-300">来源记录</summary>
-        <small className="mt-1 block font-mono text-[10px]">
-          Run：{proposal.runId}<br />
-          Step：{proposal.stepId}<br />
-          提案：{proposal.changeSetId}<br />
-          基础项目版本：{proposal.baseProjectRevision}
-          {proposal.baseChapterRevision != null && <> · 章节版本：{proposal.baseChapterRevision}</>}
-        </small>
-      </details>
-      {error && <p role="alert" className="text-red-300">{error}</p>}
-    </article>
+      ))}
+    </div>
   )
 }
