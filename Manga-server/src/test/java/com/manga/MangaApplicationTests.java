@@ -25,6 +25,7 @@ import com.manga.agent.capability.ProposeVideoGenerationCapability;
 import com.manga.agent.changeset.ApprovalDecision;
 import com.manga.agent.changeset.ApprovalStatus;
 import com.manga.agent.generation.AgnesVideoProvider;
+import com.manga.agent.generation.DownloadedMediaFile;
 import com.manga.agent.generation.GenerationJobQueryService;
 import com.manga.common.enums.AiModelType;
 import com.manga.agent.generation.GenerationJobStatus;
@@ -67,13 +68,18 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import reactor.core.publisher.Flux;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -479,8 +485,13 @@ class MangaApplicationTests {
                 .when(agnes).submit(any());
         doReturn(new GenerationSnapshot(GenerationJobStatus.MATERIALIZING, 100, null, null, resultUrl))
                 .when(agnes).query(any());
-        doReturn(new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0})
-                .when(agnes).download(any());
+        byte[] mp4Sample = new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0};
+        String mp4Digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(mp4Sample));
+        doAnswer(invocation -> {
+            Path tempVideo = Files.createTempFile("test-agnes-video-", ".part");
+            Files.write(tempVideo, mp4Sample);
+            return new DownloadedMediaFile(tempVideo, mp4Sample.length, mp4Digest);
+        }).when(agnes).downloadToFile(any());
         var approved = fromAssistant ? startAssistantVideo(userId, projectId, input) : startVideo(userId, projectId, shotId, input);
         if (fromAssistant) {
             awaitRunStatus(approved.runId(), CreativeRunStatus.WAITING);

@@ -2,7 +2,10 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.manga.mapper.ProjectRevisionMapper">
     <select id="lockOwned" resultType="com.manga.entity.MangaProject">
-        SELECT id, owner_user_id, revision FROM manga_project
+        SELECT id, owner_user_id, revision, name, description, genre, aspect_ratio,
+               art_style, art_style_description, art_style_image_prompt,
+               world_visual_bible_json, style_anchor_visual_id
+        FROM manga_project
         WHERE id = #{projectId} AND owner_user_id = #{userId} FOR UPDATE
     </select>
     <update id="advanceProject">

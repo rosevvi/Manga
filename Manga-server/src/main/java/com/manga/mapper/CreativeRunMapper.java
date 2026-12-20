@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.manga.agent.api.CreativeConversationHistory;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.dto.CreativeRunChildSummary;
 import com.manga.dto.ProjectOverviewRunCounts;
 import com.manga.entity.CreativeRun;
 import org.apache.ibatis.annotations.Param;
@@ -59,4 +60,12 @@ public interface CreativeRunMapper extends BaseMapper<CreativeRun> {
 
     /** 加行锁查询 Run，供事件序号分配使用。 */
     CreativeRun lockByRunId(@Param("runId") String runId);
+
+    /** 查询挂在指定父任务下的全部子任务（按受理顺序升序）。 */
+    List<CreativeRun> findChildren(@Param("parentRunId") String parentRunId, @Param("userId") long userId);
+
+    /** 批量汇总多个父任务的下挂子任务数量与运行中数量。 */
+    List<CreativeRunChildSummary> countChildrenByParentIds(
+            @Param("parentRunIds") List<String> parentRunIds,
+            @Param("userId") long userId);
 }

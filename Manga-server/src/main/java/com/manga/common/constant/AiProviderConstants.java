@@ -62,7 +62,7 @@ public final class AiProviderConstants {
     /** 模型列表无法识别时的提示。 */
     public static final String CONNECTION_TEST_MODEL_LIST_UNREADABLE = "服务已响应，但模型列表格式无法识别";
     /** 目标模型不存在提示模板。 */
-    public static final String CONNECTION_TEST_MODEL_NOT_FOUND_TEMPLATE = "HTTP %d：未找到模型：%s";
+    public static final String CONNECTION_TEST_MODEL_NOT_FOUND_TEMPLATE = "HTTP %d：连接成功，目录未列出 %s，自定义模型以实际调用为准";
     /** 连接检测缺少 API Key 时的提示。 */
     public static final String CONNECTION_TEST_API_KEY_REQUIRED = "该服务商需要先保存 API Key";
     /** AI 服务连接检测失败提示。 */

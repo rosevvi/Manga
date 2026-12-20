@@ -6,6 +6,7 @@ import com.manga.agent.application.RunAdmissionService;
 import com.manga.agent.application.StartCreativeRunCommand;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeResourceType;
 import com.manga.agent.domain.CreativeRunStatus;
@@ -13,23 +14,31 @@ import com.manga.agent.domain.CreativeStepInput;
 import com.manga.agent.execution.AgentStepResult;
 import com.manga.agent.prompt.PromptDraftRequest.ImageDraft;
 import com.manga.agent.prompt.PromptDraftRequest.ShotDraft;
+import com.manga.common.constant.WorldVisualBibleConstants;
+import com.manga.common.enums.AssetReferenceRole;
+import com.manga.common.enums.AssetVisualKind;
+import com.manga.common.enums.ProjectAssetKind;
 import com.manga.common.exception.BusinessException;
-import com.manga.config.ArtStylePresets;
-import com.manga.dto.ArtStylePresetResponse;
+import com.manga.dto.AssetVisualReferenceItem;
 import com.manga.dto.ProjectAssetContracts;
+import com.manga.dto.WorldVisualBible;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.AssetVisualReference;
 import com.manga.entity.CreativeRun;
 import com.manga.entity.CreativeStep;
 import com.manga.entity.MangaProject;
 import com.manga.entity.ProjectAsset;
+import com.manga.entity.ProjectScript;
 import com.manga.entity.ProjectScriptChapter;
 import com.manga.entity.StoryboardShot;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
 import com.manga.repository.ProjectAssetRepository;
+import com.manga.repository.ProjectScriptChapterRepository;
+import com.manga.repository.ProjectScriptRepository;
 import com.manga.repository.StoryboardShotRepository;
 import com.manga.service.ProjectRevisionService;
+import com.manga.service.WorldVisualBibleCodec;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,16 +51,23 @@ import org.springframework.util.StringUtils;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static com.manga.agent.domain.CreativeOperationType.ENHANCE_ASSET_CONCEPT;
 import static com.manga.agent.domain.CreativeOperationType.GENERATE_PROMPT_DRAFT;
+import static com.manga.agent.domain.CreativeOperationType.GENERATE_SHOT_STAGING;
+import static com.manga.agent.domain.CreativeOperationType.GENERATE_WORLD_BIBLE;
 
 /**
  * 收集项目内可信的画风、世界观、章节、资产及基准图锚点上下文，统一调度提示词设计师执行单字段起草与中英互译。
@@ -76,8 +92,14 @@ public class PromptDraftService {
     private final ObjectProvider<RunAdmissionService> admission;
     /** 业务表中文译文持久化查询与回填服务。 */
     private final PromptTranslationPersistenceService translationPersistence;
+    /** 项目级世界美术圣经 JSON 编解码器。 */
+    private final WorldVisualBibleCodec worldVisualBibleCodec;
+    /** 项目剧本仓储（用于起草世界美术圣经时读取章节目录）。 */
+    private final ProjectScriptRepository scripts;
+    /** 剧本章节仓储（用于起草世界美术圣经时读取章节摘要与原文摘录）。 */
+    private final ProjectScriptChapterRepository chapters;
 
-    /** 构造包含表内译文复用能力的提示词草稿服务。 */
+    /** 构造包含世界美术圣经、跨场景上下文与表内译文复用能力的提示词草稿服务。 */
     @Autowired
     public PromptDraftService(
             ProjectRevisionService revisions,
@@ -87,7 +109,10 @@ public class PromptDraftService {
             CreativeStepRepository steps,
             ChangeSetCodec codec,
             ObjectProvider<RunAdmissionService> admission,
-            PromptTranslationPersistenceService translationPersistence) {
+            PromptTranslationPersistenceService translationPersistence,
+            WorldVisualBibleCodec worldVisualBibleCodec,
+            ProjectScriptRepository scripts,
+            ProjectScriptChapterRepository chapters) {
         this.revisions = revisions;
         this.assets = assets;
         this.shots = shots;
@@ -96,6 +121,23 @@ public class PromptDraftService {
         this.codec = codec;
         this.admission = admission;
         this.translationPersistence = translationPersistence;
+        this.worldVisualBibleCodec = worldVisualBibleCodec;
+        this.scripts = scripts;
+        this.chapters = chapters;
+    }
+
+    /** 兼容未注入世界美术圣经与章节仓储的既有单元测试构造。 */
+    public PromptDraftService(
+            ProjectRevisionService revisions,
+            ProjectAssetRepository assets,
+            StoryboardShotRepository shots,
+            CreativeRunRepository runs,
+            CreativeStepRepository steps,
+            ChangeSetCodec codec,
+            ObjectProvider<RunAdmissionService> admission,
+            PromptTranslationPersistenceService translationPersistence) {
+        this(revisions, assets, shots, runs, steps, codec, admission, translationPersistence,
+                new WorldVisualBibleCodec(codec), null, null);
     }
 
     /** 兼容未注入译文持久化服务的旧单元测试构造。 */
@@ -120,6 +162,83 @@ public class PromptDraftService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result start(long projectId, long userId, PromptDraftRequest request) {
+        boolean autoApply = (request.field() == PromptDraftRequest.Field.ASSET_PROFILE
+                || request.field() == PromptDraftRequest.Field.WORLD_VISUAL_BIBLE)
+                && Boolean.TRUE.equals(request.autoApply());
+        return startInternal(projectId, userId, request, autoApply, null);
+    }
+
+    /**
+     * 提交挂在父任务下的《世界美术圣经》自动生成或增量更新子任务（标记 {@code autoApply=true}）。
+     *
+     * @param projectId 所属项目主键
+     * @param userId 发起用户主键
+     * @param chapterId 触发更新的章节主键（可为空）
+     * @param parentRunId 可选父运行标识（如章节资产识别任务 runId）
+     * @return 已受理任务状态
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result startAutoWorldVisualBible(long projectId, long userId, Long chapterId, String parentRunId) {
+        PromptDraftRequest request = new PromptDraftRequest(
+                "auto-world-bible-" + UUID.randomUUID(),
+                PromptDraftRequest.Field.WORLD_VISUAL_BIBLE,
+                chapterId,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                Boolean.TRUE);
+        return startInternal(projectId, userId, request, true, parentRunId);
+    }
+
+    /**
+     * 提交章节提取自动触发的资产美术概念深化任务（标记 {@code autoApply=true}，步骤完成后自动安全写回资产表）。
+     *
+     * @param projectId 所属项目主键
+     * @param userId 发起用户主键
+     * @param chapterId 触发提取的章节主键
+     * @param assetId 本章首次新建的资产主键
+     * @return 已受理任务状态
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result startAutoAssetConcept(long projectId, long userId, long chapterId, long assetId) {
+        return startAutoAssetConcept(projectId, userId, chapterId, assetId, null);
+    }
+
+    /**
+     * 提交挂在父任务下的章节自动资产概念深化子任务（标记 {@code autoApply=true} 与 {@code parentRunId}）。
+     *
+     * @param projectId 所属项目主键
+     * @param userId 发起用户主键
+     * @param chapterId 触发提取的章节主键
+     * @param assetId 本章首次新建的资产主键
+     * @param parentRunId 可选父运行标识（如章节资产识别任务 runId）
+     * @return 已受理任务状态
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Result startAutoAssetConcept(long projectId, long userId, long chapterId, long assetId, String parentRunId) {
+        PromptDraftRequest request = new PromptDraftRequest(
+                "auto-concept-" + UUID.randomUUID(),
+                PromptDraftRequest.Field.ASSET_PROFILE,
+                chapterId,
+                assetId,
+                null,
+                null,
+                null,
+                null,
+                null,
+                Boolean.TRUE);
+        return startInternal(projectId, userId, request, true, parentRunId);
+    }
+
+    private Result startInternal(
+            long projectId,
+            long userId,
+            PromptDraftRequest request,
+            boolean autoApplyAssetConcept,
+            String parentRunId) {
         if (!request.isTargetValid()) {
             throw invalidTarget();
         }
@@ -131,18 +250,53 @@ public class PromptDraftService {
         }
 
         PromptProjectContext projectContext = buildProjectContext(project);
-        PromptDraftContext context = request.field().isImage()
-                ? imageContext(projectId, request, projectContext)
-                : shotContext(projectId, request, projectContext);
-        var started = admission.getObject().admit(StartCreativeRunCommand.manual(
+        PromptDraftContext context;
+        CreativeOperationType operationType;
+        if (request.field() == PromptDraftRequest.Field.WORLD_VISUAL_BIBLE) {
+            context = worldVisualBibleContext(projectId, request, projectContext, autoApplyAssetConcept);
+            operationType = GENERATE_WORLD_BIBLE;
+        } else if (request.field() == PromptDraftRequest.Field.ASSET_PROFILE) {
+            context = assetConceptContext(projectId, request, projectContext, autoApplyAssetConcept);
+            operationType = ENHANCE_ASSET_CONCEPT;
+        } else if (request.field().isImage()) {
+            context = imageContext(projectId, project, request, projectContext);
+            operationType = GENERATE_PROMPT_DRAFT;
+        } else {
+            context = shotContext(projectId, request, projectContext);
+            operationType = request.field() == PromptDraftRequest.Field.SHOT_STAGING
+                    ? GENERATE_SHOT_STAGING
+                    : GENERATE_PROMPT_DRAFT;
+        }
+        String targetLabel = resolveDraftTargetLabel(context);
+        var command = StartCreativeRunCommand.manual(
                 userId,
                 request.requestId(),
                 projectId,
-                GENERATE_PROMPT_DRAFT,
+                operationType,
                 new CreativeResourceReference(CreativeResourceType.PROJECT, projectId),
                 AgentPermissionPolicy.READ_ONLY,
-                codec.write(PromptDraftSnapshot.generate(fingerprint, context))));
+                codec.write(PromptDraftSnapshot.generate(fingerprint, context)))
+                .withParentAndLabel(parentRunId, targetLabel);
+        var started = admission.getObject().admit(command);
         return new Result(started.runId(), started.status(), null, started.errorMessage());
+    }
+
+    /** 提取供项目任务列表与子任务面板展示的可读目标名称（世界圣经、资产名或镜头标题）。 */
+    private static String resolveDraftTargetLabel(PromptDraftContext context) {
+        if (context == null) {
+            return null;
+        }
+        if (context.field() == PromptDraftRequest.Field.WORLD_VISUAL_BIBLE) {
+            return WorldVisualBibleConstants.TARGET_LABEL_WORLD_BIBLE;
+        }
+        if (context.asset() != null && context.asset().fields() != null
+                && StringUtils.hasText(context.asset().fields().displayName())) {
+            return context.asset().fields().displayName().strip();
+        }
+        if (context.shot() != null) {
+            return firstNonBlank(context.shot().title(), context.shot().sceneName());
+        }
+        return null;
     }
 
     /**
@@ -260,9 +414,11 @@ public class PromptDraftService {
         return result(run);
     }
 
-    /** 判断运行记录是否属于当前项目的提示词草稿任务。 */
+    /** 判断运行记录是否属于当前项目的提示词草稿或视觉演出任务。 */
     private static boolean matches(CreativeRun run, long projectId) {
-        return Objects.equals(run.getProjectId(), projectId) && run.getOperationType() == GENERATE_PROMPT_DRAFT;
+        return Objects.equals(run.getProjectId(), projectId)
+                && run.getOperationType() != null
+                && run.getOperationType().isFieldDraft();
     }
 
     /** 构造对调用方公开的任务结果投影（双语字段起草时同时返回英文原稿与中文译文）。 */
@@ -287,40 +443,143 @@ public class PromptDraftService {
                 .findFirst();
     }
 
-    /** 构建项目级上下文，并在使用内置画风预设时自动回填预设画风描述与英文风格提示词。 */
+    /** 构建项目级上下文，统一解析全项目锁定的双语画风专属词、防漂移排斥词与《世界美术圣经》。 */
     private PromptProjectContext buildProjectContext(MangaProject project) {
-        ArtStylePresetResponse preset = StringUtils.hasText(project.getArtStyle())
-                ? ArtStylePresets.getByKey(project.getArtStyle().trim())
-                : null;
-        String styleDescription = firstNonBlank(
-                project.getArtStyleDescription(),
-                preset == null ? null : preset.description());
-        String styleImagePrompt = firstNonBlank(
-                project.getArtStyleImagePrompt(),
-                preset == null ? null : preset.imagePrompt());
+        ProjectArtStyleResolver.ResolvedArtStyle resolvedStyle = ProjectArtStyleResolver.resolve(project);
+        WorldVisualBible worldBible = worldVisualBibleCodec == null
+                ? null
+                : worldVisualBibleCodec.parseOrNull(project.getWorldVisualBibleJson());
         return PromptProjectContext.builder()
                 .name(project.getName())
                 .description(project.getDescription())
                 .genre(project.getGenre())
                 .aspectRatio(project.getAspectRatio())
                 .artStyle(project.getArtStyle())
-                .artStyleDescription(styleDescription)
-                .artStyleImagePrompt(styleImagePrompt)
+                .artStyleName(resolvedStyle == null ? null : resolvedStyle.name())
+                .artStyleDescription(resolvedStyle == null ? project.getArtStyleDescription() : resolvedStyle.description())
+                .artStyleImagePrompt(resolvedStyle == null ? project.getArtStyleImagePrompt() : resolvedStyle.scenePromptEn())
+                .artStyleImagePromptZh(resolvedStyle == null ? null : resolvedStyle.scenePromptZh())
+                .artStyleSheetPrompt(resolvedStyle == null ? null : resolvedStyle.sheetPromptEn())
+                .artStyleSheetPromptZh(resolvedStyle == null ? null : resolvedStyle.sheetPromptZh())
+                .artStyleNegativePrompt(resolvedStyle == null ? null : resolvedStyle.negativePromptEn())
+                .artStyleNegativePromptZh(resolvedStyle == null ? null : resolvedStyle.negativePromptZh())
+                .worldVisualBible(worldBible)
                 .build();
     }
 
-    /** 构建资产图片类字段上下文，包含显式参考图与自动回填的同资产基准一致性锚点图。 */
-    private PromptDraftContext imageContext(long projectId, PromptDraftRequest request, PromptProjectContext projectContext) {
+    /**
+     * 构建项目级《世界美术圣经》生成或增量更新上下文：
+     * 聚合项目基础信息、已有圣经、章节摘要与原文摘录以及全项目资产目录（场景优先），支撑圣经提炼与场景母子拓扑识别。
+     */
+    private PromptDraftContext worldVisualBibleContext(
+            long projectId,
+            PromptDraftRequest request,
+            PromptProjectContext projectContext,
+            boolean autoApply) {
+        List<ProjectAsset> projectAssets = assets.findProject(projectId);
+        List<PromptAssetContext> compactAssets = projectAssets == null
+                ? List.of()
+                : projectAssets.stream()
+                        .sorted(Comparator
+                                .comparingInt((ProjectAsset candidate) -> candidate.getAssetKind() == ProjectAssetKind.SCENE ? 0 : 1)
+                                .thenComparing(ProjectAsset::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                        .limit(WorldVisualBibleConstants.MAX_BIBLE_ASSETS)
+                        .map(PromptDraftService::toCompactSiblingAssetContext)
+                        .toList();
+        List<PromptWorldBibleChapterContext> worldChapters = loadWorldBibleChapters(projectId, request.chapterId());
+        return PromptDraftContext.builder()
+                .field(request.field())
+                .project(projectContext)
+                .autoApply(autoApply ? Boolean.TRUE : null)
+                .siblingAssets(compactAssets)
+                .worldChapters(worldChapters)
+                .references(List.of())
+                .anchorVisuals(List.of())
+                .shotAssets(List.of())
+                .userInstruction(normalizeOptional(request.userInstruction()))
+                .build();
+    }
+
+    /** 读取项目已导入章节的紧凑摘要与片段摘录（优先包含本次触发章节及前序章节），单表查询无多余连表。 */
+    private List<PromptWorldBibleChapterContext> loadWorldBibleChapters(long projectId, Long focusChapterId) {
+        if (scripts == null || chapters == null) {
+            return List.of();
+        }
+        ProjectScript script = scripts.findByProjectId(projectId).orElse(null);
+        if (script == null) {
+            return List.of();
+        }
+        List<ProjectScriptChapter> summaries = chapters.findSummaries(script.getId());
+        if (summaries == null || summaries.isEmpty()) {
+            return List.of();
+        }
+        List<ProjectScriptChapter> ordered = new ArrayList<>(summaries.size());
+        if (focusChapterId != null) {
+            summaries.stream()
+                    .filter(ch -> Objects.equals(ch.getId(), focusChapterId))
+                    .findFirst()
+                    .ifPresent(ordered::add);
+        }
+        for (ProjectScriptChapter summary : summaries) {
+            if (ordered.size() >= WorldVisualBibleConstants.MAX_BIBLE_CHAPTERS) {
+                break;
+            }
+            boolean alreadyIncluded = ordered.stream().anyMatch(item -> Objects.equals(item.getId(), summary.getId()));
+            if (!alreadyIncluded) {
+                ordered.add(summary);
+            }
+        }
+        List<PromptWorldBibleChapterContext> result = new ArrayList<>(ordered.size());
+        for (ProjectScriptChapter summary : ordered) {
+            ProjectScriptChapter full = chapters.findByIdAndScript(summary.getId(), script.getId()).orElse(summary);
+            String excerpt = truncateOptional(full.getRawContent(), WorldVisualBibleConstants.MAX_BIBLE_CHAPTER_EXCERPT_CHARS);
+            result.add(new PromptWorldBibleChapterContext(
+                    full.getSortOrder(),
+                    normalizeOptional(full.getTitle()),
+                    truncateOptional(full.getSynopsis(), 300),
+                    excerpt));
+        }
+        return List.copyOf(result);
+    }
+
+    /** 构建资产美术概念深化上下文：注入目标资产档案、章节原文摘录与同项目其他资产清单（用于防撞脸）。 */
+    private PromptDraftContext assetConceptContext(
+            long projectId,
+            PromptDraftRequest request,
+            PromptProjectContext projectContext,
+            boolean autoApply) {
         ProjectAsset asset = assets.findAsset(projectId, request.assetId())
                 .orElseThrow(PromptDraftService::invalidTarget);
-        AssetVisual stored = request.visualId() == null ? null : assets.findVisual(request.visualId())
-                .filter(visual -> Objects.equals(visual.getProjectAssetId(), asset.getId()))
-                .orElseThrow(PromptDraftService::invalidTarget);
-        ImageDraft image = request.image() == null ? savedImage(Objects.requireNonNull(stored)) : request.image();
-        if (image.visualKind().getAssetKind() != asset.getAssetKind()) {
-            throw invalidTarget();
-        }
-        PromptAssetContext assetContext = new PromptAssetContext(asset.getAssetKind(), new ProjectAssetContracts.Fields(
+        ProjectScriptChapter chapter = chapter(projectId, request.chapterId());
+        List<ProjectAsset> projectAssets = assets.findProject(projectId);
+        List<PromptAssetContext> siblingAssets = projectAssets == null
+                ? List.of()
+                : projectAssets.stream()
+                        .filter(candidate -> !Objects.equals(candidate.getId(), asset.getId()))
+                        .sorted(Comparator
+                                .comparingInt((ProjectAsset candidate) -> candidate.getAssetKind() == asset.getAssetKind() ? 0 : 1)
+                                .thenComparing(ProjectAsset::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                        .limit(PromptDraftConstants.MAX_SIBLING_ASSETS)
+                        .map(PromptDraftService::toCompactSiblingAssetContext)
+                        .toList();
+        return PromptDraftContext.builder()
+                .field(request.field())
+                .project(projectContext)
+                .chapter(chapterContext(chapter, asset.getDisplayName()))
+                .asset(toAssetContext(asset))
+                .targetAssetId(autoApply ? asset.getId() : null)
+                .autoApply(autoApply ? Boolean.TRUE : null)
+                .siblingAssets(siblingAssets)
+                .references(List.of())
+                .anchorVisuals(List.of())
+                .shotAssets(List.of())
+                .userInstruction(normalizeOptional(request.userInstruction()))
+                .build();
+    }
+
+    /** 将项目资产转换为完整上下文投影（包含场景母子归属与空间方位）。 */
+    private static PromptAssetContext toAssetContext(ProjectAsset asset) {
+        return new PromptAssetContext(asset.getAssetKind(), new ProjectAssetContracts.Fields(
                 asset.getDisplayName(),
                 asset.getOverview(),
                 asset.getRoleLabel(),
@@ -331,17 +590,57 @@ public class PromptDraftService {
                 asset.getLocationDescription(),
                 asset.getEnvironmentDescription(),
                 asset.getLightingDescription(),
-                asset.getMaterialDescription()));
+                asset.getMaterialDescription(),
+                asset.getParentAssetId(),
+                asset.getSpatialRelation()));
+    }
+
+    /** 将同项目其他资产裁剪为紧凑摘要投影，供概念设计师进行世界观协同或角色差异化对照。 */
+    private static PromptAssetContext toCompactSiblingAssetContext(ProjectAsset asset) {
+        return new PromptAssetContext(asset.getAssetKind(), new ProjectAssetContracts.Fields(
+                asset.getDisplayName(),
+                truncateOptional(asset.getOverview(), 180),
+                normalizeOptional(asset.getRoleLabel()),
+                truncateOptional(asset.getIdentityDescription(), 140),
+                normalizeOptional(asset.getAgeGroup()),
+                truncateOptional(asset.getAppearanceDescription(), 260),
+                truncateOptional(asset.getCostumeDescription(), 260),
+                truncateOptional(asset.getLocationDescription(), 140),
+                truncateOptional(asset.getEnvironmentDescription(), 260),
+                truncateOptional(asset.getLightingDescription(), 140),
+                truncateOptional(asset.getMaterialDescription(), 160),
+                asset.getParentAssetId(),
+                truncateOptional(asset.getSpatialRelation(), 160)));
+    }
+
+    /** 构建资产图片类字段上下文：包含跨资产参考图与角色说明、关联场景拓扑上下文以及同资产一致性锚点图。 */
+    private PromptDraftContext imageContext(
+            long projectId,
+            MangaProject project,
+            PromptDraftRequest request,
+            PromptProjectContext projectContext) {
+        ProjectAsset asset = assets.findAsset(projectId, request.assetId())
+                .orElseThrow(PromptDraftService::invalidTarget);
+        AssetVisual stored = request.visualId() == null ? null : assets.findVisual(request.visualId())
+                .filter(visual -> Objects.equals(visual.getProjectAssetId(), asset.getId()))
+                .orElseThrow(PromptDraftService::invalidTarget);
+        ImageDraft image = request.image() == null ? savedImage(Objects.requireNonNull(stored)) : request.image();
+        if (image.visualKind().getAssetKind() != asset.getAssetKind()) {
+            throw invalidTarget();
+        }
+        PromptAssetContext assetContext = toAssetContext(asset);
         ProjectScriptChapter chapter = chapter(projectId, request.chapterId());
-        List<PromptReferenceContext> selectedReferences = references(asset, request.visualId(), image.referenceVisualIds());
+        List<PromptReferenceContext> selectedReferences = references(projectId, project, asset, request.visualId(), image);
         List<PromptReferenceContext> anchorVisuals = selectedReferences.isEmpty()
                 ? autoAnchorVisuals(asset, request.visualId())
                 : List.of();
+        List<PromptRelatedSceneContext> relatedScenes = resolveRelatedScenes(projectId, asset, image.visualKind());
         return PromptDraftContext.builder()
                 .field(request.field())
                 .project(projectContext)
                 .chapter(chapterContext(chapter, asset.getDisplayName()))
                 .asset(assetContext)
+                .relatedScenes(relatedScenes)
                 .references(selectedReferences)
                 .anchorVisuals(anchorVisuals)
                 .image(image)
@@ -350,36 +649,179 @@ public class PromptDraftService {
                 .build();
     }
 
-    /** 从已保存图片项还原图片草稿参数。 */
+    /** 从已保存图片项还原包含参考角色的图片草稿参数。 */
     private ImageDraft savedImage(AssetVisual visual) {
-        List<Long> referenceIds = assets.findReferences(List.of(visual.getId())).stream()
+        List<AssetVisualReference> savedRefs = assets.findReferences(List.of(visual.getId()));
+        List<Long> referenceIds = savedRefs.stream()
                 .map(AssetVisualReference::getReferenceVisualId)
+                .toList();
+        List<AssetVisualReferenceItem> referenceItems = savedRefs.stream()
+                .map(ref -> new AssetVisualReferenceItem(ref.getReferenceVisualId(), ref.getReferenceRole()))
                 .toList();
         return new ImageDraft(
                 visual.getVisualKind(),
                 visual.getPrompt(),
                 visual.getNegativePrompt(),
                 referenceIds,
+                referenceItems,
                 visual.getImageWidth(),
                 visual.getImageHeight());
     }
 
-    /** 校验并收集用户显式选择的同资产参考图提示词上下文。 */
-    private List<PromptReferenceContext> references(ProjectAsset asset, Long visualId, List<Long> selected) {
-        if (selected == null || selected.isEmpty()) {
+    /** 校验并收集用户显式选择的同项目参考图提示词上下文（放开同资产限制并保留参考角色语义）。 */
+    private List<PromptReferenceContext> references(
+            long projectId,
+            MangaProject project,
+            ProjectAsset targetAsset,
+            Long currentVisualId,
+            ImageDraft image) {
+        List<AssetVisualReferenceItem> requested = resolveRequestedReferenceItems(image);
+        if (requested.isEmpty()) {
             return List.of();
         }
-        List<Long> ids = selected.stream().distinct().toList();
-        Map<Long, AssetVisual> byId = assets.findVisualIds(ids).stream()
-                .filter(visual -> Objects.equals(visual.getProjectAssetId(), asset.getId()))
-                .collect(Collectors.toMap(AssetVisual::getId, Function.identity()));
-        if (byId.size() != ids.size() || ids.stream().anyMatch(id -> id.equals(visualId))) {
+        List<Long> ids = requested.stream().map(AssetVisualReferenceItem::referenceVisualId).toList();
+        if (ids.stream().distinct().count() != ids.size() || ids.stream().anyMatch(id -> id.equals(currentVisualId))) {
             throw invalidTarget();
         }
-        return ids.stream()
-                .map(byId::get)
-                .map(PromptDraftService::toReferenceContext)
+        List<AssetVisual> foundVisuals = assets.findVisualIds(ids);
+        Set<Long> refAssetIds = foundVisuals.stream()
+                .map(AssetVisual::getProjectAssetId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, ProjectAsset> refAssetsById = assets.findProjectAssetsByIds(projectId, refAssetIds).stream()
+                .collect(Collectors.toMap(ProjectAsset::getId, Function.identity()));
+        Map<Long, AssetVisual> byId = foundVisuals.stream()
+                .filter(visual -> refAssetsById.containsKey(visual.getProjectAssetId()))
+                .collect(Collectors.toMap(AssetVisual::getId, Function.identity()));
+        if (byId.size() != ids.size()) {
+            throw invalidTarget();
+        }
+        Long styleAnchorVisualId = project == null ? null : project.getStyleAnchorVisualId();
+        List<PromptReferenceContext> result = new ArrayList<>(requested.size());
+        for (AssetVisualReferenceItem item : requested) {
+            AssetVisual refVisual = byId.get(item.referenceVisualId());
+            ProjectAsset refAsset = refAssetsById.get(refVisual.getProjectAssetId());
+            boolean sameAsset = Objects.equals(refAsset.getId(), targetAsset.getId());
+            boolean isStyleAnchor = Objects.equals(refVisual.getId(), styleAnchorVisualId);
+            AssetReferenceRole role = AssetReferenceRole.resolveDefault(
+                    item.role(), sameAsset, targetAsset.getAssetKind(), refAsset.getAssetKind(), isStyleAnchor);
+            String promptSummary = sameAsset
+                    ? refVisual.getPrompt()
+                    : truncateOptional(stripStudioSheetBoilerplate(refVisual.getPrompt()),
+                            WorldVisualBibleConstants.MAX_REFERENCE_PROMPT_SUMMARY_CHARS);
+            result.add(new PromptReferenceContext(
+                    refVisual.getVisualKind(),
+                    refVisual.getDisplayName(),
+                    promptSummary,
+                    sameAsset ? refVisual.getNegativePrompt() : null,
+                    refAsset.getAssetKind(),
+                    refAsset.getDisplayName(),
+                    role));
+        }
+        return List.copyOf(result);
+    }
+
+    /** 从图片草稿中提取带角色的参考列表，未传 references 时自动兼容 referenceVisualIds。 */
+    private static List<AssetVisualReferenceItem> resolveRequestedReferenceItems(ImageDraft image) {
+        if (image.references() != null && !image.references().isEmpty()) {
+            return image.references();
+        }
+        if (image.referenceVisualIds() == null || image.referenceVisualIds().isEmpty()) {
+            return List.of();
+        }
+        return image.referenceVisualIds().stream()
+                .distinct()
+                .map(id -> new AssetVisualReferenceItem(id, null))
                 .toList();
+    }
+
+    /**
+     * 为场景资产（或角色实景定妆图）收集关联场景上下文：
+     * 优先按「归属母场景 → 同母场景兄弟场景 → 下属子场景 → 项目其他已建场景」排序并裁剪至安全上下文预算。
+     */
+    private List<PromptRelatedSceneContext> resolveRelatedScenes(
+            long projectId,
+            ProjectAsset targetAsset,
+            AssetVisualKind visualKind) {
+        boolean needsSceneContext = targetAsset.getAssetKind() == ProjectAssetKind.SCENE
+                || visualKind == AssetVisualKind.CONTEXT;
+        if (!needsSceneContext) {
+            return List.of();
+        }
+        List<ProjectAsset> allScenes = assets.findProjectByKind(projectId, ProjectAssetKind.SCENE);
+        if (allScenes == null || allScenes.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, ProjectAsset> scenesById = allScenes.stream()
+                .collect(Collectors.toMap(ProjectAsset::getId, Function.identity()));
+        List<ProjectAsset> prioritized = new ArrayList<>();
+        List<String> relationTypes = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        if (targetAsset.getId() != null) {
+            seen.add(targetAsset.getId());
+        }
+        Long parentId = targetAsset.getParentAssetId();
+        if (parentId != null && scenesById.containsKey(parentId) && seen.add(parentId)) {
+            prioritized.add(scenesById.get(parentId));
+            relationTypes.add(WorldVisualBibleConstants.RELATION_PARENT_MASTER);
+        }
+        if (parentId != null) {
+            for (ProjectAsset candidate : allScenes) {
+                if (prioritized.size() >= WorldVisualBibleConstants.MAX_RELATED_SCENES) {
+                    break;
+                }
+                if (Objects.equals(candidate.getParentAssetId(), parentId) && seen.add(candidate.getId())) {
+                    prioritized.add(candidate);
+                    relationTypes.add(WorldVisualBibleConstants.RELATION_SIBLING_SAME_AREA);
+                }
+            }
+        }
+        for (ProjectAsset candidate : allScenes) {
+            if (prioritized.size() >= WorldVisualBibleConstants.MAX_RELATED_SCENES) {
+                break;
+            }
+            if (targetAsset.getId() != null
+                    && Objects.equals(candidate.getParentAssetId(), targetAsset.getId())
+                    && seen.add(candidate.getId())) {
+                prioritized.add(candidate);
+                relationTypes.add(WorldVisualBibleConstants.RELATION_CHILD_LOCATION);
+            }
+        }
+        for (ProjectAsset candidate : allScenes) {
+            if (prioritized.size() >= WorldVisualBibleConstants.MAX_RELATED_SCENES) {
+                break;
+            }
+            if (seen.add(candidate.getId())) {
+                prioritized.add(candidate);
+                relationTypes.add(WorldVisualBibleConstants.RELATION_PROJECT_SCENE);
+            }
+        }
+        if (prioritized.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<AssetVisual>> visualsByScene = assets.findVisuals(
+                        prioritized.stream().map(ProjectAsset::getId).toList())
+                .stream()
+                .collect(Collectors.groupingBy(AssetVisual::getProjectAssetId));
+        List<PromptRelatedSceneContext> related = new ArrayList<>(prioritized.size());
+        for (int i = 0; i < prioritized.size(); i++) {
+            ProjectAsset scene = prioritized.get(i);
+            List<AssetVisual> sceneVisuals = visualsByScene.getOrDefault(scene.getId(), List.of());
+            boolean hasGeneratedVisual = sceneVisuals.stream().anyMatch(v -> v.getCurrentArtifactId() != null);
+            String visualAnchor = truncateOptional(
+                    resolvePrimaryVisualPrompt(scene, sceneVisuals),
+                    WorldVisualBibleConstants.MAX_RELATED_SCENE_VISUAL_CHARS);
+            related.add(new PromptRelatedSceneContext(
+                    relationTypes.get(i),
+                    scene.getDisplayName(),
+                    normalizeOptional(scene.getSpatialRelation()),
+                    truncateOptional(scene.getLocationDescription(), 180),
+                    truncateOptional(scene.getEnvironmentDescription(), 260),
+                    truncateOptional(scene.getLightingDescription(), 140),
+                    visualAnchor,
+                    hasGeneratedVisual));
+        }
+        return List.copyOf(related);
     }
 
     /**
@@ -450,7 +892,6 @@ public class PromptDraftService {
                 working.videoMode(),
                 working.videoReferences());
         ProjectScriptChapter chapter = chapter(projectId, chapterId);
-        String cue = StringUtils.hasText(shot.sceneName()) ? shot.sceneName() : shot.title();
         Long neighborChapterId = chapterId != null ? chapterId : (saved == null ? null : saved.getChapterId());
         PromptShotNeighborContext previousShot = null;
         PromptShotNeighborContext nextShot = null;
@@ -470,13 +911,19 @@ public class PromptDraftService {
                 }
             }
         }
-        Integer recommendedSeconds = request.field() == PromptDraftRequest.Field.VIDEO_PROMPT
+        Integer recommendedSeconds = (request.field() == PromptDraftRequest.Field.VIDEO_PROMPT
+                || request.field() == PromptDraftRequest.Field.SHOT_STAGING)
                 ? VideoDurationAdvisor.recommendSeconds(shot.dialogue(), shot.durationSeconds(), shot.content())
                 : null;
         return PromptDraftContext.builder()
                 .field(request.field())
                 .project(projectContext)
-                .chapter(chapterContext(chapter, cue))
+                .chapter(chapterContext(
+                        chapter,
+                        extractExcerptCue(shot.dialogue()),
+                        extractExcerptCue(shot.content()),
+                        shot.sceneName(),
+                        shot.title()))
                 .references(List.of())
                 .anchorVisuals(List.of())
                 .shot(shot)
@@ -563,28 +1010,89 @@ public class PromptDraftService {
                 .stream()
                 .collect(Collectors.groupingBy(AssetVisual::getProjectAssetId));
         return selected.stream()
-                .map(asset -> PromptShotAssetContext.builder()
-                        .kind(asset.getAssetKind())
-                        .name(asset.getDisplayName())
-                        .appearance(asset.getAppearanceDescription())
-                        .costume(asset.getCostumeDescription())
-                        .environment(asset.getEnvironmentDescription())
-                        .lighting(asset.getLightingDescription())
-                        .material(asset.getMaterialDescription())
-                        .primaryVisualPrompt(resolvePrimaryVisualPrompt(
-                                asset, visualsByAssetId.getOrDefault(asset.getId(), List.of())))
-                        .build())
+                .map(asset -> {
+                    List<AssetVisual> assetVisuals = visualsByAssetId.getOrDefault(asset.getId(), List.of());
+                    List<String> availableVisuals = summarizeAvailableVisuals(assetVisuals);
+                    return PromptShotAssetContext.builder()
+                            .kind(asset.getAssetKind())
+                            .name(asset.getDisplayName())
+                            .roleLabel(normalizeOptional(asset.getRoleLabel()))
+                            .overview(truncateOptional(asset.getOverview(), 300))
+                            .identity(truncateOptional(asset.getIdentityDescription(), 240))
+                            .appearance(asset.getAppearanceDescription())
+                            .costume(asset.getCostumeDescription())
+                            .environment(asset.getEnvironmentDescription())
+                            .lighting(asset.getLightingDescription())
+                            .material(asset.getMaterialDescription())
+                            .availableVisuals(availableVisuals.isEmpty() ? null : availableVisuals)
+                            .primaryVisualPrompt(resolvePrimaryVisualPrompt(asset, assetVisuals))
+                            .build();
+                })
                 .toList();
     }
 
-    /** 解析资产用于镜头生图/视频一致性锚定的核心基准图提示词。 */
+    /** 汇总单个资产当前已创建的视觉设定图清单（包含名称、视觉类型与是否已有成图），供演出导演推荐挂载参考图。 */
+    private static List<String> summarizeAvailableVisuals(List<AssetVisual> visuals) {
+        if (visuals == null || visuals.isEmpty()) {
+            return List.of();
+        }
+        return visuals.stream()
+                .sorted(Comparator.comparing(AssetVisual::getId))
+                .limit(6)
+                .map(visual -> {
+                    String title = StringUtils.hasText(visual.getDisplayName())
+                            ? visual.getDisplayName().strip()
+                            : (visual.getVisualKind() == null ? "视觉图" : visual.getVisualKind().getDisplayName());
+                    String kind = visual.getVisualKind() == null ? "" : visual.getVisualKind().getDisplayName();
+                    boolean generated = visual.getCurrentArtifactId() != null;
+                    String suffix = generated ? "已生图" : "未生图";
+                    return StringUtils.hasText(kind) && !title.equals(kind)
+                            ? "%s（%s·%s）".formatted(title, kind, suffix)
+                            : "%s（%s）".formatted(title, suffix);
+                })
+                .toList();
+    }
+
+    /** 解析资产用于镜头生图/视频一致性锚定的核心基准图精简摘要（剥离纯白棚拍/正交三视图等设定表样板，避免撑爆视频提示词）。 */
     private static String resolvePrimaryVisualPrompt(ProjectAsset asset, List<AssetVisual> visuals) {
         return visuals.stream()
-                .filter(visual -> StringUtils.hasText(visual.getPrompt()))
+                .filter(visual -> StringUtils.hasText(visual.getPrompt()) || StringUtils.hasText(visual.getPromptZh()))
                 .min(Comparator.comparingInt((AssetVisual visual) -> anchorPriority(asset, visual))
                         .thenComparing(AssetVisual::getId))
-                .map(AssetVisual::getPrompt)
+                .map(visual -> StringUtils.hasText(visual.getPrompt()) ? visual.getPrompt() : visual.getPromptZh())
+                .map(PromptDraftService::stripStudioSheetBoilerplate)
+                .map(summary -> truncateOptional(summary, PromptDraftConstants.MAX_SHOT_ASSET_VISUAL_PROMPT_CHARS))
                 .orElse(null);
+    }
+
+    /** 过滤资产设定表中与动态镜头无关的纯白底/正交布局/A字站姿模块，保留相貌、发型、服饰与材质核心锚点。 */
+    private static String stripStudioSheetBoilerplate(String rawPrompt) {
+        if (!StringUtils.hasText(rawPrompt)) {
+            return null;
+        }
+        String[] lines = rawPrompt.strip().split("\\r?\\n");
+        if (lines.length <= 1) {
+            return rawPrompt.strip();
+        }
+        List<String> kept = new java.util.ArrayList<>(lines.length);
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (trimmed.startsWith("[Framing & View]")
+                    || trimmed.startsWith("[Background & Lighting]")
+                    || trimmed.startsWith("[Pose & Action]")
+                    || trimmed.startsWith("[Scene Purity]")
+                    || trimmed.startsWith("【视图与构图】")
+                    || trimmed.startsWith("【背景与打光】")
+                    || trimmed.startsWith("【姿势与动作】")
+                    || trimmed.startsWith("【空镜纯净约束】")) {
+                continue;
+            }
+            kept.add(trimmed);
+        }
+        return kept.isEmpty() ? rawPrompt.strip() : String.join(" ", kept);
     }
 
     /** 按可选章节主键读取所属项目章节。 */
@@ -592,18 +1100,44 @@ public class PromptDraftService {
         return chapterId == null ? null : revisions.chapter(projectId, chapterId);
     }
 
-    /** 围绕命中线索截取有界章节原文摘录。 */
-    private static PromptChapterContext chapterContext(ProjectScriptChapter chapter, String cue) {
+    /** 围绕首个命中的原文线索截取有界章节原文摘录，优先定位到当前镜头对应的小说段落。 */
+    private static PromptChapterContext chapterContext(ProjectScriptChapter chapter, String... cues) {
         if (chapter == null) {
             return null;
         }
         String source = chapter.getRawContent();
         if (source != null && source.length() > PromptDraftConstants.CHAPTER_EXCERPT_CHARS) {
-            int match = StringUtils.hasText(cue) ? source.indexOf(cue.strip()) : -1;
+            int match = -1;
+            if (cues != null) {
+                for (String cue : cues) {
+                    if (StringUtils.hasText(cue)) {
+                        int found = source.indexOf(cue.strip());
+                        if (found >= 0) {
+                            match = found;
+                            break;
+                        }
+                    }
+                }
+            }
             int start = Math.max(0, match - PromptDraftConstants.CHAPTER_EXCERPT_BEFORE_MATCH);
             source = source.substring(start, Math.min(start + PromptDraftConstants.CHAPTER_EXCERPT_CHARS, source.length()));
         }
         return new PromptChapterContext(chapter.getTitle(), chapter.getSynopsis(), source);
+    }
+
+    /** 从对白或画面内容提取去标点后的短片段，用于精准定位章节原文对应段落。 */
+    private static String extractExcerptCue(String text) {
+        if (!StringUtils.hasText(text)) {
+            return null;
+        }
+        String cleaned = text.replaceAll("[「」『』“”\"'‘’《》【】（）()\\s]+", "");
+        String[] segments = cleaned.split("[，。！？、；：:,.!?;]+");
+        for (String segment : segments) {
+            if (segment.length() >= 4) {
+                return segment.substring(0, Math.min(segment.length(), 10));
+            }
+        }
+        return cleaned.length() >= 4 ? cleaned.substring(0, Math.min(cleaned.length(), 10)) : null;
     }
 
     /** 计算请求对象规范化后的稳定 UUID 指纹。 */

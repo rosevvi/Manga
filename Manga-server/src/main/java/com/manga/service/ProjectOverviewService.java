@@ -322,8 +322,12 @@ public class ProjectOverviewService {
             return ProjectOverviewStyleResponse.builder()
                     .key(preset.key())
                     .name(preset.name())
-                    .description(preset.description())
-                    .imagePrompt(preset.imagePrompt())
+                    .description(blankToNull(project.artStyleDescription()) != null
+                            ? blankToNull(project.artStyleDescription())
+                            : preset.description())
+                    .imagePrompt(blankToNull(project.artStyleImagePrompt()) != null
+                            ? blankToNull(project.artStyleImagePrompt())
+                            : preset.imagePrompt())
                     .referenceImageUrl(preset.referenceImagePath())
                     .build();
         }

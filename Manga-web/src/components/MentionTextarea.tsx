@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -7,12 +9,18 @@ import {
   type ComponentProps,
   type KeyboardEvent,
   type RefObject,
+  type UIEvent,
 } from 'react'
 import { AtSign, Film, Image as ImageIcon, Music, Plus } from 'lucide-react'
 import { resolveMediaUrl } from '@/api/mediaUrl'
 import type { PromptLanguage } from '@/api/promptDraftApi'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
+import {
+  extractReferencedTokens,
+  referenceTokenBadgeClass,
+  renderOverlayHighlightedText,
+} from './mentionHighlight'
 import {
   filterVideoMentionOptions,
   findActiveMentionQuery,
@@ -30,24 +38,29 @@ export interface MentionSupportProps {
 type MentionTextareaProps = Omit<ComponentProps<'textarea'>, 'value' | 'onChange'> & MentionSupportProps & {
   value: string
   onValueChange: (nextValue: string) => void
+  /** 是否在编辑框下方展示本文已引用 @ 资产的彩色映射条，默认开启。 */
+  showReferencedBar?: boolean
 }
 
-/** 支持输入 @ 呼出视频参考素材（首尾帧 / @PictureN / @AudioN / 章节资产）联想浮层的文本域。 */
+/** 支持输入 @ 呼出视频参考素材联想浮层，并在编辑态实时彩色高亮 @图N / @PictureN / @音频N / @首帧 / @尾帧 的文本域。 */
 export function MentionTextarea({
   value,
   onValueChange,
   mentionOptions = [],
   mentionLang = 'EN',
   onSelectMention,
+  showReferencedBar = true,
   className,
   disabled,
   onKeyDown,
   onClick,
   onKeyUp,
   onBlur,
+  onScroll,
   ...rest
 }: MentionTextareaProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const backdropRef = useRef<HTMLDivElement>(null)
   const {
     activeMatch,
     filteredOptions,
@@ -67,46 +80,126 @@ export function MentionTextarea({
     onSelectMention,
   })
 
-  return (
-    <div className="relative">
-      <Textarea
-        ref={textareaRef}
-        value={value}
-        disabled={disabled}
-        onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
-          onValueChange(event.target.value)
-          syncFromElement(event.target.value, event.target.selectionStart ?? event.target.value.length)
-        }}
-        onClick={(event) => {
-          syncFromElement(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)
-          onClick?.(event)
-        }}
-        onKeyUp={(event) => {
-          if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
-            syncFromElement(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)
-          }
-          onKeyUp?.(event)
-        }}
-        onKeyDown={(event) => {
-          if (handleKeyDown(event)) return
-          onKeyDown?.(event)
-        }}
-        onBlur={(event) => {
-          close()
-          onBlur?.(event)
-        }}
-        className={className}
-        {...rest}
-      />
+  const syncBackdropGeometry = useCallback(() => {
+    const el = textareaRef.current
+    const backdrop = backdropRef.current
+    if (!el || !backdrop) return
+    const computed = window.getComputedStyle(el)
+    const borderX = (parseFloat(computed.borderLeftWidth) || 0) + (parseFloat(computed.borderRightWidth) || 0)
+    const borderY = (parseFloat(computed.borderTopWidth) || 0) + (parseFloat(computed.borderBottomWidth) || 0)
+    if (el.clientWidth > 0) {
+      backdrop.style.width = `${el.clientWidth + borderX}px`
+    }
+    if (el.clientHeight > 0) {
+      backdrop.style.height = `${el.clientHeight + borderY}px`
+    }
+    backdrop.scrollTop = el.scrollTop
+    backdrop.scrollLeft = el.scrollLeft
+  }, [])
 
-      {activeMatch && (
-        <MentionPopover
-          options={filteredOptions}
-          activeIndex={activeIndex}
-          lang={mentionLang}
-          onHover={setActiveIndex}
-          onPick={pickOption}
+  useLayoutEffect(() => {
+    syncBackdropGeometry()
+  }, [value, className, syncBackdropGeometry])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      syncBackdropGeometry()
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [syncBackdropGeometry])
+
+  const referencedTokens = useMemo(
+    () => (showReferencedBar ? extractReferencedTokens(value, mentionOptions) : []),
+    [showReferencedBar, value, mentionOptions],
+  )
+  const hasText = value.length > 0
+
+  return (
+    <div className="space-y-1.5">
+      <div className="relative">
+        <div
+          ref={backdropRef}
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute top-0 left-0 z-0 min-h-[76px] w-full min-w-0 select-none overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-transparent bg-muted px-3 py-2 text-[13px] text-foreground',
+            className,
+            'border-transparent',
+          )}
+        >
+          {hasText ? renderOverlayHighlightedText(value, mentionOptions) : null}
+        </div>
+        <Textarea
+          ref={textareaRef}
+          value={value}
+          disabled={disabled}
+          onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
+            onValueChange(event.target.value)
+            syncFromElement(event.target.value, event.target.selectionStart ?? event.target.value.length)
+            syncBackdropGeometry()
+          }}
+          onScroll={(event: UIEvent<HTMLTextAreaElement>) => {
+            syncBackdropGeometry()
+            onScroll?.(event)
+          }}
+          onClick={(event) => {
+            syncFromElement(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)
+            onClick?.(event)
+          }}
+          onKeyUp={(event) => {
+            if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
+              syncFromElement(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)
+            }
+            onKeyUp?.(event)
+          }}
+          onKeyDown={(event) => {
+            if (handleKeyDown(event)) return
+            onKeyDown?.(event)
+          }}
+          onBlur={(event) => {
+            close()
+            onBlur?.(event)
+          }}
+          className={cn(
+            className,
+            'relative z-10 bg-transparent',
+            hasText && 'text-transparent caret-zinc-100 selection:bg-sky-500/35',
+          )}
+          {...rest}
         />
+
+        {activeMatch && (
+          <MentionPopover
+            options={filteredOptions}
+            activeIndex={activeIndex}
+            lang={mentionLang}
+            onHover={setActiveIndex}
+            onPick={pickOption}
+          />
+        )}
+      </div>
+
+      {referencedTokens.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+          <span className="text-zinc-500">已引用：</span>
+          {referencedTokens.map((item) => (
+            <span
+              key={item.raw}
+              title={item.attached && item.label ? `已关联：${item.label}` : '当前右侧未挂载此参考素材'}
+              className={cn(
+                'inline-flex max-w-[200px] items-center gap-1 rounded border px-1.5 py-px leading-tight',
+                referenceTokenBadgeClass(item.category, item.attached),
+              )}
+            >
+              <span className="shrink-0 font-mono font-medium">{item.raw}</span>
+              <span className="truncate opacity-80">
+                {item.attached && item.label ? item.label : '未关联'}
+              </span>
+            </span>
+          ))}
+        </div>
       )}
     </div>
   )

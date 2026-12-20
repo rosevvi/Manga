@@ -8,9 +8,14 @@ import {
 } from '@/api/promptDraftApi'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
+import {
+  referenceTokenBadgeClass,
+  renderHighlightedMentions,
+  type MentionTokenCategory,
+} from './mentionHighlight'
 import { MentionTextarea } from './MentionTextarea'
 import type { PendingPromptDraftMeta } from './pendingPromptDraftStore'
-import PromptDraftControl, { type BilingualRenderBinding } from './PromptDraftControl'
+import PromptDraftControl, { type BilingualDisplayState, type BilingualRenderBinding } from './PromptDraftControl'
 import type { PromptInstructionMode } from './promptDraftInstruction'
 import { isLikelyChinesePrompt, type BilingualPartialSyncContext } from './useBilingualPrompt'
 import type { VideoMentionOption } from './videoPromptHelpers'
@@ -63,6 +68,7 @@ export interface ModularVisualPromptEditorProps {
   onChange: (value: string) => void
   onChangeChinese?: (value: string) => void
   onChangeBilingual?: (englishValue: string, chineseValue: string) => void
+  onDisplayStateChange?: (state: BilingualDisplayState) => void
   onApplyAndSave?: (englishValue: string, chineseValue: string | null) => Promise<boolean | void> | boolean | void
 }
 
@@ -127,6 +133,7 @@ export default function ModularVisualPromptEditor({
   onChange,
   onChangeChinese,
   onChangeBilingual,
+  onDisplayStateChange,
   onApplyAndSave,
 }: ModularVisualPromptEditorProps) {
   const isVideoPrompt = field === PROMPT_DRAFT_FIELD.VIDEO_PROMPT
@@ -221,6 +228,7 @@ export default function ModularVisualPromptEditor({
       onApply={onChange}
       onApplyChinese={onChangeChinese}
       onApplyBilingual={onChangeBilingual}
+      onDisplayStateChange={onDisplayStateChange}
       onApplyAndSave={onApplyAndSave}
     >
       {(trigger, feedback, binding, instructionBar) => (
@@ -473,18 +481,28 @@ function ModularPromptBody({
             <AtSign className="h-3 w-3 text-zinc-500" aria-hidden="true" />
             <span>{boundMentions.length > 0 ? '已关联素材：' : '提示：输入 @ 可直接关联首尾帧、参考素材或章节资产'}</span>
           </span>
-          {boundMentions.map((item) => (
-            <span
-              key={item.id}
-              title={`${item.tokenEn} / ${item.tokenZh} · ${item.label}`}
-              className="inline-flex max-w-[180px] items-center gap-1 rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-zinc-200"
-            >
-              <span className="shrink-0 font-mono text-[10px] text-white">
-                {binding.displayLang === PROMPT_LANGUAGE.ZH ? item.tokenZh : item.tokenEn}
+          {boundMentions.map((item) => {
+            const category: MentionTokenCategory = item.kind === 'AUDIO'
+              ? 'AUDIO'
+              : (item.kind === 'FIRST_FRAME' || item.kind === 'LAST_FRAME')
+                ? 'KEYFRAME'
+                : 'IMAGE'
+            return (
+              <span
+                key={item.id}
+                title={`${item.tokenEn} / ${item.tokenZh} · ${item.label}`}
+                className={cn(
+                  'inline-flex max-w-[190px] items-center gap-1 rounded border px-1.5 py-0.5',
+                  referenceTokenBadgeClass(category, true),
+                )}
+              >
+                <span className="shrink-0 font-mono text-[10px] font-medium">
+                  {binding.displayLang === PROMPT_LANGUAGE.ZH ? item.tokenZh : item.tokenEn}
+                </span>
+                <span className="truncate opacity-80">{item.label}</span>
               </span>
-              <span className="truncate text-zinc-400">{item.label}</span>
-            </span>
-          ))}
+            )
+          })}
           {!readOnly && boundMentions.length > 0 && (
             <span className="ml-auto text-zinc-500">编辑框内输入 @ 快速引用</span>
           )}
@@ -496,11 +514,13 @@ function ModularPromptBody({
       {effectiveMode === 'raw' ? (
         readOnly ? (
           <p className="whitespace-pre-wrap rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs leading-relaxed text-zinc-300">
-            {binding.value || '—'}
+            {binding.value
+              ? renderHighlightedMentions(binding.value, mentionOptions, { showInlineLabel: true })
+              : '—'}
           </p>
         ) : (
           <div className="space-y-1">
-            {mentionOptions && mentionOptions.length > 0 ? (
+            {isVideoPrompt || (mentionOptions && mentionOptions.length > 0) ? (
               <MentionTextarea
                 id={rawInputId}
                 rows={10}
@@ -513,7 +533,7 @@ function ModularPromptBody({
                 onValueChange={binding.onChange}
                 placeholder={
                   binding.displayLang === PROMPT_LANGUAGE.ZH
-                    ? '每行以【模块名】开头，输入 @ 可关联参考素材；点击“同步回英文”生成英文原稿。'
+                    ? '每行以【模块名】开头，输入 @ 可关联参考素材；可直接保存并发送中文，也可按需同步回英文。'
                     : 'Use [Section] tags per line for modular editing, type @ to link references, or click AI Generate above.'
                 }
                 className="leading-relaxed"
@@ -528,7 +548,7 @@ function ModularPromptBody({
                 onChange={(event) => binding.onChange(event.target.value)}
                 placeholder={
                   binding.displayLang === PROMPT_LANGUAGE.ZH
-                    ? '每行以【模块名】开头，或直接编写完整中文提示词；点击“同步回英文”生成生图原稿。'
+                    ? '每行以【模块名】开头，或直接编写完整中文提示词；可直接保存并发送中文，也可按需同步回英文。'
                     : 'Use [Section] tags per line for modular editing, or click AI Generate above.'
                 }
                 className="leading-relaxed"
@@ -578,6 +598,7 @@ function ModularPromptBody({
                   dirty={dirtyKeySet.has(spec.key)}
                   disabled={disabled || binding.translating}
                   readOnly={readOnly}
+                  enableMentionHighlight={isVideoPrompt}
                   mentionOptions={mentionOptions}
                   mentionLang={binding.displayLang}
                   onSelectMention={onSelectMention}
@@ -668,6 +689,7 @@ function ModularPromptBody({
                         dirty={dirtyKeySet.has(spec.key)}
                         disabled={disabled || binding.translating}
                         readOnly={readOnly}
+                        enableMentionHighlight={isVideoPrompt}
                         mentionOptions={mentionOptions}
                         mentionLang={binding.displayLang}
                         onSelectMention={onSelectMention}
@@ -701,8 +723,8 @@ function ModularPromptBody({
               <span className="text-[11px] font-semibold text-zinc-200">完整提示词</span>
               <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-400">
                 {binding.displayLang === PROMPT_LANGUAGE.ZH
-                  ? '中文合并预览（提交生成时使用英文版）'
-                  : 'Agnes 实际提交 · 已自动剥离模块标签并转换 @ 引用'}
+                  ? '中文提交内容 · 生成视频时将直接发送此中文提示词'
+                  : '英文提交内容 · 生成视频时将直接发送此英文提示词'}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -730,34 +752,16 @@ function ModularPromptBody({
             </div>
           </div>
           <p className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/[0.06] bg-[#0b0b0e] px-3 py-2 text-xs leading-relaxed text-zinc-200">
-            {compiledFullPrompt ? renderHighlightedPrompt(compiledFullPrompt) : (
-              <span className="text-zinc-500">暂无提示词内容</span>
-            )}
+            {compiledFullPrompt
+              ? renderHighlightedMentions(compiledFullPrompt, mentionOptions, { showInlineLabel: false })
+              : (
+                <span className="text-zinc-500">暂无提示词内容</span>
+              )}
           </p>
         </section>
       )}
     </div>
   )
-}
-
-const REFERENCE_TOKEN_SPLIT_RE = /(<(?:Picture|Audio)\s+\d+>|@(?:Picture\s*\d+|Audio\s*\d+|FirstFrame|LastFrame|图\s*\d+|音频\s*\d+|首帧|尾帧))/gi
-
-function renderHighlightedPrompt(text: string): ReactNode {
-  const parts = text.split(REFERENCE_TOKEN_SPLIT_RE)
-  if (parts.length <= 1) return text
-  return parts.map((part, index) => {
-    if (index % 2 === 1) {
-      return (
-        <span
-          key={`${part}-${index}`}
-          className="mx-0.5 inline-block rounded border border-white/[0.14] bg-white/[0.08] px-1 py-0.2 font-mono text-[11px] text-white"
-        >
-          {part}
-        </span>
-      )
-    }
-    return part
-  })
 }
 
 interface SectionCardProps {
@@ -766,6 +770,7 @@ interface SectionCardProps {
   dirty: boolean
   disabled: boolean
   readOnly: boolean
+  enableMentionHighlight?: boolean
   mentionOptions?: VideoMentionOption[]
   mentionLang?: PromptLanguage
   onSelectMention?: (option: VideoMentionOption, lang: PromptLanguage) => string | null
@@ -778,13 +783,14 @@ function SectionCard({
   dirty,
   disabled,
   readOnly,
+  enableMentionHighlight = false,
   mentionOptions,
   mentionLang = 'EN',
   onSelectMention,
   onChange,
 }: SectionCardProps) {
   const fieldId = useId()
-  const useMentions = Boolean(mentionOptions && mentionOptions.length > 0)
+  const useMentions = enableMentionHighlight || Boolean(mentionOptions && mentionOptions.length > 0)
 
   return (
     <div
@@ -816,7 +822,7 @@ function SectionCard({
 
       {readOnly ? (
         <p className="whitespace-pre-wrap px-0.5 text-xs leading-relaxed text-zinc-300">
-          {value ? renderHighlightedPrompt(value) : '—'}
+          {value ? renderHighlightedMentions(value, mentionOptions, { showInlineLabel: true }) : '—'}
         </p>
       ) : useMentions ? (
         <MentionTextarea

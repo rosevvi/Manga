@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.ProjectAssetMapper">
+
+    <select id="findByProjectAndIds" resultType="com.manga.entity.ProjectAsset">
+        SELECT id, project_id, asset_kind, display_name, overview, role_label,
+               identity_description, age_group, appearance_description, costume_description,
+               location_description, environment_description, lighting_description, material_description,
+               primary_visual_id, parent_asset_id, spatial_relation,
+               created_at, updated_at, created_by, updated_by
+        FROM manga_project_asset
+        WHERE project_id = #{projectId}
+          AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY id ASC
+    </select>
+
+    <select id="findByProjectAndKind" resultType="com.manga.entity.ProjectAsset">
+        SELECT id, project_id, asset_kind, display_name, overview, role_label,
+               identity_description, age_group, appearance_description, costume_description,
+               location_description, environment_description, lighting_description, material_description,
+               primary_visual_id, parent_asset_id, spatial_relation,
+               created_at, updated_at, created_by, updated_by
+        FROM manga_project_asset
+        WHERE project_id = #{projectId}
+          AND asset_kind = #{assetKind}
+        ORDER BY id ASC
+    </select>
+
+    <update id="updateSceneTopology">
+        UPDATE manga_project_asset
+        SET parent_asset_id = #{parentAssetId},
+            spatial_relation = #{spatialRelation},
+            updated_by = #{updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{assetId}
+    </update>
+
+    <update id="clearParentAssetReferences">
+        UPDATE manga_project_asset
+        SET parent_asset_id = NULL,
+            updated_by = #{updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND parent_asset_id = #{parentAssetId}
+    </update>
+</mapper>

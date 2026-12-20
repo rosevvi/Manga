@@ -38,6 +38,13 @@
             ON v.profile_key = p.profile_key AND v.version_no = p.active_version
         WHERE p.enabled = TRUE AND v.status = 'PUBLISHED' ORDER BY p.id LIMIT #{limit}
     </select>
+    <select id="latestVersions" resultType="com.manga.entity.AgentProfileVersion">
+        SELECT v.id, v.profile_key, v.version_no, v.status, v.definition_json, v.definition_fingerprint,
+               v.published_at, v.published_by, v.created_at, v.updated_at, v.created_by, v.updated_by
+        FROM manga_agent_profile p JOIN manga_agent_profile_version v
+            ON v.profile_key = p.profile_key AND v.version_no = COALESCE(p.active_version, p.last_version)
+        ORDER BY p.id LIMIT #{limit}
+    </select>
     <select id="audits" resultType="com.manga.entity.AgentProfileAudit">
         SELECT id, profile_key, version_no, action, previous_active_version, active_version,
                profile_revision, definition_fingerprint, comment, created_at, updated_at, created_by, updated_by

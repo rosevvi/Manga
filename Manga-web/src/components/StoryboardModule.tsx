@@ -3,15 +3,13 @@ import { useTranslation } from 'react-i18next'
 import {
   ArrowDown,
   ArrowUp,
-  AudioLines,
   ChevronLeft,
   ChevronRight,
+  Clapperboard,
   Clock,
   FileText,
   Film,
-  Image as ImageIcon,
   LoaderCircle,
-  MessageSquare,
   Pencil,
   Plus,
   Save,
@@ -29,10 +27,10 @@ import {
 } from '@/api/projectApi'
 import { listChapterAssets } from '@/api/projectAssetApi'
 import { createManualRun, listProjectCreativeRuns } from '@/api/creativeRunApi'
-import { PROMPT_DRAFT_FIELD, type PromptLanguage } from '@/api/promptDraftApi'
+import { PROMPT_DRAFT_FIELD, PROMPT_LANGUAGE, type PromptLanguage } from '@/api/promptDraftApi'
 import { PROJECT_LIMITS, STORYBOARD_SHOT_STATUS } from '@/constants/project'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
-import { DEFAULT_VIDEO_SETTINGS, VIDEO_GENERATION_MODE, VIDEO_SECONDS_RANGE } from '@/constants/generation'
+import { DEFAULT_VIDEO_SETTINGS, VIDEO_GENERATION_MODE, VIDEO_MEDIA_LIMITS, VIDEO_PROMPT_MAX_SECONDS, VIDEO_SECONDS_RANGE } from '@/constants/generation'
 import { queryClient, queryKeys } from '@/lib/queryClient'
 import { toast } from '@/stores/toastStore'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
@@ -53,25 +51,27 @@ import StoryboardAssetImage from './StoryboardAssetImage'
 import StoryboardChapterAssets from './StoryboardChapterAssets'
 import StoryboardMediaPreview, { StoryboardVideoThumbnail } from './StoryboardMediaPreview'
 import ProjectStudioHeader from './ProjectStudioHeader'
-import PromptDraftControl from './PromptDraftControl'
+import PromptDraftControl, { type BilingualDisplayState } from './PromptDraftControl'
 import ModularVisualPromptEditor from './ModularVisualPromptEditor'
+import { MentionTextarea } from './MentionTextarea'
+import { renderHighlightedMentions } from './mentionHighlight'
 import WorkspaceSelect from './WorkspaceSelect'
 import {
   EMPTY_VIDEO_MEDIA_SELECTION,
-  maxVideoReferenceImages,
   type VideoMediaItem,
   type VideoMediaSelection,
 } from './videoMediaReferences'
 import {
   buildVideoMentionOptions,
   buildVideoReferenceHints,
+  findRecommendedUnattachedAssets,
+  parseStagingBlocks,
   recommendVideoDuration,
   type VideoDurationRecommendation,
   type VideoMentionOption,
 } from './videoPromptHelpers'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 
@@ -116,9 +116,7 @@ const SHOT_STATUS_LABELS: Record<string, string> = {
 }
 
 const SHOT_TEXT_FIELDS = [
-  ['content', '画面内容', PROJECT_LIMITS.shotContent, ImageIcon, PROMPT_DRAFT_FIELD.SHOT_CONTENT],
-  ['dialogue', '对白', PROJECT_LIMITS.shotDialogue, MessageSquare, PROMPT_DRAFT_FIELD.SHOT_DIALOGUE],
-  ['soundEffect', '声音与音效', PROJECT_LIMITS.shotSoundEffect, AudioLines, PROMPT_DRAFT_FIELD.SHOT_SOUND_EFFECT],
+  ['notes', '导演演出方案', PROJECT_LIMITS.shotNotes, Clapperboard, PROMPT_DRAFT_FIELD.SHOT_STAGING],
   ['videoPrompt', '视频提示词', PROJECT_LIMITS.shotVideoPrompt, FileText, PROMPT_DRAFT_FIELD.VIDEO_PROMPT],
 ] as const
 
@@ -203,7 +201,13 @@ export default function StoryboardModule({
   const [railStatus, setRailStatus] = useState<string>(ALL)
   const [videoSettings, setVideoSettings] = useState<{ seconds: number; aspectRatio: string }>(DEFAULT_VIDEO_SETTINGS)
   const [videoMedia, setVideoMedia] = useState<VideoMediaSelection>(EMPTY_VIDEO_MEDIA_SELECTION)
-  const [selectedVideoModel, setSelectedVideoModel] = useState<string | null>(null)
+  const [videoPromptState, setVideoPromptState] = useState<BilingualDisplayState>({
+    lang: PROMPT_LANGUAGE.EN,
+    value: '',
+    translating: false,
+  })
+  const [maxImages, setMaxImages] = useState<number>(VIDEO_MEDIA_LIMITS.standardMaxImages)
+  const [videoPanelExpandSignal, setVideoPanelExpandSignal] = useState(0)
   const [chapterAssets, setChapterAssets] = useState<any[]>([])
   const [serverChapterRuns, setServerChapterRuns] = useState<Record<string, ChapterStoryboardRun>>(() => initialActiveRuns)
   const [optimisticChapterRuns, setOptimisticChapterRuns] = useState<Record<string, ChapterStoryboardRun>>({})
@@ -217,6 +221,12 @@ export default function StoryboardModule({
   const current = useRef(false)
   const shotsRef = useRef(shots)
   shotsRef.current = shots
+  const videoMediaRef = useRef(videoMedia)
+  videoMediaRef.current = videoMedia
+  const chapterAssetsRef = useRef(chapterAssets)
+  chapterAssetsRef.current = chapterAssets
+  const maxImagesRef = useRef(maxImages)
+  maxImagesRef.current = maxImages
   const previousActiveRunsRef = useRef<Record<string, ChapterStoryboardRun>>(initialActiveRuns)
   const optimisticRunsRef = useRef<Record<string, ChapterStoryboardRun>>({})
   const pollChapterRunsRef = useRef<(() => void) | null>(null)
@@ -267,6 +277,25 @@ export default function StoryboardModule({
   const assetChapterId = editing ? form.chapterId : chapterId
   const promptSource = editing ? form : selectedShot
   const promptScope = `${projectId}:${selectedShot?.id ?? 'new'}:${promptSource?.chapterId ?? UNASSIGNED}`
+  useEffect(() => {
+    if (!promptSource) {
+      setVideoPromptState({ lang: PROMPT_LANGUAGE.EN, value: '', translating: false })
+    }
+  }, [promptSource])
+  const activeVideoPrompt = useMemo(() => {
+    if (!selectedShot) return ''
+    if (videoPromptState.lang === PROMPT_LANGUAGE.ZH) {
+      const resolvedZh = (!editing ? videoPromptState.value : (selectedShot.videoPromptZh ?? '')).trim()
+      if (resolvedZh) return resolvedZh
+      const savedZh = (selectedShot.videoPromptZh ?? '').trim()
+      if (savedZh) return savedZh
+      if (!selectedShot.videoPrompt?.trim()) {
+        return selectedShot.content?.trim() || selectedShot.title?.trim() || ''
+      }
+      return ''
+    }
+    return shotVideoPrompt(selectedShot)
+  }, [selectedShot, editing, videoPromptState.lang, videoPromptState.value])
   const videoReferenceHints = useMemo(() => buildVideoReferenceHints(videoMedia), [videoMedia])
   const promptTarget = promptSource ? {
     chapterId: promptSource.chapterId ?? null,
@@ -305,10 +334,53 @@ export default function StoryboardModule({
     }
   }, [selectedShot?.imageUrl, selectedShot?.imagePreviewUrl, selectedShot?.title])
 
+  const shotImageItemRef = useRef(shotImageItem)
+  shotImageItemRef.current = shotImageItem
+
   const videoMentionOptions = useMemo(
     () => buildVideoMentionOptions(videoMedia, chapterAssets, shotImageItem),
     [videoMedia, chapterAssets, shotImageItem],
   )
+
+  /** 导演演出方案生成后，自动将识别到的推荐章节资产参考图挂载到右侧视频面板。 */
+  const autoAttachStagingAssets = useCallback((stagingText: string) => {
+    const currentMedia = videoMediaRef.current
+    // 若用户已在首尾帧模式明确指定了首/尾帧，则保留其设置不覆盖，仍可手动点选下方芯片
+    if (
+      currentMedia.mode === VIDEO_GENERATION_MODE.KEYFRAME
+      && (currentMedia.firstFrame || currentMedia.lastFrame)
+    ) {
+      return
+    }
+    const capacity = Math.max(0, maxImagesRef.current - currentMedia.referenceImages.length)
+    if (capacity <= 0) return
+    const freshOptions = buildVideoMentionOptions(
+      currentMedia,
+      chapterAssetsRef.current,
+      shotImageItemRef.current,
+    )
+    const recommended = findRecommendedUnattachedAssets(stagingText, freshOptions, capacity)
+    const existingValues = new Set(currentMedia.referenceImages.map((item) => item.value))
+    const toAttach = recommended
+      .map((option) => option.mediaItem)
+      .filter((item): item is VideoMediaItem => Boolean(item && !existingValues.has(item.value)))
+    if (!toAttach.length) return
+
+    setVideoMedia((prev) => {
+      const seen = new Set(prev.referenceImages.map((item) => item.value))
+      const remaining = Math.max(0, maxImagesRef.current - prev.referenceImages.length)
+      const added = toAttach.filter((item) => !seen.has(item.value)).slice(0, remaining)
+      if (!added.length) return prev
+      return {
+        ...prev,
+        mode: VIDEO_GENERATION_MODE.REFERENCE,
+        referenceImages: [...prev.referenceImages, ...added],
+      }
+    })
+    setSidePanel(STORYBOARD_SIDE_PANEL.VIDEO)
+    setVideoPanelExpandSignal((count) => count + 1)
+    toast.info(`已自动关联 ${toAttach.length} 张参考图：${toAttach.map((item) => item.label).join('、')}`)
+  }, [])
 
   const handleSelectVideoMention = useCallback(
     (option: VideoMentionOption, lang: PromptLanguage): string | null => {
@@ -330,7 +402,6 @@ export default function StoryboardModule({
         }
         return lang === 'ZH' ? `@图${existingIndex + 1}` : `@Picture${existingIndex + 1}`
       }
-      const maxImages = maxVideoReferenceImages(selectedVideoModel)
       if (videoMedia.referenceImages.length >= maxImages) {
         toast.warning(`当前模型最多支持 ${maxImages} 张参考图，请先在右侧移除后再关联`)
         return null
@@ -344,7 +415,7 @@ export default function StoryboardModule({
       toast.info(`已关联至参考图 <Picture ${nextIndex}>：${option.label}`)
       return lang === 'ZH' ? `@图${nextIndex}` : `@Picture${nextIndex}`
     },
-    [videoMedia, selectedVideoModel],
+    [videoMedia, maxImages],
   )
 
   useEffect(() => {
@@ -353,7 +424,11 @@ export default function StoryboardModule({
   }, [stage])
 
   useEffect(() => {
-    setVideoSettings(DEFAULT_VIDEO_SETTINGS)
+    const rawDuration = Number(selectedShot?.durationSeconds ?? 0)
+    const initialSeconds = Number.isFinite(rawDuration) && rawDuration > 0
+      ? Math.max(VIDEO_SECONDS_RANGE.min, Math.min(VIDEO_SECONDS_RANGE.max, Math.round(rawDuration)))
+      : DEFAULT_VIDEO_SETTINGS.seconds
+    setVideoSettings({ ...DEFAULT_VIDEO_SETTINGS, seconds: initialSeconds })
     setVideoMedia(EMPTY_VIDEO_MEDIA_SELECTION)
   }, [projectId, selectedShot?.id])
 
@@ -551,7 +626,7 @@ export default function StoryboardModule({
     if (!selectedShot || creating) return
     const next = shotForm(selectedShot)
     if (!current.current) { setForm(next); setBaseline(JSON.stringify(next)); return }
-    const retained = { imageUrl: next.imageUrl, notes: next.notes }
+    const retained = { imageUrl: next.imageUrl }
     setForm((value) => ({ ...value, ...retained }))
     setBaseline((value) => JSON.stringify({ ...JSON.parse(value), ...retained }))
   }, [selectedShot, creating])
@@ -1010,6 +1085,8 @@ export default function StoryboardModule({
               videoReferenceHints={videoReferenceHints}
               videoMentionOptions={videoMentionOptions}
               onSelectVideoMention={handleSelectVideoMention}
+              onAutoAttachStagingAssets={autoAttachStagingAssets}
+              onVideoPromptStateChange={setVideoPromptState}
               recommendedDuration={recommendedDuration}
             />
 
@@ -1115,14 +1192,17 @@ export default function StoryboardModule({
               chapterId={assetChapterId}
               shot={selectedShot}
               loading={loading}
-              prompt={shotVideoPrompt(selectedShot)}
+              prompt={activeVideoPrompt}
+              promptLanguage={videoPromptState.lang}
+              promptTranslating={videoPromptState.translating}
               unsavedShot={editing && dirty}
               videoSettings={videoSettings}
               onVideoSettingsChange={(patch) => setVideoSettings((s) => ({ ...s, ...patch }))}
               videoMedia={videoMedia}
               onVideoMediaChange={setVideoMedia}
+              autoExpandSignal={videoPanelExpandSignal}
               recommendedDuration={recommendedDuration}
-              onSelectedModelChange={setSelectedVideoModel}
+              onReferenceLimitChange={setMaxImages}
             />
           </div>
 
@@ -1286,6 +1366,8 @@ function ShotDetailsFields({
   videoReferenceHints,
   videoMentionOptions,
   onSelectVideoMention,
+  onAutoAttachStagingAssets,
+  onVideoPromptStateChange,
   recommendedDuration,
 }: {
   shot: any
@@ -1306,6 +1388,8 @@ function ShotDetailsFields({
   videoReferenceHints: Array<{ token: string; kind: string; label: string }>
   videoMentionOptions: VideoMentionOption[]
   onSelectVideoMention: (option: VideoMentionOption, lang: PromptLanguage) => string | null
+  onAutoAttachStagingAssets: (stagingText: string) => void
+  onVideoPromptStateChange?: (state: BilingualDisplayState) => void
   recommendedDuration: VideoDurationRecommendation
 }) {
   const chapter = chapters.find((item) => String(item.id) === String(shot.chapterId))
@@ -1314,7 +1398,7 @@ function ShotDetailsFields({
   const { seconds, aspectRatio } = videoSettings
   const validVideoSeconds = Number.isInteger(seconds)
     && seconds >= VIDEO_SECONDS_RANGE.min
-    && seconds <= VIDEO_SECONDS_RANGE.max
+    && seconds <= VIDEO_PROMPT_MAX_SECONDS
 
   return (
     <fieldset disabled={saving} className="space-y-4">
@@ -1403,10 +1487,11 @@ function ShotDetailsFields({
       <dl className="space-y-3.5">
         {SHOT_TEXT_FIELDS.map(([field, label, max, Icon, draftField]) => {
           const isVideoPromptField = draftField === PROMPT_DRAFT_FIELD.VIDEO_PROMPT
+          const isStagingField = draftField === PROMPT_DRAFT_FIELD.SHOT_STAGING
           const value = isVideoPromptField ? (shot.videoPrompt ?? '') : shot[field] || ''
           const request = promptTarget ? { ...promptTarget, field: draftField } : null
           let unavailableReason: string | undefined
-          if (request && isVideoPromptField) {
+          if (request && (isVideoPromptField || isStagingField)) {
             request.shot = {
               ...request.shot,
               seconds,
@@ -1415,39 +1500,51 @@ function ShotDetailsFields({
               ...(videoReferenceHints.length > 0 ? { videoReferences: videoReferenceHints } : {}),
             }
             if (!validVideoSeconds) {
-              unavailableReason = `请将视频时长设为 ${VIDEO_SECONDS_RANGE.min}–${VIDEO_SECONDS_RANGE.max} 秒的整数`
+              unavailableReason = `请将视频时长设为 ${VIDEO_SECONDS_RANGE.min}–${VIDEO_PROMPT_MAX_SECONDS} 秒的整数`
             }
           }
           if (isVideoPromptField) {
+            const hasStagingPlan = Boolean((shot.notes ?? '').trim())
             const durationPill = (
-              <span
-                title={recommendedDuration.reason}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px]',
-                  recommendedDuration.exceedsMax
-                    ? 'border-amber-500/35 bg-amber-500/12 text-amber-200'
-                    : 'border-white/[0.08] bg-white/[0.04] text-zinc-300',
-                )}
-              >
-                <Clock size={11} className="shrink-0 text-zinc-400" aria-hidden="true" />
-                <span>
-                  建议 {recommendedDuration.seconds} 秒
-                  <span className="hidden sm:inline text-zinc-400">（{recommendedDuration.reason}）</span>
-                </span>
-                {seconds !== recommendedDuration.seconds && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onVideoSettingsChange({ seconds: recommendedDuration.seconds })
-                    }}
-                    className="cursor-pointer rounded bg-white/[0.12] px-1.5 py-0.5 text-[10px] font-medium text-white transition-colors hover:bg-white/[0.22] disabled:opacity-40"
+              <div className="flex flex-wrap items-center gap-1.5">
+                {hasStagingPlan && (
+                  <span
+                    title="生成视频提示词时会自动继承上方「导演演出方案」中的主体表演、空间转场与层次景致设计"
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-200"
                   >
-                    应用
-                  </button>
+                    <Clapperboard size={10} className="shrink-0" aria-hidden="true" />
+                    <span>已接入演出方案 · {seconds}秒</span>
+                  </span>
                 )}
-              </span>
+                <span
+                  title={recommendedDuration.reason}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px]',
+                    recommendedDuration.exceedsMax
+                      ? 'border-amber-500/35 bg-amber-500/12 text-amber-200'
+                      : 'border-white/[0.08] bg-white/[0.04] text-zinc-300',
+                  )}
+                >
+                  <Clock size={11} className="shrink-0 text-zinc-400" aria-hidden="true" />
+                  <span>
+                    建议 {recommendedDuration.seconds} 秒
+                    <span className="hidden sm:inline text-zinc-400">（{recommendedDuration.reason}）</span>
+                  </span>
+                  {seconds !== recommendedDuration.seconds && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onVideoSettingsChange({ seconds: recommendedDuration.seconds })
+                      }}
+                      className="cursor-pointer rounded bg-white/[0.12] px-1.5 py-0.5 text-[10px] font-medium text-white transition-colors hover:bg-white/[0.22] disabled:opacity-40"
+                    >
+                      应用
+                    </button>
+                  )}
+                </span>
+              </div>
             )
 
             return (
@@ -1476,6 +1573,7 @@ function ShotDetailsFields({
                   onChange={(candidate) => onChange('videoPrompt', candidate)}
                   onChangeChinese={(zh) => onChange('videoPromptZh', zh)}
                   onChangeBilingual={(en, zh) => onChangePatch({ videoPrompt: en, videoPromptZh: zh })}
+                  onDisplayStateChange={onVideoPromptStateChange}
                   onApplyAndSave={!editing && onSaveDraftPatch
                     ? (en, zh) => onSaveDraftPatch({ videoPrompt: en, videoPromptZh: zh ?? '' })
                     : undefined}
@@ -1484,56 +1582,115 @@ function ShotDetailsFields({
             )
           }
 
-          return (
-            <PromptDraftControl
-              key={`${promptScope}:${field}`}
-              accessToken={accessToken}
-              projectId={projectId}
-              request={request}
-              label={label}
-              value={value}
-              disabled={saving}
-              readOnly={!editing}
-              allowDraftInReadOnly={Boolean(shotId)}
-              instructionMode={editing ? undefined : 'collapsible'}
-              field={draftField}
-              unavailableReason={unavailableReason}
-              onApply={(candidate) => onChange(field, candidate)}
-              onApplyAndSave={!editing && onSaveDraftPatch
-                ? (en) => onSaveDraftPatch({ [field]: en })
-                : undefined}
-            >
-              {(trigger: ReactNode, feedback: ReactNode, binding, instructionBar: ReactNode) => (
-                <div className="space-y-1.5">
-                  <dt className="flex items-center gap-2 text-xs font-medium text-zinc-400">
-                    <Icon size={14} aria-hidden="true" />
-                    <span>{label}</span>
-                    {trigger}
-                  </dt>
-                  {instructionBar && <dd>{instructionBar}</dd>}
-                  <dd>
-                    {editing ? (
-                      <Textarea
-                        rows={3}
-                        aria-label={label}
-                        maxLength={max}
-                        placeholder="—"
-                        disabled={saving || binding.translating}
-                        value={binding.value}
-                        onChange={(event) => binding.onChange(event.target.value)}
-                        className="text-[13px] leading-relaxed"
-                      />
-                    ) : (
-                      <div className="whitespace-pre-wrap rounded-xl border border-white/[0.06] bg-[#151519] px-3.5 py-2.5 text-[13px] leading-relaxed text-zinc-200">
-                        {binding.value || <span className="text-zinc-500">—</span>}
-                      </div>
-                    )}
-                  </dd>
-                  {feedback && <dd>{feedback}</dd>}
-                </div>
-              )}
-            </PromptDraftControl>
-          )
+          if (isStagingField) {
+            const stagingBlocks = parseStagingBlocks(value)
+            const recommendedAssets = findRecommendedUnattachedAssets(value, videoMentionOptions)
+            return (
+              <PromptDraftControl
+                key={`${promptScope}:${field}`}
+                accessToken={accessToken}
+                projectId={projectId}
+                request={request}
+                label={label}
+                value={value}
+                disabled={saving}
+                readOnly={!editing}
+                allowDraftInReadOnly={Boolean(shotId)}
+                instructionMode={editing ? 'inline' : 'collapsible'}
+                field={draftField}
+                mentionOptions={videoMentionOptions}
+                onSelectMention={onSelectVideoMention}
+                unavailableReason={unavailableReason}
+                onApply={(candidate) => {
+                  onChange('notes', candidate)
+                  onAutoAttachStagingAssets(candidate)
+                }}
+                onApplyAndSave={!editing && onSaveDraftPatch
+                  ? async (candidate) => {
+                      const ok = await onSaveDraftPatch({ notes: candidate })
+                      if (ok) onAutoAttachStagingAssets(candidate)
+                      return ok
+                    }
+                  : undefined}
+              >
+                {(trigger: ReactNode, feedback: ReactNode, binding, instructionBar: ReactNode) => (
+                  <div className="space-y-1.5">
+                    <dt className="flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-300">
+                      <Icon size={14} aria-hidden="true" className="text-zinc-400" />
+                      <span>{label}</span>
+                      <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-normal text-zinc-400">
+                        视觉演出导演 · {seconds}秒
+                      </span>
+                      {trigger}
+                    </dt>
+                    {instructionBar && <dd>{instructionBar}</dd>}
+                    <dd className="space-y-2">
+                      {editing ? (
+                        <MentionTextarea
+                          rows={6}
+                          aria-label={label}
+                          maxLength={max}
+                          placeholder="可手写或点击上方「AI 生成」由视觉演出导演补全；输入 @ 可直接关联参考图并彩色高亮…"
+                          disabled={saving || binding.translating}
+                          value={binding.value}
+                          mentionOptions={videoMentionOptions}
+                          mentionLang={PROMPT_LANGUAGE.ZH}
+                          onSelectMention={onSelectVideoMention}
+                          onValueChange={binding.onChange}
+                          className="text-[13px] leading-relaxed"
+                        />
+                      ) : stagingBlocks.length > 0 ? (
+                        <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#141418] px-3.5 py-3 text-[13px] leading-relaxed text-zinc-200">
+                          {stagingBlocks.map((block, index) => (
+                            <div key={`${block.tag}-${index}`} className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-2.5">
+                              <span className="inline-flex w-fit shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.05] px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                                {block.tag}
+                              </span>
+                              <span className="whitespace-pre-wrap text-zinc-200">
+                                {renderHighlightedMentions(block.content, videoMentionOptions, { showInlineLabel: true })}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="whitespace-pre-wrap rounded-xl border border-dashed border-white/[0.08] bg-[#141418]/70 px-3.5 py-2.5 text-[13px] leading-relaxed text-zinc-300">
+                          {binding.value
+                            ? renderHighlightedMentions(binding.value, videoMentionOptions, { showInlineLabel: true })
+                            : (
+                              <span className="text-xs text-zinc-500">
+                                暂无导演演出方案 — 点击上方 AI 图标，由「视觉演出导演」自动补全主体表演、镜内空间、层次景致与分秒节拍，并自动关联右侧参考图
+                              </span>
+                            )}
+                        </div>
+                      )}
+                      {recommendedAssets.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <span className="text-[11px] text-zinc-500">未挂载推荐参考图：</span>
+                          {recommendedAssets.map((option) => (
+                            <button
+                              key={option.id}
+                              type="button"
+                              disabled={saving}
+                              onClick={() => {
+                                onSelectVideoMention(option, PROMPT_LANGUAGE.ZH)
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/25 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-200 transition-colors hover:border-sky-400/45 hover:bg-sky-500/20 disabled:opacity-40"
+                            >
+                              <Plus size={11} aria-hidden="true" className="text-sky-300" />
+                              <span>{option.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </dd>
+                    {feedback && <dd>{feedback}</dd>}
+                  </div>
+                )}
+              </PromptDraftControl>
+            )
+          }
+
+          return null
         })}
       </dl>
     </fieldset>

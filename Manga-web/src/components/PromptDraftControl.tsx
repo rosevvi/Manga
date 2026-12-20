@@ -31,6 +31,12 @@ import { useBilingualPrompt, type UseBilingualPromptOptions } from './useBilingu
 
 const DRAFT_FAILED_MESSAGE = '生成失败，请重试。'
 
+export interface BilingualDisplayState {
+  lang: PromptLanguage
+  value: string
+  translating: boolean
+}
+
 export interface BilingualRenderBinding {
   value: string
   onChange: (nextValue: string) => void
@@ -82,6 +88,8 @@ interface PromptDraftControlProps {
   onApply: (candidate: string) => void
   onApplyChinese?: (chineseValue: string) => void
   onApplyBilingual?: (englishValue: string, chineseValue: string) => void
+  /** 当前展示语言与提示词文本变化回调（用于提交生成时按界面所选语言直接发送）。 */
+  onDisplayStateChange?: (state: BilingualDisplayState) => void
   /** 只读态下点击“替换并保存”时触发，返回 false 或抛错时不清除建议卡片。 */
   onApplyAndSave?: (englishValue: string, chineseValue: string | null) => Promise<boolean | void> | boolean | void
   children: (
@@ -120,6 +128,7 @@ export default function PromptDraftControl({
   onApply,
   onApplyChinese,
   onApplyBilingual,
+  onDisplayStateChange,
   onApplyAndSave,
   children,
 }: PromptDraftControlProps) {
@@ -169,10 +178,21 @@ export default function PromptDraftControl({
     resolveSyncChineseToEnglish,
   })
 
+  const onDisplayStateChangeRef = useRef(onDisplayStateChange)
+  onDisplayStateChangeRef.current = onDisplayStateChange
+
+  useEffect(() => {
+    if (!bilingualEnabled) return
+    onDisplayStateChangeRef.current?.({
+      lang: bilingualState.displayLang,
+      value: bilingualState.displayValue,
+      translating: bilingualState.translating,
+    })
+  }, [bilingualEnabled, bilingualState.displayLang, bilingualState.displayValue, bilingualState.translating])
+
   const applyDraftPair = (englishValue: string, chineseValue: string | null) => {
     const normalizedZh = (chineseValue ?? '').trim()
-    bilingualState.seedTranslationPair(englishValue, normalizedZh)
-    bilingualState.resetToEnglish()
+    bilingualState.applyGeneratedPair(englishValue, normalizedZh)
     if (onApplyBilingual) {
       onApplyBilingual(englishValue, normalizedZh)
     } else {
@@ -404,7 +424,7 @@ export default function PromptDraftControl({
       && !bilingualState.translating
       && accessToken
       && projectId
-      && (readOnly ? Boolean(value.trim()) : !disabled),
+      && (readOnly ? Boolean(value.trim() || (zhValue ?? '').trim()) : !disabled),
   )
 
   const languageSwitch = bilingualEnabled ? (
@@ -417,9 +437,9 @@ export default function PromptDraftControl({
         type="button"
         disabled={!canSwitchLang}
         aria-pressed={bilingualState.displayLang === PROMPT_LANGUAGE.EN}
-        title={bilingualState.chineseDirty
-          ? '将中文修改同步回英文并切换至英文原稿'
-          : (isVideoPromptField ? '查看/编辑英文原稿（生成视频使用）' : '查看/编辑英文原稿（生图使用）')}
+        title={isVideoPromptField
+          ? '切换到英文提示词（生成视频时将发送英文）'
+          : '切换到英文提示词（生图时将发送英文）'}
         onClick={(event) => {
           event.stopPropagation()
           void bilingualState.switchLanguage(PROMPT_LANGUAGE.EN)
@@ -438,8 +458,8 @@ export default function PromptDraftControl({
         disabled={!canSwitchLang}
         aria-pressed={bilingualState.displayLang === PROMPT_LANGUAGE.ZH}
         title={isVideoPromptField
-          ? '切换中文查看或编辑（生成视频仍保持英文原稿，译文随记录持久化）'
-          : '切换中文查看或编辑（生图仍保持英文原稿，译文随记录持久化）'}
+          ? '切换到中文提示词（生成视频时将直接发送中文）'
+          : '切换到中文提示词（生图时将直接发送中文）'}
         onClick={(event) => {
           event.stopPropagation()
           void bilingualState.switchLanguage(PROMPT_LANGUAGE.ZH)
@@ -587,10 +607,12 @@ export default function PromptDraftControl({
             <Languages className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
             <span>
               {bilingualState.chineseDirty
-                ? (customDirtySummary || '中文已修改，尚未同步到英文原稿')
+                ? (customDirtySummary
+                    ? `${customDirtySummary}（可直接保存并发送中文，或同步回英文）`
+                    : '中文已修改 · 可直接保存并发送中文，也可按需同步回英文')
                 : (isVideoPromptField
-                    ? '中文视图 · 实际生成视频保持英文原稿（原语言台词不变）'
-                    : '中文视图 · 实际生图保持英文原稿')}
+                    ? '当前使用中文提示词 · 点击生成视频将直接发送中文'
+                    : '当前使用中文提示词 · 点击生成图片将直接发送中文')}
             </span>
           </span>
           {!readOnly && bilingualState.chineseDirty && (
@@ -696,8 +718,7 @@ export default function PromptDraftControl({
                         const normalizedZh = (candidate.valueZh ?? '').trim()
                         const result = await onApplyAndSave(candidate.value, normalizedZh || null)
                         if (result === false) return
-                        bilingualState.seedTranslationPair(candidate.value, normalizedZh)
-                        bilingualState.resetToEnglish()
+                        bilingualState.applyGeneratedPair(candidate.value, normalizedZh)
                         clearPendingPromptDraft(resolvedResumeKey, candidate.runId)
                         setCandidate(null)
                         setNotice(normalizedZh ? `已替换并保存${label}（含中文译文）` : `已替换并保存${label}`)

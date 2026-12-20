@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createManualRun } from '@/api/creativeRunApi'
 import { listImageGenerationOptions, listVideoGenerationOptions } from '@/api/generationApi'
-import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
+import { PROMPT_DRAFT_FIELD, PROMPT_LANGUAGE, type PromptLanguage } from '@/api/promptDraftApi'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
-import { DEFAULT_VIDEO_SETTINGS, IMAGE_PROMPT_MAX_LENGTH, IMAGE_SIZES, VIDEO_SECONDS_RANGE } from '@/constants/generation'
-import PromptDraftControl from './PromptDraftControl'
+import { DEFAULT_VIDEO_SETTINGS, IMAGE_PROMPT_MAX_LENGTH, IMAGE_SIZES, VIDEO_MEDIA_LIMITS, VIDEO_SECONDS_RANGE } from '@/constants/generation'
+import PromptDraftControl, { type BilingualDisplayState } from './PromptDraftControl'
 import VideoMediaReferencesField from './VideoMediaReferencesField'
 import WorkspaceSelect from './WorkspaceSelect'
 import { openCreativeTask } from './creativeTaskEvents'
@@ -15,6 +15,7 @@ import {
   validateVideoMediaSelection,
   type VideoMediaSelection,
 } from './videoMediaReferences'
+import { EXPANSION_LABELS, usesAdaptiveKeyframes, videoOutput, type VideoOutputDraft, type VideoOutputOptions } from './videoOutput'
 import type { VideoDurationRecommendation } from './videoPromptHelpers'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,6 +35,10 @@ interface ImageGenerationPanelProps {
   selectedShot?: any
   mediaType?: 'IMAGE' | 'VIDEO'
   promptOverride?: string
+  /** 当前界面选中的提示词语言（切到中文即发送中文，切到英文即发送英文）。 */
+  promptLanguage?: PromptLanguage
+  /** 是否正在翻译所选语言的提示词。 */
+  promptTranslating?: boolean
   unsavedShot?: boolean
   videoSettings?: VideoSettings
   onVideoSettingsChange?: (patch: Partial<VideoSettings>) => void
@@ -43,7 +48,7 @@ interface ImageGenerationPanelProps {
   /** 可选推荐时长建议（按对白字数与动作密度估算）。 */
   recommendedDuration?: VideoDurationRecommendation | null
   /** 选中视频模型变化回调，便于上层同步参考图上限校验。 */
-  onSelectedModelChange?: (model: string | null) => void
+  onReferenceLimitChange?: (maxImages: number) => void
 }
 
 /** 镜头生成表单按媒体类型加载用户配置，直接提交用户选定的参数。 */
@@ -55,21 +60,30 @@ export default function ImageGenerationPanel({
   selectedShot,
   mediaType = 'IMAGE',
   promptOverride,
+  promptLanguage,
+  promptTranslating = false,
   unsavedShot = false,
   videoSettings = DEFAULT_VIDEO_SETTINGS,
   onVideoSettingsChange,
   videoMedia: controlledVideoMedia,
   onVideoMediaChange,
   recommendedDuration,
-  onSelectedModelChange,
+  onReferenceLimitChange,
 }: ImageGenerationPanelProps) {
   const video = mediaType === 'VIDEO'
   const { seconds, aspectRatio } = videoSettings
   const [options, setOptions] = useState<any[]>([])
+  const [outputDraft, setOutputDraft] = useState<VideoOutputDraft>({})
   const [optionKey, setOptionKey] = useState('')
   const [shotId, setShotId] = useState('')
   const [size, setSize] = useState<string>(IMAGE_SIZES[0])
   const [localPrompt, setLocalPrompt] = useState('')
+  const [localPromptZh, setLocalPromptZh] = useState('')
+  const [localPromptState, setLocalPromptState] = useState<BilingualDisplayState>({
+    lang: PROMPT_LANGUAGE.EN,
+    value: '',
+    translating: false,
+  })
   const [localVideoMedia, setLocalVideoMedia] = useState<VideoMediaSelection>(EMPTY_VIDEO_MEDIA_SELECTION)
   const [runId, setRunId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -97,27 +111,44 @@ export default function ImageGenerationPanel({
   useEffect(() => {
     setShotId(selectedShot ? String(selectedShot.id) : '')
     setLocalPrompt(selectedShot?.content || selectedShot?.title || '')
+    setLocalPromptZh('')
+    setLocalPromptState({ lang: PROMPT_LANGUAGE.EN, value: '', translating: false })
     if (!controlledVideoMedia) {
       setLocalVideoMedia(EMPTY_VIDEO_MEDIA_SELECTION)
     }
   }, [selectedShot?.id, controlledVideoMedia])
 
-  const prompt = promptOverride ?? localPrompt
+  const activeLanguage: PromptLanguage = promptOverride !== undefined
+    ? (promptLanguage ?? PROMPT_LANGUAGE.EN)
+    : localPromptState.lang
+  const effectiveTranslating = promptOverride !== undefined
+    ? promptTranslating
+    : localPromptState.translating
+  const prompt = promptOverride !== undefined
+    ? promptOverride
+    : (activeLanguage === PROMPT_LANGUAGE.ZH ? (localPromptZh || localPromptState.value) : localPrompt)
   const selected = options[Number(optionKey)]
-  const selectedModel = selected?.model ?? null
+  const maxImages = selected?.videoOutput?.maxReferenceImages ?? VIDEO_MEDIA_LIMITS.standardMaxImages
 
   useEffect(() => {
     if (video) {
-      onSelectedModelChange?.(selectedModel)
+      onReferenceLimitChange?.(maxImages)
     }
-  }, [video, selectedModel, onSelectedModelChange])
+  }, [video, maxImages, onReferenceLimitChange])
   const imageSizes: string[] = selected?.sizes?.length ? selected.sizes : [...IMAGE_SIZES]
   const selectedSize = imageSizes.includes(size) ? size : imageSizes[0]
-  const videoMediaValidation = video ? validateVideoMediaSelection(videoMedia, selected?.model) : null
+  const adaptiveRatio = video && usesAdaptiveKeyframes(selected?.provider) && videoMedia.mode === 'KEYFRAME'
+  const outputOptions: VideoOutputOptions | undefined = selected?.videoOutput
+  const output = videoOutput(outputOptions, outputDraft, aspectRatio)
+  const minSeconds = outputOptions?.minSeconds ?? VIDEO_SECONDS_RANGE.min
+  const maxSeconds = outputOptions?.maxSeconds ?? VIDEO_SECONDS_RANGE.max
+  const videoMediaValidation = video && (!Number.isInteger(seconds) || seconds < minSeconds || seconds > maxSeconds)
+    ? '当前视频模型支持 ' + minSeconds + '–' + maxSeconds + ' 秒的整数时长'
+    : video ? validateVideoMediaSelection(videoMedia, maxImages) : null
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (unsavedShot || busy || !selected || !shotId || !prompt.trim() || videoMediaValidation) return
+    if (unsavedShot || busy || effectiveTranslating || !selected || !shotId || !prompt.trim() || videoMediaValidation) return
     const expected = scope.current
     setBusy(true); setError('')
     try {
@@ -137,6 +168,7 @@ export default function ImageGenerationPanel({
         prompt: prompt.trim(),
         seconds,
         aspectRatio,
+        output,
         ...buildVideoMediaPayload(videoMedia),
       }
       const requestId = globalThis.crypto.randomUUID()
@@ -162,7 +194,18 @@ export default function ImageGenerationPanel({
 
   return (
     <section className="image-generation-panel space-y-3 rounded-xl border border-white/[0.08] bg-[#141418] p-3.5 text-xs">
-      <h3 className="text-xs font-semibold text-zinc-200">{video ? '视频生成' : '图片生成'}</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-zinc-200">{video ? '视频生成' : '图片生成'}</h3>
+        <span
+          className={
+            activeLanguage === PROMPT_LANGUAGE.ZH
+              ? 'rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300'
+              : 'rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-400'
+          }
+        >
+          {activeLanguage === PROMPT_LANGUAGE.ZH ? '发送语言：中文' : '发送语言：英文'}
+        </span>
+      </div>
       <form className="space-y-3" onSubmit={submit}>
         {!selectedShot && (
           <div className="space-y-1.5">
@@ -186,7 +229,7 @@ export default function ImageGenerationPanel({
           <WorkspaceSelect
             label="模型"
             value={optionKey}
-            onChange={(val) => setOptionKey(String(val))}
+            onChange={(val) => { setOptionKey(String(val)); setOutputDraft({}) }}
             options={options.map((option, index) => ({
               value: String(index),
               label: `${option.name} · ${option.model}`,
@@ -199,22 +242,27 @@ export default function ImageGenerationPanel({
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1.5">
                 <Label>画幅</Label>
-                <WorkspaceSelect
+                {adaptiveRatio ? <p className="text-xs text-zinc-400">跟随首尾帧图片</p> : <WorkspaceSelect
                   label="画幅"
                   value={aspectRatio}
-                  onChange={(value) => onVideoSettingsChange?.({ aspectRatio: String(value) })}
+                  onChange={(value) => {
+                    if (value !== '1:1' && outputDraft.resolution === '1K') {
+                      setOutputDraft({ ...outputDraft, resolution: undefined })
+                    }
+                    onVideoSettingsChange?.({ aspectRatio: String(value) })
+                  }}
                   options={['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((ratio) => ({ value: ratio, label: ratio }))}
-                />
+                />}
               </div>
               <div className="space-y-1.5">
-                <Label>时长</Label>
+                <Label>时长（{minSeconds}–{maxSeconds} 秒）</Label>
                 <div className="flex items-center gap-1.5">
                   <Input
                     type="number"
                     aria-label="时长（秒）"
                     required
-                    min={VIDEO_SECONDS_RANGE.min}
-                    max={VIDEO_SECONDS_RANGE.max}
+                    min={minSeconds}
+                    max={maxSeconds}
                     value={seconds}
                     onChange={(event) => onVideoSettingsChange?.({ seconds: Number(event.target.value) })}
                   />
@@ -222,6 +270,62 @@ export default function ImageGenerationPanel({
                 </div>
               </div>
             </div>
+
+            {selected?.provider === 'VECTRON_MINIMAX' && videoMedia.mode !== 'TEXT' && (
+              <p className="text-xs text-zinc-400">请使用站内 PNG、JPEG 图片或 MP3、WAV 音频。生成时会将所选素材上传至 Vectron 网关。</p>
+            )}
+            {selected?.provider === 'APIMART' && videoMedia.mode !== 'TEXT' && (
+              <p className="text-xs text-zinc-400">支持站内素材或公网链接。本地 JPG/PNG/WebP/GIF 图片与 MP3/WAV/M4A 音频将在提交前自动上传至 APIMart 文件服务。</p>
+            )}
+            {outputOptions && output && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1.5">
+                  <Label>分辨率</Label>
+                  <WorkspaceSelect
+                    label="分辨率"
+                    value={output.resolution}
+                    disabled={busy || outputOptions.resolutions.length === 1}
+                    options={outputOptions.resolutions
+                      .filter((value) => value !== '1K' || aspectRatio === '1:1')
+                      .map((value) => ({ value, label: value === '1K' ? '1K · 1024×1024' : value }))}
+                    onChange={(value) => setOutputDraft({ ...outputDraft, resolution: String(value) })}
+                  />
+                </div>
+                {outputOptions.supportsSeed && (
+                  <div className="space-y-1.5">
+                    <Label>随机种子</Label>
+                    <Input
+                      type="number" aria-label="随机种子" min={0} max={2147483647} step={1}
+                      placeholder="留空随机" disabled={busy} value={outputDraft.seed ?? ''}
+                      onChange={(event) => setOutputDraft({ ...outputDraft, seed: event.target.value })}
+                    />
+                  </div>
+                )}
+                {outputOptions.supportsAudio && (
+                  <div className="space-y-1.5">
+                    <Label>生成声音</Label>
+                    <WorkspaceSelect
+                      label="生成声音" value={output.generateAudio ? 'on' : 'off'} disabled={busy}
+                      options={[{ value: 'on', label: '有声视频' }, { value: 'off', label: '无声视频' }]}
+                      onChange={(value) => setOutputDraft({ ...outputDraft, generateAudio: value === 'on' })}
+                    />
+                  </div>
+                )}
+                {output.promptExpansionMode && (
+                  <div className="col-span-2 space-y-1.5">
+                    <Label>提示词扩写</Label>
+                    <WorkspaceSelect
+                      label="提示词扩写" value={output.promptExpansionMode} disabled={busy}
+                      options={outputOptions.promptExpansionModes.map((value) => ({ value, label: EXPANSION_LABELS[value] }))}
+                      onChange={(value) => setOutputDraft({ ...outputDraft, promptExpansionMode: String(value) })}
+                    />
+                  </div>
+                )}
+                {outputOptions.resolutions.includes('1K') && aspectRatio !== '1:1' && (
+                  <p className="col-span-2 text-[11px] text-zinc-400">切换到 1:1 画幅可选 1K 方形视频。</p>
+                )}
+              </div>
+            )}
 
             {recommendedDuration && (
               <div
@@ -252,7 +356,8 @@ export default function ImageGenerationPanel({
               projectId={projectId}
               chapterId={chapterId ?? selectedShot?.chapterId ?? null}
               selectedShot={selectedShot}
-              model={selected?.model}
+              maxImages={maxImages}
+              vectron={selected?.provider === 'VECTRON_MINIMAX'}
               value={videoMedia}
               disabled={busy}
               onChange={setVideoMedia}
@@ -282,10 +387,14 @@ export default function ImageGenerationPanel({
             }
             label="提示词"
             value={localPrompt}
+            zhValue={localPromptZh}
             disabled={busy}
             bilingual={!video}
             field={video ? PROMPT_DRAFT_FIELD.VIDEO_PROMPT : PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT}
             onApply={(candidate) => setLocalPrompt(candidate)}
+            onApplyChinese={(candidateZh) => setLocalPromptZh(candidateZh)}
+            onApplyBilingual={(en, zh) => { setLocalPrompt(en); setLocalPromptZh(zh) }}
+            onDisplayStateChange={setLocalPromptState}
           >
             {(trigger, feedback, binding, instructionBar) => (
               <div className="space-y-1.5">
@@ -314,11 +423,18 @@ export default function ImageGenerationPanel({
         <div className="space-y-1 text-[11px] text-zinc-500">
           <p>
             {selected
-              ? (video ? '生成单个 720P MP4。' : '生成单张 PNG。')
+              ? (video ? '生成单个 ' + (output?.resolution ?? '720P') + ' MP4。' : '生成单张 PNG。')
               : '请在 AI 配置页启用对应类型的模型。'}
           </p>
           {unsavedShot && <p className="text-amber-300">保存镜头修改后可生成视频。</p>}
-          {!unsavedShot && promptOverride === '' && <p className="text-amber-300">请先在镜头详情中填写并保存视频提示词。</p>}
+          {!unsavedShot && effectiveTranslating && <p className="text-zinc-300">正在准备当前语言的提示词…</p>}
+          {!unsavedShot && !effectiveTranslating && promptOverride !== undefined && !prompt.trim() && (
+            <p className="text-amber-300">
+              {activeLanguage === PROMPT_LANGUAGE.ZH
+                ? '当前暂无中文视频提示词，请先填写并保存中文内容，或切回英文。'
+                : '请先在镜头详情中填写并保存视频提示词。'}
+            </p>
+          )}
           {!unsavedShot && videoMediaValidation && <p className="text-amber-300">{videoMediaValidation}</p>}
         </div>
 
@@ -326,7 +442,7 @@ export default function ImageGenerationPanel({
           type="submit"
           size="sm"
           className="w-full"
-          disabled={unsavedShot || busy || !shotId || !prompt.trim() || !selected || Boolean(videoMediaValidation)}
+          disabled={unsavedShot || busy || effectiveTranslating || !shotId || !prompt.trim() || !selected || Boolean(videoMediaValidation)}
         >
           {busy ? '提交生成中…' : video ? '生成视频' : '生成图片'}
         </Button>

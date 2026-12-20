@@ -4,6 +4,7 @@ import com.manga.common.api.ApiResponse;
 import com.manga.agent.application.ChapterAssetExtraction;
 import com.manga.common.security.SecurityUtils;
 import com.manga.dto.ProjectAssetContracts.*;
+import com.manga.dto.ProjectReferenceVisualOption;
 import com.manga.dto.StoryboardImageSnapshot;
 import com.manga.service.ProjectAssetService;
 import jakarta.validation.Valid;
@@ -33,6 +34,12 @@ public class ProjectAssetController {
     @GetMapping("/assets")
     public ApiResponse<List<AssetSummary>> catalog(@PathVariable @Positive long projectId) {
         return ApiResponse.success(assets.catalog(projectId, userId()));
+    }
+
+    /** 查询项目内全部已生成产物的资产图片项，供跨资产参考图选择器按画风锚点与母场景分组展示。 */
+    @GetMapping("/assets/reference-visuals")
+    public ApiResponse<List<ProjectReferenceVisualOption>> referenceVisuals(@PathVariable @Positive long projectId) {
+        return ApiResponse.success(assets.referenceVisualOptions(projectId, userId()));
     }
 
     /** 获取章节资产及其图片项。 */

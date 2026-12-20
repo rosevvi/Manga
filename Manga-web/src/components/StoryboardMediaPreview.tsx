@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Video } from 'lucide-react'
+import type { PromptLanguage } from '@/api/promptDraftApi'
 import { resolveMediaUrl } from '@/api/mediaUrl'
 import GeneratedMediaPreview from './GeneratedMediaPreview'
 import ImageGenerationPanel from './ImageGenerationPanel'
@@ -13,13 +14,17 @@ interface StoryboardMediaPreviewProps {
   shot?: any
   loading: boolean
   prompt: string
+  promptLanguage?: PromptLanguage
+  promptTranslating?: boolean
   unsavedShot: boolean
   videoSettings: { seconds: number; aspectRatio: string }
   onVideoSettingsChange: (patch: Partial<{ seconds: number; aspectRatio: string }>) => void
   videoMedia?: VideoMediaSelection
   onVideoMediaChange?: (next: VideoMediaSelection) => void
+  /** 当导演演出方案自动关联参考素材时递增，自动展开右侧视频面板以便立即查看已关联素材。 */
+  autoExpandSignal?: number
   recommendedDuration?: VideoDurationRecommendation | null
-  onSelectedModelChange?: (model: string | null) => void
+  onReferenceLimitChange?: (maxImages: number) => void
 }
 
 /** 工作台与镜头条共用镜头响应中的视频，生成参数按需展开（保留 .storyboard-video-generation 契约）。 */
@@ -30,16 +35,41 @@ export default function StoryboardMediaPreview({
   shot,
   loading,
   prompt,
+  promptLanguage,
+  promptTranslating = false,
   unsavedShot,
   videoSettings,
   onVideoSettingsChange,
   videoMedia,
   onVideoMediaChange,
+  autoExpandSignal = 0,
   recommendedDuration,
-  onSelectedModelChange,
+  onReferenceLimitChange,
 }: StoryboardMediaPreviewProps) {
   const [generationOpened, setGenerationOpened] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const detailsRef = useRef<HTMLDetailsElement>(null)
+  const lastAutoExpandRef = useRef(autoExpandSignal)
   const preview = shot?.videoPreview
+
+  useEffect(() => {
+    if (autoExpandSignal > lastAutoExpandRef.current) {
+      lastAutoExpandRef.current = autoExpandSignal
+      setDetailsOpen(true)
+      setGenerationOpened(true)
+      if (detailsRef.current && !detailsRef.current.open) {
+        detailsRef.current.open = true
+      }
+    }
+  }, [autoExpandSignal])
+
+  const attachedRefCount = videoMedia
+    ? (videoMedia.mode === 'REFERENCE'
+      ? videoMedia.referenceImages.length + videoMedia.referenceAudios.length
+      : videoMedia.mode === 'KEYFRAME'
+        ? (videoMedia.firstFrame ? 1 : 0) + (videoMedia.lastFrame ? 1 : 0)
+        : 0)
+    : 0
 
   return (
     <div className="space-y-3">
@@ -67,13 +97,22 @@ export default function StoryboardMediaPreview({
 
       {shot && (
         <details
+          ref={detailsRef}
+          open={detailsOpen}
           className="storyboard-video-generation group space-y-2.5"
           onToggle={(event) => {
-            if (event.currentTarget.open) setGenerationOpened(true)
+            const opened = event.currentTarget.open
+            setDetailsOpen(opened)
+            if (opened) setGenerationOpened(true)
           }}
         >
           <summary className="flex h-9 w-full cursor-pointer list-none items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#1c1c20] px-3 text-xs font-medium text-zinc-100 transition-colors hover:border-white/[0.18] hover:bg-[#25252b]">
             <span>生成视频</span>
+            {attachedRefCount > 0 && (
+              <span className="rounded-md border border-sky-400/35 bg-sky-500/15 px-1.5 py-px text-[10px] font-medium text-sky-200">
+                已关联 {attachedRefCount}
+              </span>
+            )}
             <ChevronDown size={14} aria-hidden="true" className="transition-transform group-open:rotate-180" />
           </summary>
           {generationOpened && (
@@ -84,13 +123,15 @@ export default function StoryboardMediaPreview({
               selectedShot={shot}
               mediaType="VIDEO"
               promptOverride={prompt}
+              promptLanguage={promptLanguage}
+              promptTranslating={promptTranslating}
               unsavedShot={unsavedShot}
               videoSettings={videoSettings}
               onVideoSettingsChange={onVideoSettingsChange}
               videoMedia={videoMedia}
               onVideoMediaChange={onVideoMediaChange}
               recommendedDuration={recommendedDuration}
-              onSelectedModelChange={onSelectedModelChange}
+              onReferenceLimitChange={onReferenceLimitChange}
             />
           )}
         </details>

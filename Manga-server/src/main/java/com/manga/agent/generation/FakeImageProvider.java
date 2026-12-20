@@ -46,9 +46,6 @@ public class FakeImageProvider implements GenerationProvider {
         return new GenerationSnapshot(GenerationJobStatus.MATERIALIZING, 100,
                 placeholder(codec.read(job.getRequestJson(), ImageGenerationChange.class)), null);
     }
-    /** 模拟器下一次查询会确认取消。 */
-    @Override
-    public void cancel(GenerationJob job) { }
     /** 生成确定性的占位图，用于验证平台转存而非模型画质。 */
     private String placeholder(ImageGenerationChange request) {
         BufferedImage image = new BufferedImage(request.width(), request.height(), BufferedImage.TYPE_INT_RGB);

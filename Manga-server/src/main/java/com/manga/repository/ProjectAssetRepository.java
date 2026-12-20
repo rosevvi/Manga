@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.manga.agent.domain.SystemActor;
+import com.manga.common.enums.ProjectAssetKind;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.AssetVisualReference;
 import com.manga.entity.CreativeArtifact;
@@ -41,6 +42,26 @@ public class ProjectAssetRepository {
     public List<ProjectAsset> findProject(long projectId) {
         return assets.selectList(Wrappers.<ProjectAsset>lambdaQuery()
                 .eq(ProjectAsset::getProjectId, projectId).orderByAsc(ProjectAsset::getId));
+    }
+
+    /** 按项目与主键列表批量查询资产，用于跨资产参考归属校验与拓扑构建。 */
+    public List<ProjectAsset> findProjectAssetsByIds(long projectId, Collection<Long> assetIds) {
+        return assetIds == null || assetIds.isEmpty() ? List.of() : assets.findByProjectAndIds(projectId, assetIds);
+    }
+
+    /** 按项目与资产类别查询资产列表（如单表读取项目全部场景）。 */
+    public List<ProjectAsset> findProjectByKind(long projectId, ProjectAssetKind kind) {
+        return assets.findByProjectAndKind(projectId, kind);
+    }
+
+    /** 更新指定场景的归属母场景指针与空间方位描述。 */
+    public int updateSceneTopology(long projectId, long assetId, Long parentAssetId, String spatialRelation, String actor) {
+        return assets.updateSceneTopology(projectId, assetId, parentAssetId, spatialRelation, actor);
+    }
+
+    /** 清空指向指定母场景的全部子场景归属关系。 */
+    public int clearParentAssetReferences(long projectId, long parentAssetId, String actor) {
+        return assets.clearParentAssetReferences(projectId, parentAssetId, actor);
     }
 
     public List<ProjectAsset> findChapter(long projectId, long chapterId) {
@@ -142,34 +163,27 @@ public class ProjectAssetRepository {
                 .set(AssetVisual::getUpdatedBy, SystemActor.STEP_EXECUTION.code()));
     }
 
+    /** 批量按所属图片项主键有序读取参考关系与角色标记。 */
     public List<AssetVisualReference> findReferences(Collection<Long> visualIds) {
-        return visualIds.isEmpty() ? List.of() : references.selectList(Wrappers.<AssetVisualReference>lambdaQuery()
-                .in(AssetVisualReference::getVisualId, visualIds).orderByAsc(AssetVisualReference::getDisplayOrder));
+        return visualIds == null || visualIds.isEmpty() ? List.of() : references.findByVisualIds(visualIds);
     }
 
     /** 查询所有将指定图片项作为参考图的图片项主键，用于删除前联动检查未结束生图任务。 */
     public List<Long> findReferencingVisualIds(long referenceVisualId) {
-        return references.selectList(Wrappers.<AssetVisualReference>lambdaQuery()
-                        .select(AssetVisualReference::getVisualId)
-                        .eq(AssetVisualReference::getReferenceVisualId, referenceVisualId))
-                .stream()
-                .map(AssetVisualReference::getVisualId)
-                .distinct()
-                .toList();
+        return references.findReferencingVisualIds(referenceVisualId);
     }
 
-    /** 调用者持有图片项行锁，成组替换选择及顺序。 */
+    /** 调用者持有图片项行锁，成组替换参考图选择、作用角色及顺序。 */
     public void replaceReferences(long visualId, List<AssetVisualReference> choices) {
-        references.delete(Wrappers.<AssetVisualReference>lambdaQuery().eq(AssetVisualReference::getVisualId, visualId));
-        if (!choices.isEmpty()) references.insert(choices);
+        references.deleteByVisualId(visualId);
+        if (choices != null && !choices.isEmpty()) {
+            references.insertBatch(choices);
+        }
     }
 
     /** 删除图片项自身引用及被其他图片项引用的全部参考关系。 */
     public void deleteReferencesInvolving(long visualId) {
-        references.delete(Wrappers.<AssetVisualReference>lambdaQuery()
-                .eq(AssetVisualReference::getVisualId, visualId)
-                .or()
-                .eq(AssetVisualReference::getReferenceVisualId, visualId));
+        references.deleteInvolvingVisualId(visualId);
     }
 
     public List<CreativeArtifact> findArtifacts(Collection<Long> ids) {

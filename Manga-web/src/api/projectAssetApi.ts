@@ -1,5 +1,6 @@
 import { authorizedRequest } from './authorizedApi'
 import { projectEndpoint, projectScriptChapterEndpoint } from '../constants/project'
+import type { ProjectReferenceVisualOption } from '@/types/worldVisualBible'
 
 const assetsPath = (projectId: string | number): string => `${projectEndpoint(projectId)}/assets`
 const chapterAssetsPath = (projectId: string | number, chapterId: string | number): string =>
@@ -9,6 +10,14 @@ const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(
 /** 访问项目目录，与按章节读取图片的接口分开。 */
 export function listProjectAssets(token: string, projectId: string | number) {
   return authorizedRequest(token, assetsPath(projectId))
+}
+
+/** 查询项目内全部已生成产物的资产图片项，供跨资产参考图选择器按锚点与母场景分组展示。 */
+export function listProjectReferenceVisuals(
+  token: string,
+  projectId: string | number,
+): Promise<ProjectReferenceVisualOption[]> {
+  return authorizedRequest(token, `${assetsPath(projectId)}/reference-visuals`)
 }
 
 export function listChapterAssets(

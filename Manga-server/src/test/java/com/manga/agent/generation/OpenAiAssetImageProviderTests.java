@@ -20,6 +20,7 @@ import org.springframework.util.MultiValueMap;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -62,6 +63,7 @@ class OpenAiAssetImageProviderTests {
         when(repository.findAsset(projectId, ownerId)).thenReturn(Optional.of(owner));
         when(repository.findReferences(List.of(targetId))).thenReturn(List.of(edge));
         when(repository.findVisualIds(List.of(referenceId))).thenReturn(List.of(reference));
+        when(repository.findProjectAssetsByIds(projectId, Set.of(ownerId))).thenReturn(List.of(owner));
 
         // 参考关系保持不变，只替换图片项的当前产物。
         reference.setCurrentArtifactId(currentArtifact);
@@ -76,7 +78,7 @@ class OpenAiAssetImageProviderTests {
         var job = GenerationJob.builder().projectId(projectId).targetVisualId(targetId).build();
         var endpoint = new GenerationConfigSnapshot(2L, AiProviderType.OPENAI, "https://api.openai.com/v1", null, null, null);
         var input = new ImageGenerationChange(null, GenerationProviderKey.OPENAI, endpoint.configId(),
-                GenerationConstants.OPENAI_MODEL, "绘制三视图", 1024, 1024, endpoint);
+                "gateway/image-custom", "绘制三视图", 1024, 1024, endpoint);
 
         var request = provider.prepareRequest(job, input);
 

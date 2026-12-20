@@ -50,7 +50,7 @@ public class MeteredModelFactory {
 
     /** 模型与工具共用一次 Harness 的进展计数，停滞时在记录模型调用之前拒绝下一轮。 */
     public Model wrap(Model delegate, AgentBlueprint blueprint, AgentRuntimeContext context, InvocationActivity activity) {
-        boolean promptDraft = blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER;
+        boolean promptDraft = blueprint.profileKey().isSingleTurnDraft();
         return new Model() {
             private final AtomicBoolean fieldDraftInvoked = new AtomicBoolean();
 

@@ -86,8 +86,8 @@ public class MangaHarnessFactory {
                 .disableDynamicSkills()
                 .disableDefaultWorkspaceSkills()
                 .disableToolsConfig();
-        if (blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER) {
-            // 字段草稿携带本次表单素材，不需要会话历史或额外的压缩调用。
+        if (blueprint.profileKey().isSingleTurnDraft()) {
+            // 字段草稿与导演演出设计携带本次表单素材，不需要会话历史或额外的压缩调用。
             builder.disableCompaction().disableSessionPersistence().enableAgentTracingLog(false);
         }
         return builder.build();

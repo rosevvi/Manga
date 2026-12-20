@@ -63,8 +63,8 @@ export const PROJECT_LIMITS = Object.freeze({
   shotDialogue: 2000,
   shotSoundEffect: 500,
   shotImageUrl: 1024,
-  shotNotes: 2000,
-  shotVideoPrompt: 6000,
+  shotNotes: 6000,
+  shotVideoPrompt: 15000,
 } as const)
 
 export function projectEndpoint(projectId: string | number): string {

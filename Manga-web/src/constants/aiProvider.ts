@@ -25,8 +25,11 @@ export const AI_PROVIDER_ENDPOINTS = Object.freeze({
   testConnection: '/ai-provider-configs/test-connection',
 } as const)
 
+/** 新建配置时可编辑的建议值，保存与调用使用实际输入。 */
+export const VECTRON_MODEL_EXAMPLE = 'MiniMax/MiniMax-H3'
+
 /** 与服务端协议一致：不支持拉取上游模型目录的服务商，仅支持手动输入模型名。 */
-export const MODEL_LIST_UNSUPPORTED_PROVIDERS = new Set(['KLING', 'JIMENG', 'COMFYUI'])
+export const MODEL_LIST_UNSUPPORTED_PROVIDERS = new Set(['VECTRON_MINIMAX'])
 
 export interface AiProviderOptionMeta {
   value: string
@@ -44,8 +47,24 @@ export const AI_PROVIDER_OPTIONS: readonly AiProviderOptionMeta[] = Object.freez
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com',
     apiKeyRequired: true,
-    capabilities: ['TEXT', 'IMAGE', 'VIDEO'],
+    capabilities: ['TEXT', 'IMAGE'],
     description: 'OpenAI 官方模型和生成接口',
+  },
+  {
+    value: 'MINIMAX',
+    label: 'MiniMax',
+    baseUrl: 'https://api.minimax.cn',
+    apiKeyRequired: true,
+    capabilities: ['TEXT', 'IMAGE', 'VIDEO'],
+    description: 'MiniMax 对话、H3-Image 图片与 H3 视频',
+  },
+  {
+    value: 'VECTRON_MINIMAX',
+    label: 'vectronMiniMax',
+    baseUrl: 'https://api.vectron.meta-stone.com/v2',
+    apiKeyRequired: true,
+    capabilities: ['VIDEO'],
+    description: 'Vectron H3 文生视频、首尾帧与多模态参考',
   },
   {
     value: 'AGNES',
@@ -56,28 +75,20 @@ export const AI_PROVIDER_OPTIONS: readonly AiProviderOptionMeta[] = Object.freez
     description: 'Agnes Image Flash 和 Agnes Video 2.5 系列',
   },
   {
+    value: 'APIMART',
+    label: 'APIMart',
+    baseUrl: 'https://api.apimart.ai',
+    apiKeyRequired: true,
+    capabilities: ['TEXT', 'IMAGE', 'VIDEO'],
+    description: 'APIMart 聚合网关，支持对话、异步生图与多模态视频生成',
+  },
+  {
     value: 'OPENAI_COMPATIBLE',
     label: 'OpenAI Compatible',
     baseUrl: '',
     apiKeyRequired: true,
     capabilities: ['TEXT', 'IMAGE'],
     description: '兼容 OpenAI 协议的第三方网关',
-  },
-  {
-    value: 'ANTHROPIC',
-    label: 'Anthropic',
-    baseUrl: 'https://api.anthropic.com',
-    apiKeyRequired: true,
-    capabilities: ['TEXT'],
-    description: 'Claude 系列文本与多模态理解模型',
-  },
-  {
-    value: 'GEMINI',
-    label: 'Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com',
-    apiKeyRequired: true,
-    capabilities: ['TEXT', 'IMAGE'],
-    description: 'Google AI Studio / Gemini Developer API',
   },
   {
     value: 'DEEPSEEK',
@@ -92,23 +103,15 @@ export const AI_PROVIDER_OPTIONS: readonly AiProviderOptionMeta[] = Object.freez
     label: 'DashScope',
     baseUrl: 'https://dashscope.aliyuncs.com',
     apiKeyRequired: true,
-    capabilities: ['TEXT', 'IMAGE', 'VIDEO'],
-    description: '阿里云百炼 / DashScope',
-  },
-  {
-    value: 'OLLAMA',
-    label: 'Ollama',
-    baseUrl: 'http://localhost:11434',
-    apiKeyRequired: false,
     capabilities: ['TEXT'],
-    description: '本地部署的开源模型服务',
+    description: '阿里云百炼 / DashScope',
   },
   {
     value: 'VOLCENGINE',
     label: 'Volcengine',
     baseUrl: 'https://ark.cn-beijing.volces.com',
     apiKeyRequired: true,
-    capabilities: ['TEXT', 'IMAGE'],
+    capabilities: ['TEXT'],
     description: '火山引擎方舟模型服务',
   },
   {
@@ -116,39 +119,15 @@ export const AI_PROVIDER_OPTIONS: readonly AiProviderOptionMeta[] = Object.freez
     label: 'New API',
     baseUrl: '',
     apiKeyRequired: true,
-    capabilities: ['TEXT', 'IMAGE', 'VIDEO'],
+    capabilities: ['TEXT', 'IMAGE'],
     description: 'OpenAI 兼容聚合网关',
-  },
-  {
-    value: 'KLING',
-    label: 'Kling',
-    baseUrl: 'https://api.klingai.com',
-    apiKeyRequired: true,
-    capabilities: ['IMAGE', 'VIDEO'],
-    description: '可灵图片与视频生成服务',
-  },
-  {
-    value: 'JIMENG',
-    label: 'Jimeng',
-    baseUrl: '',
-    apiKeyRequired: true,
-    capabilities: ['IMAGE', 'VIDEO'],
-    description: '即梦图片与视频生成服务或兼容网关',
-  },
-  {
-    value: 'COMFYUI',
-    label: 'ComfyUI',
-    baseUrl: 'http://localhost:8188',
-    apiKeyRequired: false,
-    capabilities: ['IMAGE', 'VIDEO'],
-    description: '本地或远程 ComfyUI 工作流服务',
   },
   {
     value: 'CUSTOM',
     label: 'Custom',
     baseUrl: '',
     apiKeyRequired: false,
-    capabilities: ['TEXT', 'IMAGE', 'VIDEO'],
+    capabilities: ['TEXT'],
     description: '自定义 AI 服务接入',
   },
 ])

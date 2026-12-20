@@ -1,3 +1,5 @@
+import { capabilityDisplayName } from '@/constants/agentProfile'
+
 export interface AgentDefinitionDiffRow {
   key: string
   label: string
@@ -24,7 +26,13 @@ export function compareAgentDefinitions(
   }
   const render = (key: string, value: any): string => {
     if (typeof value === 'string') return value
-    if (key === 'capabilities') return JSON.stringify([...(value || [])].sort(), null, 2)
+    if (key === 'capabilities') {
+      return [...(value || [])]
+        .map(String)
+        .sort()
+        .map((code) => `${capabilityDisplayName(code)} (${code})`)
+        .join('\n') || '无'
+    }
     if (key === 'model') {
       return JSON.stringify(
         {

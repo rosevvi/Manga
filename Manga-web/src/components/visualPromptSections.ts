@@ -1,4 +1,5 @@
 import type { PromptLanguage } from '@/api/promptDraftApi'
+import { isLikelyChinesePrompt } from './useBilingualPrompt'
 
 export type VisualPromptSectionGroup = 'creative' | 'spec'
 
@@ -678,14 +679,12 @@ export function formatVideoProviderPrompt(
     flattened = segments.join(' ').trim()
   }
 
-  if (lang === 'ZH') {
-    return flattened
-  }
+  const isChinese = lang === 'ZH' || isLikelyChinesePrompt(flattened)
 
   return flattened
     .replace(VIDEO_PICTURE_MENTION_RE, (_, enIdx, zhIdx) => `<Picture ${enIdx || zhIdx}>`)
     .replace(VIDEO_AUDIO_MENTION_RE, (_, enIdx, zhIdx) => `<Audio ${enIdx || zhIdx}>`)
-    .replace(VIDEO_FIRST_FRAME_MENTION_RE, 'the starting frame')
-    .replace(VIDEO_LAST_FRAME_MENTION_RE, 'the ending frame')
+    .replace(VIDEO_FIRST_FRAME_MENTION_RE, isChinese ? '首帧画面' : 'the starting frame')
+    .replace(VIDEO_LAST_FRAME_MENTION_RE, isChinese ? '尾帧画面' : 'the ending frame')
     .trim()
 }

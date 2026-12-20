@@ -22,8 +22,10 @@ public class AssetImageProposalExecutor implements CreativeStepExecutor {
     @Override
     public void execute(ClaimedCreativeStep claim) {
         flow.execute(claim, ChangeSetKind.IMAGE_GENERATION, () -> {
-            var target = codec.read(claim.inputJson(), CreativeStepInput.class).target();
-            return codec.tree(codec.write(assets.generationSettings(claim.projectId(), target.resourceId(), claim.userId())));
+            var input = codec.read(claim.inputJson(), CreativeStepInput.class);
+            var language = ProjectAssetService.resolveAssetPromptLanguage(input.instruction());
+            return codec.tree(codec.write(assets.generationSettings(
+                    claim.projectId(), input.target().resourceId(), claim.userId(), language)));
         });
     }
 }

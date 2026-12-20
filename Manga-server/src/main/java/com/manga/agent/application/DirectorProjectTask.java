@@ -80,7 +80,7 @@ public record DirectorProjectTask(
     public record VideoOptions(
             @Positive Long configId,
             @NotBlank @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH) String prompt,
-            @Min(4) @Max(12) int seconds,
+            @Min(4) @Max(15) int seconds,
             @NotBlank @Size(max = 16) String aspectRatio,
             VideoGenerationMode mode,
             @Size(max = 2048) String firstFrameImage,

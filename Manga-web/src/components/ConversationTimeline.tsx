@@ -395,6 +395,7 @@ function ConversationRows({
 /** Render live and persisted turns through one timeline with the same ordering and controls. */
 export default function ConversationTimeline(props: any) {
   const { items, active } = buildConversationTimeline(props)
+  if (!items.length && !active) return null
   return (
     <div className="grid min-w-0 gap-3 [&>*]:min-w-0">
       <ConversationRows items={items} onOpenTask={props.onOpenTask} />

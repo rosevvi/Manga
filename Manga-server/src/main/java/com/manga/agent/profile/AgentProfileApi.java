@@ -44,9 +44,13 @@ public final class AgentProfileApi {
             /** 测试问题。 */ @NotBlank @Size(max = 12000) String instruction,
             /** 页面预览的定义指纹，防止测试期间草稿被他人替换。 */ @NotBlank @Pattern(regexp = "[a-f0-9]{64}") String definitionFingerprint
     ) { }
-    /** 管理身份元数据，内容版本通过独立接口读取。 */
+    /** 管理身份元数据，含当前生效/最新版本的展示名称与能力摘要，不含 Prompt。 */
     public record Summary(
             /** 稳定配置身份。 */ String profileId,
+            /** 可见展示名称。 */ String displayName,
+            /** 执行角色族。 */ AgentProfileKey role,
+            /** 职责说明。 */ String description,
+            /** 当前生效或最新草稿声明的能力白名单。 */ Set<CapabilityName> capabilities,
             /** 是否为内置身份。 */ boolean builtIn,
             /** 是否允许新调用。 */ boolean enabled,
             /** 当前发布版本。 */ Long activeVersion,
@@ -54,7 +58,13 @@ public final class AgentProfileApi {
             /** 并发编辑版本。 */ long revision,
             /** 最近变更时间。 */ LocalDateTime updatedAt,
             /** 最近操作者。 */ String updatedBy
-    ) { }
+    ) {
+        /** 兼容仅携带基础元数据的构造。 */
+        public Summary(String profileId, boolean builtIn, boolean enabled, Long activeVersion,
+                long lastVersion, long revision, LocalDateTime updatedAt, String updatedBy) {
+            this(profileId, null, null, null, Set.of(), builtIn, enabled, activeVersion, lastVersion, revision, updatedAt, updatedBy);
+        }
+    }
     /** 已读取的配置版本和校验指纹。 */
     public record Version(
             /** 配置身份。 */ String profileId,
@@ -94,8 +104,18 @@ public final class AgentProfileApi {
             /** 稳定工具名。 */ CapabilityName name,
             /** 业务说明。 */ String description,
             /** 最低权限。 */ AgentPermissionPolicy requiredPermission,
-            /** 输入 schema 指纹。 */ String schemaFingerprint
-    ) { }
+            /** 输入 schema 指纹。 */ String schemaFingerprint,
+            /** 是否为只读能力。 */ boolean readOnly,
+            /** 是否支持并发调用。 */ boolean concurrencySafe,
+            /** 实现语义版本。 */ long implementationVersion
+    ) {
+        /** 兼容仅含基础四字段的构造。 */
+        public CapabilityOption(CapabilityName name, String description,
+                AgentPermissionPolicy requiredPermission, String schemaFingerprint) {
+            this(name, description, requiredPermission, schemaFingerprint,
+                    requiredPermission == AgentPermissionPolicy.READ_ONLY, true, 1L);
+        }
+    }
     /** 审计页面游标条目。 */
     public record Audit(
             /** 页游标。 */ long id,

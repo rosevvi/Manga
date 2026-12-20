@@ -1,3 +1,4 @@
+import { videoSummary } from './videoOutput'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, ListChecks, RefreshCw } from 'lucide-react'
 import { decideCreativeChangeSet, getCreativeChangeSet, listCreativeChangeSets } from '@/api/creativeChangeSetApi'
@@ -483,6 +484,9 @@ function ProposalDetailBody({
   if (media) {
     return (
       <div className="space-y-2.5 text-zinc-300">
+        {video && proposal.proposed && (
+          <p className="text-xs leading-relaxed text-zinc-300">{videoSummary(proposal.proposed)}</p>
+        )}
         {proposal.proposed?.prompt && (
           <div className="space-y-1">
             <span className="text-[10px] font-medium text-zinc-500">提示词</span>

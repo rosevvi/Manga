@@ -10,7 +10,7 @@ public enum AgnesVideoModel {
     /** 低延迟视频模型。 */
     FLASH("agnes-video-2.5-flash");
 
-    /** 首版提供两个模型均支持的分辨率。 */
+    /** 默认分辨率，兼容历史提案和自定义网关。 */
     public static final String SIZE = "720P";
 
     private final String id;

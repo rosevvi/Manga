@@ -40,7 +40,7 @@ public class ListAgentProfilesCapability implements MangaAgentCapability {
         if (Objects.isNull(query) || (Objects.nonNull(query.afterProfileId())
                 && !query.afterProfileId().matches(AgentProfileContracts.KEY_PATTERN))) throw new BusinessException(AgentProfileResponseCode.INVALID);
         var selected = catalog.list().stream().filter(profile -> profile.role() != AgentProfileKey.MANGA_DIRECTOR
-                        && profile.role() != AgentProfileKey.CHAPTER_ASSET_EXTRACTOR && profile.role() != AgentProfileKey.PROMPT_DESIGNER)
+                        && profile.role() != AgentProfileKey.CHAPTER_ASSET_EXTRACTOR && !profile.role().isSingleTurnDraft())
                 .filter(profile -> Objects.isNull(query.role()) || profile.role() == query.role())
                 .filter(profile -> Objects.isNull(query.afterProfileId()) || profile.profileId().compareTo(query.afterProfileId()) > 0)
                 .sorted(Comparator.comparing(profile -> profile.profileId()))

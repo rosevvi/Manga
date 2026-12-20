@@ -72,14 +72,15 @@ export interface BilingualPromptState {
   discardChineseEdits: () => void
   resetToEnglish: () => void
   seedTranslationPair: (englishValue: string, chineseValue: string | null | undefined) => void
+  applyGeneratedPair: (englishValue: string, chineseValue: string | null | undefined) => void
 }
 
 /**
- * 方案 A 双语提示词状态机（结合数据库表内中文持久化）：
- * - 底层字段始终以纯英文作为生图/生视频主源，默认展示 EN；
+ * 双语提示词状态机（结合数据库表内中文持久化，所见即所得发送）：
+ * - 默认展示 EN（若当前记录仅有中文译文则自动停留在中文），切换哪一种语言，点击生成就以该语言提交给模型；
  * - 优先使用表内持久化的 {@code zhValue} 与同会话缓存，点击“中文” 0 等待、0 重复调模型；
  * - 首次英译中会传回 {@code visualId}/{@code shotId} 由后端自动回填落库，并同步更新表单中文值；
- * - 在中文视图下修改文本时保持原英文不被破坏，支持一键“同步回英文”同时更新中英双字段。
+ * - 在中文视图下修改文本直接写入表单中文值，支持直接保存并发中文，也可按需点击“同步回英文”局部回译更新英文版。
  */
 export function useBilingualPrompt({
   enabled,
@@ -98,18 +99,22 @@ export function useBilingualPrompt({
   onApplyBilingual,
   resolveSyncChineseToEnglish,
 }: UseBilingualPromptOptions): BilingualPromptState {
-  const [displayLang, setDisplayLang] = useState<PromptLanguage>(PROMPT_LANGUAGE.EN)
-  const [chineseDraft, setChineseDraft] = useState('')
-  const [baselineZh, setBaselineZh] = useState('')
+  const initialChineseOnly = Boolean(enabled && !value.trim() && (zhValue ?? '').trim())
+  const initialZh = initialChineseOnly ? (zhValue ?? '').trim() : ''
+  const [displayLang, setDisplayLang] = useState<PromptLanguage>(
+    initialChineseOnly ? PROMPT_LANGUAGE.ZH : PROMPT_LANGUAGE.EN,
+  )
+  const [chineseDraft, setChineseDraft] = useState(initialZh)
+  const [baselineZh, setBaselineZh] = useState(initialZh)
   const [chineseDirty, setChineseDirty] = useState(false)
   const [translating, setTranslating] = useState(false)
   const [translationError, setTranslationError] = useState('')
 
   const activeAbortRef = useRef<AbortController | null>(null)
-  const translatedSourceEnRef = useRef<string | null>(null)
+  const translatedSourceEnRef = useRef<string | null>(initialChineseOnly ? '' : null)
   const translationCacheRef = useRef<Map<string, string>>(new Map())
-  const latestRef = useRef({ value, zhValue: zhValue ?? '', baselineZh })
-  latestRef.current = { value, zhValue: zhValue ?? '', baselineZh }
+  const latestRef = useRef({ value, zhValue: zhValue ?? '', baselineZh, displayLang, chineseDirty })
+  latestRef.current = { value, zhValue: zhValue ?? '', baselineZh, displayLang, chineseDirty }
 
   const abortActive = useCallback(() => {
     activeAbortRef.current?.abort()
@@ -172,6 +177,31 @@ export function useBilingualPrompt({
     setTranslationError('')
     translatedSourceEnRef.current = null
   }, [abortActive])
+
+  const applyGeneratedPair = useCallback(
+    (englishValue: string, chineseValue: string | null | undefined) => {
+      abortActive()
+      const trimmedZh = (chineseValue ?? '').trim()
+      if (englishValue.trim() && trimmedZh) {
+        translationCacheRef.current.set(englishValue, trimmedZh)
+      }
+      setTranslating(false)
+      setTranslationError('')
+      setChineseDirty(false)
+      if (latestRef.current.displayLang === PROMPT_LANGUAGE.ZH && trimmedZh) {
+        translatedSourceEnRef.current = englishValue
+        setChineseDraft(trimmedZh)
+        setBaselineZh(trimmedZh)
+        setDisplayLang(PROMPT_LANGUAGE.ZH)
+        return
+      }
+      translatedSourceEnRef.current = null
+      setChineseDraft('')
+      setBaselineZh('')
+      setDisplayLang(PROMPT_LANGUAGE.EN)
+    },
+    [abortActive],
+  )
 
   const runTranslate = useCallback(
     async (
@@ -364,10 +394,16 @@ export function useBilingualPrompt({
 
       if (target === PROMPT_LANGUAGE.ZH) {
         const currentEn = latestRef.current.value
+        const persistedZh = latestRef.current.zhValue.trim()
+        // 刚编辑过中文又临时切到英文查看后切回，直接保留当前中文草稿与脏状态
+        if (translatedSourceEnRef.current === currentEn && latestRef.current.chineseDirty) {
+          setDisplayLang(PROMPT_LANGUAGE.ZH)
+          return
+        }
         if (!currentEn.trim()) {
           translatedSourceEnRef.current = ''
-          setChineseDraft('')
-          setBaselineZh('')
+          setChineseDraft(persistedZh)
+          setBaselineZh(persistedZh)
           setChineseDirty(false)
           setDisplayLang(PROMPT_LANGUAGE.ZH)
           return
@@ -381,7 +417,6 @@ export function useBilingualPrompt({
           return
         }
         // 1. 优先命中已持久化的数据库/表单中文译文（0 请求秒开）
-        const persistedZh = latestRef.current.zhValue.trim()
         if (persistedZh) {
           translationCacheRef.current.set(currentEn, persistedZh)
           translatedSourceEnRef.current = currentEn
@@ -416,14 +451,10 @@ export function useBilingualPrompt({
         return
       }
 
-      // 切换回 EN：如果中文模式下被编辑过，则自动保真回译并同步到中英双字段
-      if (!readOnly && !disabled && chineseDirty) {
-        await syncChineseToEnglish()
-        return
-      }
+      // 切换回 EN：保留中文表单改动不强制覆盖英文，如需更新英文版可按需点击“同步回英文”
       setDisplayLang(PROMPT_LANGUAGE.EN)
     },
-    [enabled, translating, displayLang, readOnly, disabled, chineseDirty, runTranslate, commitBilingual, onApplyChinese, syncChineseToEnglish],
+    [enabled, translating, displayLang, readOnly, disabled, runTranslate, commitBilingual, onApplyChinese],
   )
 
   const handleChange = useCallback(
@@ -436,26 +467,30 @@ export function useBilingualPrompt({
         return
       }
       setChineseDraft(nextValue)
+      onApplyChinese?.(nextValue)
       const unchanged = nextValue.trim() === latestRef.current.baselineZh.trim()
         && !isLikelyChinesePrompt(latestRef.current.value)
       setChineseDirty(!unchanged)
     },
-    [enabled, displayLang, commitBilingual],
+    [enabled, displayLang, commitBilingual, onApplyChinese],
   )
 
   const discardChineseEdits = useCallback(() => {
     const currentEn = latestRef.current.value
-    const fallbackZh = latestRef.current.zhValue.trim() || translationCacheRef.current.get(currentEn)
+    const fallbackZh = latestRef.current.baselineZh.trim() || translationCacheRef.current.get(currentEn)
     setTranslationError('')
     setChineseDirty(false)
     if (fallbackZh !== undefined) {
       setChineseDraft(fallbackZh)
       setBaselineZh(fallbackZh)
+      onApplyChinese?.(fallbackZh)
     } else {
+      setChineseDraft('')
       setBaselineZh('')
+      onApplyChinese?.('')
       setDisplayLang(PROMPT_LANGUAGE.EN)
     }
-  }, [])
+  }, [onApplyChinese])
 
   const displayValue = enabled && displayLang === PROMPT_LANGUAGE.ZH ? chineseDraft : value
 
@@ -472,5 +507,6 @@ export function useBilingualPrompt({
     discardChineseEdits,
     resetToEnglish,
     seedTranslationPair,
+    applyGeneratedPair,
   }
 }

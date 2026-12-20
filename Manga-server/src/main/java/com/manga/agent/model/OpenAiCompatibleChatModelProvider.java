@@ -6,6 +6,8 @@ import com.manga.agent.model.websearch.ModelWebSearchParameterResolver;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiProxyType;
 import com.manga.entity.AiProviderConfig;
+import com.manga.integration.ai.ApiMartEndpoint;
+import com.manga.integration.ai.MiniMaxEndpoint;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.transport.ProxyConfig;
 import io.agentscope.core.model.transport.ProxyType;
@@ -28,6 +30,8 @@ public class OpenAiCompatibleChatModelProvider implements AgentChatModelProvider
             AiProviderType.OPENAI,
             AiProviderType.OPENAI_COMPATIBLE,
             AiProviderType.DEEPSEEK,
+            AiProviderType.MINIMAX,
+            AiProviderType.APIMART,
             AiProviderType.DASHSCOPE,
             AiProviderType.VOLCENGINE,
             AiProviderType.NEWAPI,
@@ -74,13 +78,17 @@ public class OpenAiCompatibleChatModelProvider implements AgentChatModelProvider
         OpenAIChatModel.Builder builder = OpenAIChatModel.builder()
                 .apiKey(Objects.isNull(apiKey) ? "" : apiKey)
                 .modelName(snapshot.modelName())
-                .baseUrl(snapshot.baseUrl())
+                .baseUrl(resolveChatBaseUrl(snapshot))
                 .contextWindowSize(snapshot.contextWindow())
                 .nativeStructuredOutputWithTools(true)
                 .stream(true);
         Map<String, Object> webSearchBodyParams = webSearchParameterResolver.resolveBodyParams(
                 snapshot.providerType(), snapshot.webSearchMode());
-        if (!webSearchBodyParams.isEmpty()) {
+        if (snapshot.providerType() == AiProviderType.MINIMAX) {
+            // 分离思考与正文，避免结构化草稿混入 <think> 文本。
+            builder.generateOptions(GenerateOptions.builder()
+                    .additionalBodyParams(Map.of("reasoning_split", true)).build());
+        } else if (!webSearchBodyParams.isEmpty()) {
             builder.generateOptions(GenerateOptions.builder()
                     .additionalBodyParams(webSearchBodyParams)
                     .build());
@@ -90,6 +98,17 @@ public class OpenAiCompatibleChatModelProvider implements AgentChatModelProvider
             builder.proxy(proxy);
         }
         return new OwnedChatModel(builder.build());
+    }
+
+    /** 按服务商协议规范化对话基础地址，确保 MiniMax 与 APIMart 均解析为标准 /v1 端点。 */
+    private String resolveChatBaseUrl(ModelSnapshot snapshot) {
+        if (snapshot.providerType() == AiProviderType.MINIMAX) {
+            return MiniMaxEndpoint.v1BaseUrl(snapshot.baseUrl());
+        }
+        if (snapshot.providerType() == AiProviderType.APIMART) {
+            return ApiMartEndpoint.versionedBaseUrl(snapshot.baseUrl());
+        }
+        return snapshot.baseUrl();
     }
 
     /** 将平台代理设置转换为 AgentScope 网络代理。 */

@@ -135,10 +135,27 @@ export default function ProjectTaskConversation({
                     </Badge>
                     <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-zinc-500" />
                   </div>
-                  {task.createdAt && (
-                    <time dateTime={task.createdAt} className="pl-9 text-[11px] text-zinc-500">
-                      {new Date(task.createdAt).toLocaleString()}
-                    </time>
+                  {(task.createdAt || (task.childRunCount ?? 0) > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 pl-9 text-[11px] text-zinc-500">
+                      {task.createdAt && (
+                        <time dateTime={task.createdAt}>
+                          {new Date(task.createdAt).toLocaleString()}
+                        </time>
+                      )}
+                      {(task.childRunCount ?? 0) > 0 && (
+                        <span
+                          className={
+                            (task.activeChildRunCount ?? 0) > 0
+                              ? 'rounded-md border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200'
+                              : 'rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-400'
+                          }
+                        >
+                          {(task.activeChildRunCount ?? 0) > 0
+                            ? `子任务深化中 ${task.childRunCount - task.activeChildRunCount}/${task.childRunCount}`
+                            : `含 ${task.childRunCount} 项深化子任务`}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </button>
                 {retryable && (

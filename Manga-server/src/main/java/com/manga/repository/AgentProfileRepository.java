@@ -34,6 +34,8 @@ public class AgentProfileRepository {
     public List<AgentProfileVersion> versions(String key, int limit) { return queries.versions(key, limit); }
     /** 批量查询发布目录。 */
     public List<AgentProfileVersion> activeVersions(int limit) { return queries.activeVersions(limit); }
+    /** 批量查询全部配置的当前生效或最新草稿定义。 */
+    public List<AgentProfileVersion> latestVersions(int limit) { return queries.latestVersions(limit); }
     /** 查询审计下一页。 */
     public List<AgentProfileAudit> audits(String key, Long beforeId, int limit) { return queries.audits(key, beforeId, limit); }
     /** 统计目录大小。 */

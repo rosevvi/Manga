@@ -1,5 +1,11 @@
 package com.manga.service.storage;
 
+import com.manga.common.constant.StorageConstants;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 /** 定义媒体文件保存到不同存储后端的统一契约。 */
 public interface StorageStrategy {
 
@@ -19,6 +25,14 @@ public interface StorageStrategy {
     GeneratedMediaReference generatedReference(String jobId, long epoch, GeneratedMediaFormat format);
     /** 校验引用后写入已登记位置。 */
     void writeGenerated(byte[] data, GeneratedMediaReference reference);
+    /** 校验引用后将本地临时文件流式持久化到已登记位置，避免大视频整文件驻留堆内存。 */
+    default void writeGenerated(Path sourceFile, long byteSize, GeneratedMediaReference reference) {
+        try {
+            writeGenerated(Files.readAllBytes(sourceFile), reference);
+        } catch (IOException exception) {
+            throw new IllegalStateException(StorageConstants.STORAGE_FILE_SAVE_FAILED, exception);
+        }
+    }
     /** 按服务端登记位置读取有界图片输入。 */
     byte[] readGenerated(GeneratedMediaReference reference, int byteLimit);
     /** 幂等删除受限生成对象，不能删除任意路径或 URL。 */

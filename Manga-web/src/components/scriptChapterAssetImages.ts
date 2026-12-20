@@ -1,5 +1,6 @@
 import { IMAGE_PROMPT_MAX_LENGTH } from '@/constants/generation'
 import { CHAPTER_ASSET_CATEGORY } from '@/constants/project'
+import type { AssetVisualReferenceItem } from '@/types/worldVisualBible'
 
 export const CHAPTER_IMAGE_LIMITS = Object.freeze({ prompt: IMAGE_PROMPT_MAX_LENGTH, negativePrompt: 1000, references: 16 })
 
@@ -23,6 +24,7 @@ export interface ChapterVisualItem {
   imageWidth?: number | null
   imageHeight?: number | null
   referenceVisualIds?: number[]
+  references?: AssetVisualReferenceItem[]
   previewUrl?: string | null
   preview: { src: string } | null
   busy?: boolean
@@ -42,9 +44,11 @@ export interface ChapterAssetView {
   id: number
   assetKind?: string
   category: string
-  fields: Record<string, string | undefined>
+  fields: Record<string, any>
   visuals: any[]
   primaryVisualId?: number | null
+  parentAssetId?: number | null
+  spatialRelation?: string | null
   groups: ChapterImageGroup[]
   name: string
   role?: string
@@ -120,11 +124,16 @@ export function chapterAssetView(asset: any, category: string): ChapterAssetView
     ...(ASSET_DETAILS[category] || [])
       .filter(([key]) => key !== 'roleLabel')
       .map(([key, label]): [string, string | undefined] => [label, asset.fields?.[key]]),
+    ...(category === CHAPTER_ASSET_CATEGORY.SCENE && asset.fields?.spatialRelation
+      ? [['空间方位', asset.fields.spatialRelation] as [string, string]]
+      : []),
   ].filter((entry): entry is [string, string] => Boolean(entry[1]))
 
   return {
     ...asset,
     category,
+    parentAssetId: asset.fields?.parentAssetId ?? null,
+    spatialRelation: asset.fields?.spatialRelation ?? null,
     groups,
     name: asset.fields?.displayName ?? '',
     role: asset.fields?.roleLabel,

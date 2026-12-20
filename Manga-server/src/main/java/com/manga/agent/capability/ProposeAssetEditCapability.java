@@ -12,6 +12,7 @@ import java.util.List;
 @Component
 public class ProposeAssetEditCapability extends AbstractChangeSetCapability {
     private static final long BILINGUAL_VERSION = 2;
+    private static final long MINIMAX_VERSION = 4;
     private static final long EXTENDED_PROMPT_VERSION = 3;
     private static final int LEGACY_PROMPT_MAX_LENGTH = 500;
     private static final int BILINGUAL_PROMPT_MAX_LENGTH = 4000;
@@ -35,9 +36,10 @@ public class ProposeAssetEditCapability extends AbstractChangeSetCapability {
 
     /** 注册当前资产编辑工具及可恢复的历史版本。 */
     public ProposeAssetEditCapability(ChangeSetProposalService service, ObjectMapper mapper) {
-        super(service, mapper, ChangeSetKind.ASSET_EDIT, CapabilityName.PROPOSE_ASSET_EDIT, DESCRIPTION, EXTENDED_PROMPT_VERSION);
+        super(service, mapper, ChangeSetKind.ASSET_EDIT, CapabilityName.PROPOSE_ASSET_EDIT, DESCRIPTION, MINIMAX_VERSION);
         legacyVersions = List.of(initialVersion(ProposeAssetEditCapability::validateInitialInput),
-                legacyVersion(BILINGUAL_VERSION, ProposeAssetEditCapability::validateBilingualInput));
+                legacyVersion(BILINGUAL_VERSION, ProposeAssetEditCapability::validateBilingualInput),
+                legacyVersion(EXTENDED_PROMPT_VERSION, input -> { }));
     }
 
     /** 恢复历史资产提案时沿用原工具参数。 */

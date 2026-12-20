@@ -279,7 +279,9 @@ function GenerationResultItem({
           kind={mediaKind}
           status={job.status}
           progress={job.progress}
-          note={job.errorMessage}
+          note={job.cancelRequested && job.provider === 'VECTRON_MINIMAX'
+            ? job.errorMessage || '已请求停止，正在确认 Vectron 任务状态'
+            : job.errorMessage}
         />
         {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
       </div>
@@ -296,7 +298,7 @@ function GenerationResultItem({
       )}
 
       {job.status === 'CANCELLED' && (
-        <p className="text-xs text-zinc-400">已停止生成</p>
+        <p className="text-xs text-zinc-400">{job.errorMessage || '已停止生成'}</p>
       )}
 
       {inlineImage && onImageRegenerate && (

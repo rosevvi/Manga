@@ -7,6 +7,7 @@
         <result property="requestId" column="request_id"/>
         <result property="requestFingerprint" column="request_fingerprint"/>
         <result property="conversationId" column="conversation_id"/>
+        <result property="parentRunId" column="parent_run_id"/>
         <result property="userId" column="user_id"/>
         <result property="projectId" column="project_id"/>
         <result property="engineVersion" column="engine_version"/>
@@ -20,6 +21,7 @@
         <result property="operationType" column="operation_type" javaType="com.manga.agent.domain.CreativeOperationType"/>
         <result property="targetType" column="target_type" javaType="com.manga.agent.domain.CreativeResourceType"/>
         <result property="targetId" column="target_id"/>
+        <result property="targetLabel" column="target_label"/>
         <result property="status" column="status" javaType="com.manga.agent.domain.CreativeRunStatus"/>
         <result property="activeConversationId" column="active_conversation_id"/>
         <result property="ownerInstanceId" column="owner_instance_id"/>
@@ -46,11 +48,18 @@
             <arg column="waiting_count" javaType="_int"/>
         </constructor>
     </resultMap>
+    <resultMap id="creativeRunChildSummary" type="com.manga.dto.CreativeRunChildSummary">
+        <constructor>
+            <arg column="parent_run_id" javaType="string"/>
+            <arg column="total_count" javaType="_int"/>
+            <arg column="active_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
 
     <select id="findByRunId" resultMap="creativeRunResultMap">
-        SELECT id, run_id, request_id, request_fingerprint, conversation_id, user_id, project_id,
+        SELECT id, run_id, request_id, request_fingerprint, conversation_id, parent_run_id, user_id, project_id,
                engine_version, workflow_type, workflow_version, permission_policy, auto_apply_changes, auto_approve_risky_changes, budget_json,
-               trigger_source, operation_type, target_type, target_id, status, active_conversation_id,
+               trigger_source, operation_type, target_type, target_id, target_label, status, active_conversation_id,
                owner_instance_id, owner_epoch, lease_until, deadline_at, next_sequence, terminal_sequence,
                projected_through_sequence, state_generation,
                cancel_requested_at, error_code, error_message, started_at, finished_at,
@@ -60,9 +69,9 @@
     </select>
 
     <select id="findOwned" resultMap="creativeRunResultMap">
-        SELECT id, run_id, request_id, request_fingerprint, conversation_id, user_id, project_id,
+        SELECT id, run_id, request_id, request_fingerprint, conversation_id, parent_run_id, user_id, project_id,
                engine_version, workflow_type, workflow_version, permission_policy, auto_apply_changes, auto_approve_risky_changes, budget_json,
-               trigger_source, operation_type, target_type, target_id, status, active_conversation_id,
+               trigger_source, operation_type, target_type, target_id, target_label, status, active_conversation_id,
                owner_instance_id, owner_epoch, lease_until, deadline_at, next_sequence, terminal_sequence,
                projected_through_sequence, state_generation,
                cancel_requested_at, error_code, error_message, started_at, finished_at,
@@ -73,9 +82,9 @@
     </select>
 
     <select id="findByRequestId" resultMap="creativeRunResultMap">
-        SELECT id, run_id, request_id, request_fingerprint, conversation_id, user_id, project_id,
+        SELECT id, run_id, request_id, request_fingerprint, conversation_id, parent_run_id, user_id, project_id,
                engine_version, workflow_type, workflow_version, permission_policy, auto_apply_changes, auto_approve_risky_changes, budget_json,
-               trigger_source, operation_type, target_type, target_id, status, active_conversation_id,
+               trigger_source, operation_type, target_type, target_id, target_label, status, active_conversation_id,
                owner_instance_id, owner_epoch, lease_until, deadline_at, next_sequence, terminal_sequence,
                projected_through_sequence, state_generation,
                cancel_requested_at, error_code, error_message, started_at, finished_at,
@@ -86,9 +95,9 @@
     </select>
 
     <select id="lockOwned" resultMap="creativeRunResultMap">
-        SELECT id, run_id, request_id, request_fingerprint, conversation_id, user_id, project_id,
+        SELECT id, run_id, request_id, request_fingerprint, conversation_id, parent_run_id, user_id, project_id,
                engine_version, workflow_type, workflow_version, permission_policy, auto_apply_changes, auto_approve_risky_changes, budget_json,
-               trigger_source, operation_type, target_type, target_id, status, active_conversation_id,
+               trigger_source, operation_type, target_type, target_id, target_label, status, active_conversation_id,
                owner_instance_id, owner_epoch, lease_until, deadline_at, next_sequence, terminal_sequence,
                projected_through_sequence, state_generation,
                cancel_requested_at, error_code, error_message, started_at, finished_at,
@@ -100,9 +109,9 @@
     </select>
 
     <select id="lockByRunId" resultMap="creativeRunResultMap">
-        SELECT id, run_id, request_id, request_fingerprint, conversation_id, user_id, project_id,
+        SELECT id, run_id, request_id, request_fingerprint, conversation_id, parent_run_id, user_id, project_id,
                engine_version, workflow_type, workflow_version, permission_policy, auto_apply_changes, auto_approve_risky_changes, budget_json,
-               trigger_source, operation_type, target_type, target_id, status, active_conversation_id,
+               trigger_source, operation_type, target_type, target_id, target_label, status, active_conversation_id,
                owner_instance_id, owner_epoch, lease_until, deadline_at, next_sequence, terminal_sequence,
                projected_through_sequence, state_generation,
                cancel_requested_at, error_code, error_message, started_at, finished_at,
@@ -124,6 +133,7 @@
     <select id="findUnprojected" resultType="string">
         SELECT run_id FROM manga_creative_run
         WHERE projected_through_sequence &lt; next_sequence - 1
+          AND conversation_id IS NOT NULL
         <if test="conversationId != null">AND conversation_id = #{conversationId}</if>
         ORDER BY id ASC LIMIT #{limit}
     </select>
@@ -142,20 +152,42 @@
         WHERE run_id = #{runId}
     </update>
     <select id="findManual" resultMap="creativeRunResultMap">
-        SELECT id, run_id, project_id, operation_type, target_id, status, created_at
+        SELECT id, run_id, project_id, operation_type, target_id, target_label, status, created_at
         FROM manga_creative_run
-        WHERE user_id = #{userId} AND trigger_source = 'MANUAL'
+        WHERE user_id = #{userId} AND trigger_source = 'MANUAL' AND parent_run_id IS NULL
         <if test="projectId != null">AND project_id = #{projectId}</if>
         <if test="beforeId != null">AND id &lt; #{beforeId}</if>
         ORDER BY id DESC LIMIT #{limit}
     </select>
     <select id="findActiveManual" resultMap="creativeRunResultMap">
-        SELECT id, run_id, project_id, operation_type, target_id, status, created_at
+        SELECT id, run_id, project_id, operation_type, target_id, target_label, status, created_at
         FROM manga_creative_run
-        WHERE user_id = #{userId} AND trigger_source = 'MANUAL'
+        WHERE user_id = #{userId} AND trigger_source = 'MANUAL' AND parent_run_id IS NULL
         <if test="projectId != null">AND project_id = #{projectId}</if>
           AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
         ORDER BY id DESC LIMIT 1
+    </select>
+    <select id="findChildren" resultMap="creativeRunResultMap">
+        SELECT id, run_id, request_id, conversation_id, parent_run_id, user_id, project_id,
+               engine_version, workflow_version, permission_policy, trigger_source, operation_type,
+               target_type, target_id, target_label, status, error_code, error_message,
+               started_at, finished_at, created_at
+        FROM manga_creative_run
+        WHERE parent_run_id = #{parentRunId}
+          AND user_id = #{userId}
+        ORDER BY id ASC
+    </select>
+    <select id="countChildrenByParentIds" resultMap="creativeRunChildSummary">
+        SELECT parent_run_id,
+               COUNT(*) AS total_count,
+               COUNT(CASE WHEN status NOT IN ('COMPLETED', 'FAILED', 'CANCELLED') THEN 1 END) AS active_count
+        FROM manga_creative_run
+        WHERE user_id = #{userId}
+          AND parent_run_id IN
+          <foreach collection="parentRunIds" item="parentRunId" open="(" separator="," close=")">
+              #{parentRunId}
+          </foreach>
+        GROUP BY parent_run_id
     </select>
     <select id="hasRunningTask" resultType="boolean">
         SELECT EXISTS (
@@ -178,11 +210,12 @@
         ORDER BY id DESC LIMIT 1
     </select>
     <select id="findProjectAttentionRuns" resultMap="creativeRunResultMap">
-        SELECT id, run_id, conversation_id, project_id, operation_type, target_id, status,
+        SELECT id, run_id, conversation_id, project_id, operation_type, target_id, target_label, status,
                error_message, created_at, updated_at
         FROM manga_creative_run
         WHERE user_id = #{userId}
           AND project_id = #{projectId}
+          AND parent_run_id IS NULL
           AND (
               status IN ('QUEUED', 'ACTIVE', 'WAITING', 'CANCEL_REQUESTED')
               OR (status = 'FAILED' AND updated_at &gt;= #{failedSince})

@@ -6,16 +6,24 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.prompt.ProjectArtStyleResolver;
+import com.manga.agent.prompt.VisualPromptFormatter;
 import com.manga.common.constant.AiProviderConstants;
 import com.manga.common.enums.ModelCallTimeout;
+import com.manga.dto.ProjectAssetContracts;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.GenerationJob;
+import com.manga.entity.MangaProject;
 import com.manga.integration.ai.AiProviderProxySettings;
+import com.manga.integration.ai.MiniMaxEndpoint;
 import com.manga.integration.http.ExternalHttpClientFactory;
+import com.manga.repository.ProjectRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.json.Jackson2JsonDecoder;
+import org.springframework.util.StringUtils;
 import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.util.List;
@@ -31,6 +39,13 @@ abstract class SynchronousImageProvider implements GenerationProvider {
     private final GenerationProperties properties;
     private final ChangeSetCodec codec;
     private final ObjectMapper mapper;
+    /** 可选项目仓储，用于在镜头独立生图提交前兜底锁定项目统一画风。 */
+    private ProjectRepository projectRepository;
+
+    @Autowired(required = false)
+    void setProjectRepository(ProjectRepository projectRepository) {
+        this.projectRepository = projectRepository;
+    }
 
     /** 当前同步 Images 接口没有可依赖的提交去重契约。 */
     @Override
@@ -50,10 +65,12 @@ abstract class SynchronousImageProvider implements GenerationProvider {
         if (input.provider() != key() || !Objects.equals(input.model(), config.defaultModel())) {
             throw new GenerationException(GenerationError.AUTHENTICATION);
         }
-        ImageRequest request = prepareRequest(job, input);
+        ImageGenerationChange effectiveInput = applyShotProjectArtStyle(job, input);
+        ImageRequest request = prepareRequest(job, effectiveInput);
         AiProviderProxySettings proxy = new AiProviderProxySettings(config.proxyType(), config.proxyHost(),
                 Objects.requireNonNullElse(config.proxyPort(), 0), config.proxyUsername(), config.proxyPassword());
-        String base = config.baseUrl().replaceAll("/+$", "");
+        String base = key() == GenerationProviderKey.MINIMAX
+                ? MiniMaxEndpoint.v1BaseUrl(config.baseUrl()) : config.baseUrl().replaceAll("/+$", "");
         if (!base.endsWith("/v1")) base += "/v1";
         Duration requestTimeout = resolveRequestTimeout(config.callTimeout(), properties.httpTimeout());
         ImageResponse result;
@@ -103,9 +120,6 @@ abstract class SynchronousImageProvider implements GenerationProvider {
     /** 同步接口不支持查询；未知状态由人工核对，不通过另一个生成请求猜测。 */
     @Override
     public GenerationSnapshot query(GenerationJob job) { throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN); }
-    /** 本地只撤销采用权，不能承诺供应商停止执行或退款。 */
-    @Override
-    public void cancel(GenerationJob job) { }
 
     /** 把已审批参数映射为具体供应商的请求体。 */
     protected abstract Object requestBody(ImageGenerationChange input);
@@ -113,6 +127,30 @@ abstract class SynchronousImageProvider implements GenerationProvider {
     /** 默认沿用文生图，支持参考图的供应商可准备专用请求。 */
     protected ImageRequest prepareRequest(GenerationJob job, ImageGenerationChange input) {
         return new ImageRequest(GenerationConstants.IMAGE_PATH, MediaType.APPLICATION_JSON, requestBody(input));
+    }
+
+    /** 镜头独立生图（非资产图）提交前，按项目统一画风做语言一致的防漂移兜底锁定。 */
+    private ImageGenerationChange applyShotProjectArtStyle(GenerationJob job, ImageGenerationChange input) {
+        if (job.getTargetVisualId() != null || projectRepository == null
+                || job.getProjectId() == null || job.getUserId() == null || !StringUtils.hasText(input.prompt())) {
+            return input;
+        }
+        MangaProject project = projectRepository.findAccessibleById(job.getProjectId(), job.getUserId()).orElse(null);
+        ProjectArtStyleResolver.ResolvedArtStyle style = ProjectArtStyleResolver.resolve(project);
+        if (style == null) {
+            return input;
+        }
+        String flattened = VisualPromptFormatter.toProviderPrompt(input.prompt());
+        String base = StringUtils.hasText(flattened) ? flattened : input.prompt().strip();
+        boolean chinese = VisualPromptFormatter.isLikelyChinese(base);
+        ProjectArtStyleResolver.StyledImagePrompt styled =
+                ProjectArtStyleResolver.applyToImagePrompt(base, null, style, false, chinese);
+        String combined = StringUtils.hasText(styled.negativePrompt())
+                ? styled.prompt() + (chinese ? "\n\n严格避免：" : ProjectAssetContracts.NEGATIVE_PROMPT_JOIN_PREFIX) + styled.negativePrompt()
+                : styled.prompt();
+        return new ImageGenerationChange(
+                input.shotId(), input.provider(), input.configId(), input.model(),
+                combined, input.width(), input.height(), input.configSnapshot());
     }
 
     /** 将单张响应转换为平台转存快照；默认仅接受 Base64，子类可补充受控官方下载兜底。 */

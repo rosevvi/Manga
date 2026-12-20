@@ -43,6 +43,10 @@ public class ProjectAsset {
     private String materialDescription;
     /** 设为基准图的图片项。 */
     private Long primaryVisualId;
+    /** 场景归属母场景资产主键（仅场景资产使用）。 */
+    private Long parentAssetId;
+    /** 场景相对母场景或周边地点的空间方位与衔接描述。 */
+    private String spatialRelation;
     /** 创建时间。 */
     private LocalDateTime createdAt;
     /** 更新时间。 */

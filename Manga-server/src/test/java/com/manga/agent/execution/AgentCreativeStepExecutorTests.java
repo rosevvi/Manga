@@ -28,12 +28,17 @@ import com.manga.agent.domain.CreativeToolStatus;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.profile.AgentProfileContracts;
+import com.manga.agent.prompt.AssetConceptPersistenceService;
+import com.manga.agent.prompt.PromptAssetContext;
+import com.manga.agent.prompt.PromptDraftContext;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftSnapshot;
 import com.manga.agent.prompt.PromptLanguage;
 import com.manga.agent.prompt.PromptTranslationContext;
 import com.manga.agent.prompt.PromptTranslationPersistenceService;
 import com.manga.common.enums.AssetVisualKind;
+import com.manga.common.enums.ProjectAssetKind;
+import com.manga.dto.ProjectAssetContracts;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
@@ -162,9 +167,10 @@ class AgentCreativeStepExecutorTests {
                 snapshot, CreativeOperationType.GENERATE_PROMPT_DRAFT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
         when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
         when(lifecycle.canContinue(claim)).thenReturn(true);
+        when(lifecycle.appendText(eq(claim), any(), any(), any(), eq(CreativeTextChannel.REASONING))).thenReturn(true);
         ArgumentCaptor<String> instruction = ArgumentCaptor.forClass(String.class);
         when(invoker.invoke(eq(blueprint), any(), instruction.capture())).thenReturn(Flux.just(
-                new ThinkingBlockDeltaEvent("reply", "analysis", "不进入事件或结果的供应商分析"),
+                new ThinkingBlockDeltaEvent("reply", "analysis", "先梳理雨夜窗边光影与对白节奏"),
                 new TextBlockDeltaEvent("reply", "body", "{\"value\":\""),
                 new TextBlockDeltaEvent("reply", "body", "雨声中烛火熄灭，主角轻声说：走吧。\"}")).cast(AgentEvent.class));
         AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
@@ -178,8 +184,9 @@ class AgentCreativeStepExecutorTests {
         executor.execute(claim);
 
         assertThat(instruction.getValue()).contains("窗边的烛火熄灭", "走吧", "雨声");
+        verify(lifecycle).appendText(claim, "先梳理雨夜窗边光影与对白节奏", "reply", "analysis", CreativeTextChannel.REASONING);
+        verify(lifecycle, never()).appendText(any(), any(), any(), any(), eq(CreativeTextChannel.CONTENT));
         verify(lifecycle).complete(claim, "{\"content\":\"雨声中烛火熄灭，主角轻声说：走吧。\"}");
-        verify(lifecycle, never()).appendText(any(), any(), any(), any(), any());
         verify(lifecycle, never()).appendDelta(any(), any());
     }
 
@@ -273,6 +280,53 @@ class AgentCreativeStepExecutorTests {
         var order = inOrder(lifecycle, translationPersistence);
         order.verify(lifecycle).complete(claim, "{\"content\":\"官方动画角色设定图，纯白无影底。\"}");
         order.verify(translationPersistence).backfillIfApplicable(21L, snapshot, "官方动画角色设定图，纯白无影底。");
+    }
+
+    @Test
+    void shouldAutoApplyAssetConceptOnlyAfterCompleteFenceSucceeds() throws Exception {
+        AgentBlueprintCodec blueprintCodec = mock(AgentBlueprintCodec.class);
+        MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
+        CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
+        TaskScheduler scheduler = mock(TaskScheduler.class);
+        PromptTranslationPersistenceService translationPersistence = mock(PromptTranslationPersistenceService.class);
+        AssetConceptPersistenceService assetConceptPersistence = mock(AssetConceptPersistenceService.class);
+        doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleAtFixedRate(
+                any(Runnable.class), any(Instant.class), eq(STEP_LEASE.dividedBy(3)));
+        AgentBlueprint blueprint = new AgentBlueprint(new AgentKernelKey("kernel-1"), AgentProfileKey.ASSET_CONCEPT_DESIGNER,
+                1L, null, "美术概念深化", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
+                AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
+        ChangeSetCodec codec = new ChangeSetCodec(objectMapper, mock(Validator.class));
+        String snapshot = codec.write(PromptDraftSnapshot.generate(
+                "fp-concept-auto",
+                PromptDraftContext.builder()
+                        .field(PromptDraftRequest.Field.ASSET_PROFILE)
+                        .asset(new PromptAssetContext(ProjectAssetKind.PROP, new ProjectAssetContracts.Fields(
+                                "古铜镜", "河底古镜", "", "", "", "", "", "", "", "", "铜")))
+                        .targetAssetId(88L)
+                        .autoApply(Boolean.TRUE)
+                        .build()));
+        ClaimedCreativeStep claim = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
+                snapshot, CreativeOperationType.ENHANCE_ASSET_CONCEPT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
+        when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
+        when(lifecycle.canContinue(claim)).thenReturn(true);
+        when(lifecycle.complete(eq(claim), any())).thenReturn(true);
+        when(invoker.invoke(eq(blueprint), any(), any())).thenReturn(Flux.just(
+                new TextBlockDeltaEvent("reply", "body",
+                        "{\"overview\":\"沉寂河底的古镜\",\"materialDescription\":\"掌心大小灰青古铜圆镜，镜缘蚀刻云雷铭文\"}")).cast(AgentEvent.class));
+
+        AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
+                blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
+                mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
+                codec, mock(ChangeSetApprovalService.class),
+                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
+                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
+                translationPersistence, assetConceptPersistence);
+
+        executor.execute(claim);
+
+        var order = inOrder(lifecycle, assetConceptPersistence);
+        order.verify(lifecycle).complete(eq(claim), any());
+        order.verify(assetConceptPersistence).applyIfApplicable(eq(21L), eq(11L), eq(snapshot), any());
     }
 
     /** 构造测试用且指纹稳定的最小 Blueprint。 */

@@ -44,6 +44,10 @@ export const queryKeys = {
       ['projects', 'chapter-assets', String(projectId), String(chapterId)] as const,
     chapterExtraction: (projectId: number | string, chapterId: number | string) =>
       ['projects', 'chapter-extraction', String(projectId), String(chapterId)] as const,
+    worldVisualBible: (projectId: number | string) =>
+      ['projects', 'world-visual-bible', String(projectId)] as const,
+    referenceVisuals: (projectId: number | string) =>
+      ['projects', 'reference-visuals', String(projectId)] as const,
   },
   tasks: {
     active: (token: string) => ['tasks', 'active', token] as const,

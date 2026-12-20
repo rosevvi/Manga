@@ -3,7 +3,9 @@ package com.manga.agent.prompt;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.manga.agent.generation.VideoGenerationMode;
+import com.manga.common.constant.WorldVisualBibleConstants;
 import com.manga.common.enums.AssetVisualKind;
+import com.manga.dto.AssetVisualReferenceItem;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
@@ -18,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 
 import java.util.List;
 
+import static com.manga.agent.prompt.PromptDraftConstants.ASSET_PROFILE_MAX_LENGTH;
 import static com.manga.agent.prompt.PromptDraftConstants.MAX_VIDEO_REFERENCES;
 import static com.manga.agent.prompt.PromptDraftConstants.REQUEST_ID_MAX_LENGTH;
 import static com.manga.agent.prompt.PromptDraftConstants.TARGET_MISMATCH_MESSAGE;
@@ -59,10 +62,13 @@ public record PromptDraftRequest(
         @Valid ShotDraft shot,
         /** 可选的用户或主助手补充微调指令（例如补充道具、动作、光线或姿态要求）。 */
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        @Size(max = USER_INSTRUCTION_MAX_LENGTH) String userInstruction
+        @Size(max = USER_INSTRUCTION_MAX_LENGTH) String userInstruction,
+        /** 仅 ASSET_PROFILE 可用：为 true 时任务完成后服务端自动安全写回资产表（不覆盖并发手工修改）。 */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Boolean autoApply
 ) {
 
-    /** 兼容未传 {@code userInstruction} 的旧调用方构造。 */
+    /** 兼容未传 {@code userInstruction} 与 {@code autoApply} 的旧调用方构造。 */
     public PromptDraftRequest(
             String requestId,
             Field field,
@@ -72,7 +78,21 @@ public record PromptDraftRequest(
             Long shotId,
             ImageDraft image,
             ShotDraft shot) {
-        this(requestId, field, chapterId, assetId, visualId, shotId, image, shot, null);
+        this(requestId, field, chapterId, assetId, visualId, shotId, image, shot, null, null);
+    }
+
+    /** 兼容未传 {@code autoApply} 的旧调用方构造。 */
+    public PromptDraftRequest(
+            String requestId,
+            Field field,
+            Long chapterId,
+            Long assetId,
+            Long visualId,
+            Long shotId,
+            ImageDraft image,
+            ShotDraft shot,
+            String userInstruction) {
+        this(requestId, field, chapterId, assetId, visualId, shotId, image, shot, userInstruction, null);
     }
 
     /** 只接受与字段类型匹配的表单草稿或已保存资源标识。 */
@@ -81,6 +101,15 @@ public record PromptDraftRequest(
     public boolean isTargetValid() {
         if (field == null) {
             return true;
+        }
+        if (Boolean.TRUE.equals(autoApply) && field != Field.ASSET_PROFILE && field != Field.WORLD_VISUAL_BIBLE) {
+            return false;
+        }
+        if (field == Field.WORLD_VISUAL_BIBLE) {
+            return assetId == null && visualId == null && image == null && shotId == null && shot == null;
+        }
+        if (field == Field.ASSET_PROFILE) {
+            return assetId != null && shotId == null && shot == null && visualId == null && image == null;
         }
         if (field.isImage()) {
             return assetId != null && shotId == null && shot == null && (image != null || visualId != null);
@@ -98,6 +127,10 @@ public record PromptDraftRequest(
         IMAGE_PROMPT(true, IMAGE_PROMPT_MAX_LENGTH, false, PromptLanguage.EN),
         /** 资产图片负向英文约束提示词。 */
         IMAGE_NEGATIVE_PROMPT(true, IMAGE_NEGATIVE_PROMPT_MAX_LENGTH, false, PromptLanguage.EN),
+        /** 资产美术概念设定档案（由美术概念设计师生成的结构化 JSON，覆盖角色/场景/道具视觉设定）。 */
+        ASSET_PROFILE(false, ASSET_PROFILE_MAX_LENGTH, false, PromptLanguage.ZH),
+        /** 项目级《世界美术圣经》及场景空间拓扑（由美术概念设计师生成的结构化 JSON）。 */
+        WORLD_VISUAL_BIBLE(false, WorldVisualBibleConstants.WORLD_BIBLE_MAX_LENGTH, false, PromptLanguage.ZH),
         /** 分镜静态生图英文提示词。 */
         SHOT_IMAGE_PROMPT(false, SHOT_IMAGE_PROMPT_MAX_LENGTH, false, PromptLanguage.EN),
         /** 分镜画面内容描述（中文剧本字段）。 */
@@ -106,6 +139,8 @@ public record PromptDraftRequest(
         SHOT_DIALOGUE(false, SHOT_DIALOGUE_MAX_LENGTH, true, PromptLanguage.ZH),
         /** 分镜声音与音效描述（中文剧本字段）。 */
         SHOT_SOUND_EFFECT(false, SHOT_SOUND_EFFECT_MAX_LENGTH, true, PromptLanguage.ZH),
+        /** 镜头视觉演出方案（由视觉演出导演生成的中文导演演出单，存入镜头 notes）。 */
+        SHOT_STAGING(false, SHOT_NOTES_MAX_LENGTH, false, PromptLanguage.ZH),
         /** 分镜视频英文提示词。 */
         VIDEO_PROMPT(false, SHOT_VIDEO_PROMPT_MAX_LENGTH, false, PromptLanguage.EN);
 
@@ -122,7 +157,7 @@ public record PromptDraftRequest(
         private final PromptLanguage defaultLanguage;
     }
 
-    /** 当前图片类型、尺寸和已选择的同资产参考图草稿。 */
+    /** 当前图片类型、尺寸和已选择的参考图草稿（支持同资产及跨资产带角色引用）。 */
     public record ImageDraft(
             /** 资产图片视觉类型。 */
             @NotNull AssetVisualKind visualKind,
@@ -130,13 +165,26 @@ public record PromptDraftRequest(
             @Size(max = IMAGE_PROMPT_MAX_LENGTH) String prompt,
             /** 已有或编辑中的负向约束提示词。 */
             @Size(max = IMAGE_NEGATIVE_PROMPT_MAX_LENGTH) String negativePrompt,
-            /** 已勾选的同资产参考图主键列表。 */
+            /** 已勾选的参考图主键列表（未传 references 时的兼容入口）。 */
             @Size(max = MAX_REFERENCES) List<@NotNull @Positive Long> referenceVisualIds,
+            /** 已勾选的带角色参考图列表（优先于 referenceVisualIds 生效）。 */
+            @JsonInclude(JsonInclude.Include.NON_EMPTY)
+            @Size(max = MAX_REFERENCES) List<@NotNull @Valid AssetVisualReferenceItem> references,
             /** 目标输出宽度像素。 */
             @Positive Integer width,
             /** 目标输出高度像素。 */
             @Positive Integer height
     ) {
+        /** 兼容未传带角色参考图列表的旧构造调用。 */
+        public ImageDraft(
+                AssetVisualKind visualKind,
+                String prompt,
+                String negativePrompt,
+                List<Long> referenceVisualIds,
+                Integer width,
+                Integer height) {
+            this(visualKind, prompt, negativePrompt, referenceVisualIds, null, width, height);
+        }
     }
 
     /** 镜头表单与视频/图片面板共享的镜头上下文草稿。 */
@@ -159,8 +207,8 @@ public record PromptDraftRequest(
             @Size(max = SHOT_SOUND_EFFECT_MAX_LENGTH) String soundEffect,
             /** 镜头视频提示词。 */
             @Size(max = SHOT_VIDEO_PROMPT_MAX_LENGTH) String videoPrompt,
-            /** 视频生成目标秒数（4–12 秒）。 */
-            @Min(4) @Max(12) Integer seconds,
+            /** 视频生成目标秒数（4–15 秒）。 */
+            @Min(4) @Max(15) Integer seconds,
             /** 视频或镜头目标画幅比例。 */
             @Pattern(regexp = "16:9|9:16|1:1|4:3|3:4|21:9") String aspectRatio,
             /** 分镜导演备注（可选）。 */

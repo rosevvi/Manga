@@ -78,9 +78,9 @@ manga:
   executors:
     common:
       # 通用业务线程池核心线程数，单位：个。
-      core-pool-size: 4
+      core-pool-size: 8
       # 通用业务线程池最大线程数，不应小于核心线程数。
-      max-pool-size: 16
+      max-pool-size: 24
       # 等待执行的任务队列容量，单位：条任务。
       queue-capacity: 200
       # 非核心线程空闲后的保留时长。
@@ -89,8 +89,8 @@ manga:
       await-termination: 30s
       # 业务工作线程名称前缀，用于日志和线程排障。
       thread-name-prefix: manga-common-
-      # 定时扫描与租约心跳共用调度器的线程数，单位：个。
-      scheduled-pool-size: 2
+      # 定时扫描与租约心跳调度器的线程数，单位：个。
+      scheduled-pool-size: 6
       # 定时调度线程名称前缀。
       scheduled-thread-name-prefix: manga-scheduled-
   # 外部身份登录的临时会话存储。
@@ -162,7 +162,7 @@ manga:
     # 媒体生成作业独立于 Agent Harness。
     generation:
       # 独立媒体 worker 数，范围 1 到 32；不会占满 Agent 通用线程池。
-      worker-threads: 4
+      worker-threads: ${MANGA_GENERATION_WORKER_THREADS:8}
       # 等待队列容量，满时保留数据库作业，交由扫描补偿。
       worker-queue-capacity: 40
       # 补偿扫描间隔，正常审批提交会立即唤醒，不等待该扫描。
@@ -170,9 +170,9 @@ manga:
       # 每次扫描最多领取数量，范围 1 到 100。
       batch-size: 20
       # 每个供应商的在途和 UNKNOWN 作业上限，跨实例共享。
-      provider-concurrency: 4
+      provider-concurrency: ${MANGA_GENERATION_PROVIDER_CONCURRENCY:8}
       # 同一用户、同一供应商的在途和 UNKNOWN 作业上限。
-      user-concurrency: 2
+      user-concurrency: ${MANGA_GENERATION_USER_CONCURRENCY:6}
       # worker 租约，必须大于 http-timeout 的三倍。
       lease: 20m
       # 异步供应商正常查询间隔；OpenAI Images API 不支持作业查询。
@@ -185,6 +185,8 @@ manga:
       fake-duration: 15s
       # 单张 PNG 的最大字节数，范围 1024 到 33554432。
       max-media-bytes: 20971520
+      # 单段视频成片流式下载的最大字节数，范围 1024 到 2147483648（默认 1GB）。
+      max-video-bytes: ${MANGA_GENERATION_MAX_VIDEO_BYTES:1073741824}
       # 生成请求的完整等待超时，独立于连接检测的短超时。
       http-timeout: 5m
       # 平台异步中继 HMAC 密钥，至少 32 字符；空时关闭，当前仅供 Fake 验证。
@@ -250,7 +252,7 @@ manga:
         # 同一 StateSession 的独占租约时长，由心跳续签，防止并发使用同一会话状态。
         session-lease: ${MANGA_CREATIVE_AGENT_SESSION_LEASE:30s}
         # 单实例允许缓存的最大共享 Kernel 数量，单位：个。
-        max-kernels: ${MANGA_CREATIVE_AGENT_MAX_KERNELS:8}
+        max-kernels: ${MANGA_CREATIVE_AGENT_MAX_KERNELS:16}
         # Kernel 容量用尽时等待空闲资源的最长时间。
         kernel-acquire-timeout: ${MANGA_CREATIVE_AGENT_KERNEL_ACQUIRE_TIMEOUT:5s}
         # 应用关闭时等待活跃 KernelHandle 和 HarnessLease 释放的最长时间。
@@ -270,9 +272,9 @@ manga:
     # 模型调用容量、限流和故障治理。
     operations:
       # 每个模型配置跨实例的并发上限。
-      max-concurrent: ${MANGA_MODEL_MAX_CONCURRENT:4}
+      max-concurrent: ${MANGA_MODEL_MAX_CONCURRENT:16}
       # 每配置固定分钟窗受理次数，窗口交界可能出现短时双倍突发。
-      requests-per-minute: ${MANGA_MODEL_REQUESTS_PER_MINUTE:60}
+      requests-per-minute: ${MANGA_MODEL_REQUESTS_PER_MINUTE:120}
       # 连续 429、5xx、网络或超时故障达到此值后熔断。
       failure-threshold: 3
       # 熔断冷却，结束后仅放行一个探测调用。
@@ -295,14 +297,22 @@ manga:
       test-max-turns: 4
     # 模型步骤的专用有界线程池；饱和时拒绝并由 Outbox 补投，不占用请求线程运行模型。
     dispatch-pool:
-      # 常驻执行线程数。
-      core-pool-size: 4
+      # 常驻执行线程数（启用空闲回收，高并发时可立即拉起全部核心并发）。
+      core-pool-size: 8
       # 最大执行线程数，需结合 Kernel 容量与模型并发限制调整。
-      max-pool-size: 8
+      max-pool-size: 12
       # 等待队列容量，单位：个任务。
       queue-capacity: 128
+      # 空闲线程保留时长，超时后自动回收多余工作线程。
+      keep-alive: 60s
       # 关闭时等待执行资源释放的最长时间。
       await-termination: 30s
+      # 提示词草稿、演出设计与美术概念深化专用隔离线程池常驻线程数。
+      prompt-draft-core-pool-size: 12
+      # 提示词草稿与概念深化专用隔离线程池最大线程数。
+      prompt-draft-max-pool-size: 16
+      # 提示词草稿与概念深化专用隔离线程池队列容量。
+      prompt-draft-queue-capacity: 128
     # 评审失败后的用户修订确认；等待不占模型资源，也不消耗执行时限。
     repair:
       # 单份确认单最多等待多久，过期后取消任务但保留候选。
@@ -327,6 +337,14 @@ manga:
       max-threads: ${MANGA_CREATIVE_JOURNAL_MAX_THREADS:16}
       # 每个底层线程最多排队的调度任务数，与事件预取队列分别计数。
       scheduler-queue-capacity: ${MANGA_CREATIVE_JOURNAL_SCHEDULER_QUEUE_CAPACITY:2048}
+      # 公开正文通道的合并等待上限，兼顾流式打字体验与事务频率。
+      content-flush-interval: ${MANGA_CREATIVE_JOURNAL_CONTENT_FLUSH_INTERVAL:200ms}
+      # 公开正文通道单次冲刷 UTF-8 字节阈值。
+      content-max-bytes: ${MANGA_CREATIVE_JOURNAL_CONTENT_MAX_BYTES:1024}
+      # 思考过程通道的合并等待上限，避免高频碎片事务拖慢远程库写入。
+      reasoning-flush-interval: ${MANGA_CREATIVE_JOURNAL_REASONING_FLUSH_INTERVAL:1200ms}
+      # 思考过程通道单次冲刷 UTF-8 字节阈值。
+      reasoning-max-bytes: ${MANGA_CREATIVE_JOURNAL_REASONING_MAX_BYTES:4096}
     # 多 Agent 协作；预算在 Run 受理时冻结，Worker 只产出候选内容，业务写入仍须审批。
     collaboration:
       # 每个 Run 的步骤总数上限，包含根、Worker 和汇合节点。

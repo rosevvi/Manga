@@ -151,5 +151,33 @@ class CreativeAgentEventBufferTests {
         } finally { timer.dispose(); }
     }
 
+    /** 思考过程通道遵循更宽的合并时间窗与字节上限，避免高频小事务拖慢远端数据库。 */
+    @Test
+    void reasoningUsesConfiguredWiderFlushWindowAndByteLimit() {
+        VirtualTimeScheduler timer = VirtualTimeScheduler.create();
+        CreativeJournalProperties configured = new CreativeJournalProperties(
+                4096, 16, 2048,
+                Duration.ofMillis(200), 1024,
+                Duration.ofMillis(1200), 4096);
+        try {
+            Sinks.Many<AgentEvent> source = Sinks.many().unicast().onBackpressureBuffer();
+            StepVerifier.withVirtualTime(() -> CreativeAgentEventBuffer.coalesce(source.asFlux(), timer, configured), () -> timer, Long.MAX_VALUE)
+                    .then(() -> source.tryEmitNext(new ThinkingBlockDeltaEvent("reply", "think", "r".repeat(1500))))
+                    .expectNoEvent(Duration.ofMillis(1199))
+                    .then(() -> source.tryEmitNext(new ThinkingBlockDeltaEvent("reply", "think", "x")))
+                    .thenAwait(Duration.ofMillis(1))
+                    .assertNext(entry -> {
+                        assertThat(entry.channel()).isEqualTo(CreativeTextChannel.REASONING);
+                        assertThat(entry.delta()).hasSize(1501);
+                    })
+                    .then(() -> source.tryEmitNext(new ThinkingBlockDeltaEvent("reply", "think", "b".repeat(4096))))
+                    .assertNext(entry -> {
+                        assertThat(entry.channel()).isEqualTo(CreativeTextChannel.REASONING);
+                        assertThat(entry.delta()).hasSize(4096);
+                    })
+                    .thenCancel().verify();
+        } finally { timer.dispose(); }
+    }
+
     private TextBlockDeltaEvent text(String value) { return new TextBlockDeltaEvent("reply", "block", value); }
 }

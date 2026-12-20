@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.common.constant.AiProviderConstants;
 import com.manga.common.constant.ExternalHttpEndpointConstants;
 import com.manga.common.enums.AiProviderConfigResponseCode;
+import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.AiProviderModelOptionResponse;
@@ -43,8 +44,8 @@ import java.util.regex.Pattern;
 @Slf4j
 public class AiProviderHttpClient {
     /** 连接检测与生成使用独立的超时和响应大小。 */
-    private static final Duration AGNES_PROBE_TIMEOUT = Duration.ofSeconds(10);
-    private static final int AGNES_PROBE_RESPONSE_BYTES = 256 * 1024;
+    private static final Duration CATALOG_PROBE_TIMEOUT = Duration.ofSeconds(10);
+    private static final int CATALOG_PROBE_RESPONSE_BYTES = 256 * 1024;
     /** 限制单页响应和整个分页查询的规模。 */
     private static final int MODEL_LIST_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
     private static final int MODEL_LIST_MAX_PAGES = 20;
@@ -59,19 +60,38 @@ public class AiProviderHttpClient {
      */
     public ResponseEntity<String> probe(AiProviderType providerType, String baseUrl, String apiKey,
             AiProviderProxySettings proxySettings) {
-        if (providerType == AiProviderType.AGNES) {
-            URI serviceUri = URI.create(baseUrl);
+        if (providerType == AiProviderType.VECTRON_MINIMAX) {
+            // 只探测任务列表，既不创建任务，也不把历史任务内容带回配置页。
+            return externalHttpClientFactory.createBoundedWebClient(MiniMaxEndpoint.rootBaseUrl(baseUrl),
+                            proxySettings == null ? null : proxySettings.toExternalProxySettings(),
+                            CATALOG_PROBE_TIMEOUT, CATALOG_PROBE_RESPONSE_BYTES)
+                    .get().uri("/v2/query/video_generation")
+                    .headers(headers -> headers.setBearerAuth(apiKey))
+                    .exchangeToMono(response -> {
+                        // 防止网关返回登录页或前端 HTML 时误报连通。
+                        if (response.statusCode().is2xxSuccessful() && response.headers().contentType()
+                                .filter(MediaType.APPLICATION_JSON::isCompatibleWith).isEmpty()) {
+                            return response.releaseBody().then(Mono.error(new IllegalStateException("Expected JSON")));
+                        }
+                        return response.releaseBody().thenReturn(ResponseEntity.status(response.statusCode()).body(""));
+                    })
+                    .block(CATALOG_PROBE_TIMEOUT);
+        }
+        if (providerType == AiProviderType.AGNES
+                || providerType == AiProviderType.MINIMAX
+                || providerType == AiProviderType.APIMART) {
+            URI serviceUri = URI.create(resolveVersionedCatalogUrl(providerType, baseUrl));
             String rawPath = serviceUri.getRawPath() == null ? "" : serviceUri.getRawPath();
             String path = resolveCatalogPath(rawPath,
                     ExternalHttpEndpointConstants.OPENAI_MODELS_PATH, providerType);
             return externalHttpClientFactory.createBoundedWebClient(serviceUri.toString(),
                             proxySettings == null ? null : proxySettings.toExternalProxySettings(),
-                            AGNES_PROBE_TIMEOUT, AGNES_PROBE_RESPONSE_BYTES)
+                            CATALOG_PROBE_TIMEOUT, CATALOG_PROBE_RESPONSE_BYTES)
                     .get().uri(builder -> builder.path(path).build())
                     .headers(headers -> headers.setBearerAuth(apiKey))
                     .exchangeToMono(response -> response.bodyToMono(String.class).defaultIfEmpty("")
                             .map(body -> ResponseEntity.status(response.statusCode()).body(body)))
-                    .block(AGNES_PROBE_TIMEOUT);
+                    .block(CATALOG_PROBE_TIMEOUT);
         }
         AiProviderApi api = externalHttpClientFactory.createRestService(
                 AiProviderApi.class,
@@ -100,14 +120,23 @@ public class AiProviderHttpClient {
     /** 从上游目录读取可选模型，保留目录顺序并按模型编码去重。 */
     public List<AiProviderModelOptionResponse> listModels(AiProviderType provider, URI serviceUri, String apiKey,
             AiProviderProxySettings proxySettings) {
+        return listModels(provider, null, serviceUri, apiKey, proxySettings);
+    }
+
+    /** 按可选模型能力过滤读取上游目录（APIMart 支持按 chat/image/video 分类筛选，空结果自动回退全量）。 */
+    public List<AiProviderModelOptionResponse> listModels(AiProviderType provider, AiModelType modelType,
+            URI serviceUri, String apiKey, AiProviderProxySettings proxySettings) {
+        if (provider == AiProviderType.MINIMAX || provider == AiProviderType.APIMART) {
+            serviceUri = URI.create(resolveVersionedCatalogUrl(provider, serviceUri.toString()));
+        }
         String catalogPath = switch (provider) {
-            case OPENAI, OPENAI_COMPATIBLE, AGNES, ANTHROPIC, DEEPSEEK, NEWAPI, CUSTOM ->
+            case OPENAI, OPENAI_COMPATIBLE, AGNES, MINIMAX, APIMART, ANTHROPIC, DEEPSEEK, NEWAPI, CUSTOM ->
                     ExternalHttpEndpointConstants.OPENAI_MODELS_PATH;
             case GEMINI -> ExternalHttpEndpointConstants.GEMINI_MODELS_PATH;
             case DASHSCOPE -> ExternalHttpEndpointConstants.DASHSCOPE_MODELS_PATH;
             case VOLCENGINE -> ExternalHttpEndpointConstants.VOLCENGINE_MODELS_PATH;
             case OLLAMA -> ExternalHttpEndpointConstants.OLLAMA_TAGS_PATH;
-            case KLING, JIMENG, COMFYUI ->
+            case VECTRON_MINIMAX, KLING, JIMENG, COMFYUI ->
                     throw new BusinessException(AiProviderConfigResponseCode.MODEL_LIST_UNSUPPORTED);
         };
         if (provider.apiKeyRequired() && (apiKey == null || apiKey.isBlank())) {
@@ -128,8 +157,31 @@ public class AiProviderHttpClient {
         WebClient client = externalHttpClientFactory.createBoundedWebClient(serviceUri.toString(),
                 proxySettings == null ? null : proxySettings.toExternalProxySettings(),
                 timeout, MODEL_LIST_MAX_RESPONSE_BYTES);
+        String apiMartCategory = resolveApiMartCategory(provider, modelType);
+        if (apiMartCategory != null) {
+            Map<String, String> filterParams = new LinkedHashMap<>();
+            filterParams.put("expand", "category");
+            filterParams.put("category", apiMartCategory);
+            List<AiProviderModelOptionResponse> filtered = fetchAllModelPages(
+                    client, provider, path, headers, cursorParameter, filterParams, timeout);
+            if (!filtered.isEmpty()) {
+                return filtered;
+            }
+        }
+        return fetchAllModelPages(client, provider, path, headers, cursorParameter, Map.of(), timeout);
+    }
+
+    /** 迭代拉取模型目录分页并按模型 ID 去重。 */
+    private List<AiProviderModelOptionResponse> fetchAllModelPages(
+            WebClient client,
+            AiProviderType provider,
+            String path,
+            Map<String, String> headers,
+            String cursorParameter,
+            Map<String, String> extraQueryParams,
+            Duration timeout) {
         Set<String> cursors = new HashSet<>();
-        return fetchModelPage(client, path, headers, cursorParameter, null)
+        return fetchModelPage(client, path, headers, cursorParameter, null, extraQueryParams)
                 .expand(page -> {
                     String cursor = nextCursor(provider, page);
                     if (cursor == null) {
@@ -138,7 +190,7 @@ public class AiProviderHttpClient {
                     if (cursors.size() >= MODEL_LIST_MAX_PAGES - 1 || !cursors.add(cursor)) {
                         return Mono.error(invalidModelList());
                     }
-                    return fetchModelPage(client, path, headers, cursorParameter, cursor);
+                    return fetchModelPage(client, path, headers, cursorParameter, cursor, extraQueryParams);
                 })
                 .collect(LinkedHashMap<String, AiProviderModelOptionResponse>::new,
                         (models, page) -> collectModels(provider, page, models))
@@ -159,6 +211,29 @@ public class AiProviderHttpClient {
                 .block();
     }
 
+    /** 将平台能力类型映射为 APIMart 模型列表 category 过滤值。 */
+    private String resolveApiMartCategory(AiProviderType provider, AiModelType modelType) {
+        if (provider != AiProviderType.APIMART || modelType == null) {
+            return null;
+        }
+        return switch (modelType) {
+            case TEXT -> "chat";
+            case IMAGE -> "image";
+            case VIDEO -> "video";
+        };
+    }
+
+    /** 规范化带版本路径的模型目录基础地址，避免重复拼接 /v1。 */
+    private String resolveVersionedCatalogUrl(AiProviderType provider, String baseUrl) {
+        if (provider == AiProviderType.MINIMAX) {
+            return MiniMaxEndpoint.v1BaseUrl(baseUrl);
+        }
+        if (provider == AiProviderType.APIMART) {
+            return ApiMartEndpoint.versionedBaseUrl(baseUrl);
+        }
+        return baseUrl;
+    }
+
     /** 兼容仅填写域名、已填写 API 版本路径以及已填写完整目录路径的配置。 */
     private String resolveCatalogPath(String basePath, String catalogPath, AiProviderType provider) {
         int lastSlash = catalogPath.lastIndexOf('/');
@@ -175,9 +250,10 @@ public class AiProviderHttpClient {
 
     /** 请求一页目录，仅对成功响应读取和解析正文。 */
     private Mono<JsonNode> fetchModelPage(WebClient client, String path, Map<String, String> headers,
-            String cursorParameter, String cursor) {
+            String cursorParameter, String cursor, Map<String, String> extraQueryParams) {
         return client.get().uri(builder -> {
                     builder.path(path);
+                    extraQueryParams.forEach(builder::queryParam);
                     if (cursor == null) {
                         return builder.build();
                     }

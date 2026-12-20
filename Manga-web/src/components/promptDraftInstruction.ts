@@ -10,6 +10,7 @@ const INLINE_INSTRUCTION_FIELDS = new Set<PromptDraftField>([
   PROMPT_DRAFT_FIELD.IMAGE_PROMPT,
   PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT,
   PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT,
+  PROMPT_DRAFT_FIELD.SHOT_STAGING,
   PROMPT_DRAFT_FIELD.VIDEO_PROMPT,
 ])
 
@@ -41,8 +42,18 @@ export function resolvePromptInstructionPlaceholder(
       return '可选：输入关键词引导 AI（如：真身是一面古铜镜非人形、战损红瞳、换装…），回车生成'
     case PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT:
       return '可选：补充需额外排除的元素关键词，回车生成'
+    case PROMPT_DRAFT_FIELD.ASSET_PROFILE:
+      if (visualKind === 'SCENE') {
+        return '可选：给美术概念设计师补充方向（如：阴雨雾气、青苔石桥、冷暖光对比…），回车优化'
+      }
+      if (visualKind === 'PROP') {
+        return '可选：给美术概念设计师补充方向（如：掌心大小、古铜氧化包浆、裂纹暗金铭文…），回车优化'
+      }
+      return '可选：给美术概念设计师补充方向（如：本体是古铜镜、神魂为清瘦青衫青年、左眼角银纹…），回车优化'
     case PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT:
       return '可选：输入关键词引导 AI（如：角色现出镜子真身、仰拍剪影、冷月逆光…），回车生成'
+    case PROMPT_DRAFT_FIELD.SHOT_STAGING:
+      return '可选：给视觉演出导演补充创意方向（如：穿镜进入识海空间由神魂开口、增加雨夜风动细节…），回车生成'
     case PROMPT_DRAFT_FIELD.VIDEO_PROMPT:
       return '可选：输入关键词或 @ 关联素材引导 AI（如：慢推近景、@Picture1 镜面泛起涟漪、衣袂随风扬起…），回车生成'
     default:

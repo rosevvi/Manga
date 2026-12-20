@@ -56,4 +56,33 @@ class BuiltInAgentProfileSourceTests {
                 .containsExactlyInAnyOrderElementsOf(CapabilityName.scriptParserCapabilities());
         assertThat(profile.systemPrompt()).contains("剧本解析师", "只能读取数据");
     }
+
+    @Test
+    void shouldRegisterStagingDirectorAndUpgradedStoryboardDirector() {
+        CreativeAgentProperties properties = new CreativeAgentProperties(
+                PROMPT_RESOURCE, 3, 9,
+                SCRIPT_PARSER_PROMPT_RESOURCE, 2, 13,
+                32768);
+        BuiltInAgentProfileSource source = new BuiltInAgentProfileSource(
+                properties, new DefaultResourceLoader(), new CollaborationProperties(32, 3, 3, 2, 24, 256, 8, 24000, 1, 8));
+
+        AgentProfile staging = source.require(AgentProfileKey.STAGING_DIRECTOR);
+        assertThat(staging.displayName()).isEqualTo("视觉演出导演");
+        assertThat(staging.permissionPolicy()).isEqualTo(AgentPermissionPolicy.READ_ONLY);
+        assertThat(staging.allowedCapabilities()).isEmpty();
+        assertThat(staging.maxTurns()).isEqualTo(AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS);
+        assertThat(staging.systemPrompt()).contains("视觉演出导演", "静态死物", "活景致");
+
+        AgentProfile storyboard = source.require(AgentProfileKey.STORYBOARD_DIRECTOR);
+        assertThat(storyboard.displayName()).isEqualTo("分镜导演");
+        assertThat(storyboard.permissionPolicy()).isEqualTo(AgentPermissionPolicy.READ_ONLY);
+        assertThat(storyboard.systemPrompt()).contains("submit_creative_step_result", "STORYBOARD_DRAFT", "notes");
+
+        AgentProfile conceptDesigner = source.require(AgentProfileKey.ASSET_CONCEPT_DESIGNER);
+        assertThat(conceptDesigner.displayName()).isEqualTo("美术概念设计师");
+        assertThat(conceptDesigner.permissionPolicy()).isEqualTo(AgentPermissionPolicy.READ_ONLY);
+        assertThat(conceptDesigner.allowedCapabilities()).isEmpty();
+        assertThat(conceptDesigner.maxTurns()).isEqualTo(AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS);
+        assertThat(conceptDesigner.systemPrompt()).contains("美术概念设计师", "siblingAssets", "CHARACTER", "SCENE", "PROP");
+    }
 }

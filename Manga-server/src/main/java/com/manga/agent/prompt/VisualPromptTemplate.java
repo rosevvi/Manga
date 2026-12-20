@@ -27,8 +27,8 @@ public enum VisualPromptTemplate {
             """
             [TARGET ARTIFACT: Character Front Design Reference Sheet — Pure White Background Source of Truth]
             Write a production-ready PURE ENGLISH image generation prompt using all 9 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
-            [Framing & View] (zh: 【视图与构图】) Begin with "Official anime/illustration character design reference sheet, full-body front view, 0-degree orthographic eye-level projection, zero wide-angle distortion". Place the single character strictly centered, complete head-to-toe uncropped with ~8% clean margin above head and below feet.
-            [Art Style] (zh: 【画风与渲染】) Apply the project's art style linework, brushwork, shading, and material rendering ONLY; explicitly strip any environment/scenery, depth-of-field blur, film vignette, or heavy dramatic shadows from the style description.
+            [Framing & View] (zh: 【视图与构图】) Begin with "Official character design reference sheet, full-body front view, 0-degree orthographic eye-level projection, zero wide-angle distortion". Place the single character strictly centered, complete head-to-toe uncropped with ~8% clean margin above head and below feet.
+            [Art Style] (zh: 【画风与渲染】) Strictly lock to the project's locked art style and World Visual Bible rendering medium (linework, brushwork/shading, and material rendering) ONLY — never invent an alternate rendering style; explicitly strip any environment/scenery, depth-of-field blur, film vignette, or heavy dramatic shadows from the style description.
             [Body & Proportions] (zh: 【身份与身材】) Specify gender, visual age, body build, head-to-body ratio (e.g., slender 7.5-head proportions, narrow or broad shoulders), and upright silhouette — do NOT repeat clothing details here.
             [Face & Expression] (zh: 【样貌与神态】) Translate every facial trait into camera-visible details (zero literary metaphors): exact face shape, skin tone, eyebrow shape, eye shape and iris color, nose/lips, marks/scars/stubble/wrinkles/facial veil, calm neutral expression looking straight ahead.
             [Hair & Headwear] (zh: 【发型与发饰】) Specify exact hair color, texture, parting/bangs direction, layers and length, bun/braid structure, and hairpin/crown/jade ornaments and materials.
@@ -141,8 +141,8 @@ public enum VisualPromptTemplate {
             """
             [TARGET ARTIFACT: Character Facial Expression Sheet — Pure White Background]
             Write a production-ready PURE ENGLISH prompt using all 7 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
-            [Framing & View] (zh: 【六宫格布局】) Begin with "Official anime/illustration character facial expression reference sheet on a clean horizontal pure white canvas". Arrange 6 distinct head-and-shoulders portraits in an even, uncluttered 2-row by 3-column grid with consistent scale, head size, and clean white spacing between portraits (no heavy panel boxes).
-            [Art Style] (zh: 【画风与渲染】) Match the project art style's linework, eye rendering, and shading cleanly without background scenes or dark lighting distortion.
+            [Framing & View] (zh: 【六宫格布局】) Begin with "Official character facial expression reference sheet on a clean horizontal pure white canvas". Arrange 6 distinct head-and-shoulders portraits in an even, uncluttered 2-row by 3-column grid with consistent scale, head size, and clean white spacing between portraits (no heavy panel boxes).
+            [Art Style] (zh: 【画风与渲染】) Strictly lock to the project art style and World Visual Bible rendering medium (linework, eye rendering, and shading) cleanly without background scenes or dark lighting distortion.
             [Face & Identity] (zh: 【样貌与身份】) Lock the exact same character across all 6 portraits matching anchor/reference visual: identical facial bone structure, skin tone, eye shape, iris color, brows, nose, lips, and any scars/marks/veil.
             [Hair & Headwear] (zh: 【发型与发饰】) Lock exact hairstyle, hair color, bangs direction, framing strands, bun/braid, and hair accessories identically across all 6 busts.
             [Collar & Accessories] (zh: 【领口与配饰】) Keep visible neckwear, inner/outer collar layering, shoulder drapery, earrings, and palette strictly consistent across all 6 portraits.
@@ -196,8 +196,8 @@ public enum VisualPromptTemplate {
             """
             [TARGET ARTIFACT: Character In-Context Environmental Concept Frame — Full Cinematic Scene]
             Write a production-ready PURE ENGLISH prompt using all 9 modular single-line sections below in exact order, separated by single newlines (NO Markdown headings/bold/bullets, NO extra sections, NO Chinese inside value; mirror the exact matching Chinese labels and line order in zh; omit a section ONLY when explicitly permitted by the non-human form override rule):
-            [Framing & View] (zh: 【镜头构图】) Begin with "Cinematic anime/film concept keyframe, medium-full or wide environmental character shot". Specify camera angle, lens perspective, rule-of-thirds composition, and foreground/midground/background depth.
-            [Art Style] (zh: 【画风与渲染】) Apply the COMPLETE project art style (brushwork, linework, color grading, atmospheric perspective, filmic depth of field, and texture rendering).
+            [Framing & View] (zh: 【镜头构图】) Begin with "Full-frame narrative environmental character keyframe, medium-full or wide environmental character shot". Specify camera angle, lens perspective, rule-of-thirds composition, and foreground/midground/background depth.
+            [Art Style] (zh: 【画风与渲染】) Strictly lock to the COMPLETE project art style and World Visual Bible rendering medium (linework/brushwork, shading, color grading, atmospheric perspective, and surface treatment) consistently across both the character and the surrounding environment — NEVER mix conflicting rendering media between character and background.
             [Body & Proportions] (zh: 【身份与身材】) Lock the character's exact visual age, build, height proportions, and silhouette from the asset profile and anchor visual.
             [Face & Expression] (zh: 【样貌与神态】) Lock exact facial features, skin tone, eye shape/iris color, marks/veil, and specify a natural narrative expression and gaze direction fitting the scene.
             [Hair & Headwear] (zh: 【发型与发饰】) Lock exact hairstyle, hair color, length, bun/ornaments, showing natural environmental physics (e.g., gentle breeze or damp strands).
@@ -221,16 +221,16 @@ public enum VisualPromptTemplate {
     SCENE_DESIGN(
             AssetVisualKind.SCENE_DESIGN,
             false,
-            "16:9 widescreen architectural establishing concept art",
+            "16:9 widescreen establishing location design",
             """
             [TARGET ARTIFACT: Empty Environment / Location Concept Design Art — Strictly Zero People]
             Write a production-ready PURE ENGLISH prompt using EXACTLY these 7 modular single-line sections separated by single newlines (NO Markdown headings/bold/bullets, NO Chinese inside value; mirror the exact matching Chinese labels in zh):
-            [Framing & View] (zh: 【构图与视角】) Begin with "Production-grade environment concept art, wide establishing architectural/landscape design, strictly empty scene with zero people, no characters, and no human silhouettes". Specify camera height, wide framing, and spatial scale.
-            [Art Style] (zh: 【画风与渲染】) Apply the full project art style (linework/brushwork, painterly texture, color mood, filmic depth, and worldbuilding era/genre tone).
-            [Spatial Layout] (zh: 【空间纵深】) Explicitly compose foreground framing elements, midground hero architectural/spatial focal area, and distant background horizon/geographic extension.
-            [Architecture & Props] (zh: 【建筑与陈设】) Describe exact building style, roof/wall/courtyard/interior structures, furniture, vegetation, and environmental storytelling landmarks.
-            [Materials & Weathering] (zh: 【材质与年代感】) Specify tactile surface materials and aging (e.g., damp moss, chipped plaster, oxidized bronze, aged timber grain, cracked flagstones, dust).
-            [Weather & Lighting] (zh: 【天气与光影色调】) Specify exact time of day, weather condition, primary light source direction, shadow fall, atmospheric haze/aerial perspective, and dominant + accent color palette.
+            [Framing & View] (zh: 【构图与视角】) Begin with "Production-grade wide establishing location design, strictly empty scene with zero people, no characters, and no human silhouettes". Specify camera height, wide framing, spatial scale, and viewing direction (including spatial linkage to parent or neighboring locations when provided).
+            [Art Style] (zh: 【画风与渲染】) Strictly lock to the project's locked art style and World Visual Bible rendering medium verbatim (exact linework/brushwork/shading/rendering medium, color mood, and era tone) — NEVER invent a different rendering technique or drift into conflicting photorealistic/3D/painterly media outside the locked project style.
+            [Spatial Layout] (zh: 【空间纵深】) Explicitly compose foreground framing elements, midground hero architectural/spatial focal area, and distant background horizon/geographic extension that visually echoes parent or neighboring locations in the same world when applicable.
+            [Architecture & Props] (zh: 【建筑与陈设】) Describe exact building grammar, roof/wall/courtyard/interior structures, furniture, vegetation, and environmental storytelling landmarks strictly consistent with the World Visual Bible and related locations.
+            [Materials & Weathering] (zh: 【材质与年代感】) Specify surface materials and aging (e.g., rammed earth, aged thatch, weathered timber, river stone, moss, oxidized metal) rendered strictly within the project's locked visual medium and World Visual Bible material dictionary.
+            [Weather & Lighting] (zh: 【天气与光影色调】) Specify exact time of day, weather condition, primary light source direction, shadow fall, atmospheric perspective, and dominant + accent color palette harmonized with the World Visual Bible color script.
             [Scene Purity] (zh: 【空镜纯净约束】) Strictly empty uninhabited location, zero pedestrians, zero crowds, zero human silhouettes, zero garbled signboard text, zero frame borders, zero watermarks.
             """,
             """

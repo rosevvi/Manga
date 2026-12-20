@@ -61,7 +61,7 @@ public class CreativeMessageProjector {
         if (Objects.isNull(checkpoint) || !checkpoints.claim(runId, owner, LocalDateTime.now(),
                 LocalDateTime.now().plus(projectionProperties.lease()))) { return 0; }
         CreativeRun run = runRepository.findByRunId(runId).orElse(null);
-        if (Objects.isNull(run)) { return 0; }
+        if (Objects.isNull(run) || Objects.isNull(run.getConversationId())) { return 0; }
         run.setProjectedThroughSequence(checkpoint.getProjectedThroughSequence());
         int count = applyBatch(run);
         checkpoints.advance(runId, run.getProjectedThroughSequence(), owner);

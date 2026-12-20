@@ -77,9 +77,10 @@ public class AgentBlueprintCompiler {
         AgentExecutionPolicy policy = profile.executionPolicy();
         boolean chapterImport = request.profileKey() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR
                 && request.profileId() == null && profile.key() == request.profileKey();
-        boolean fieldDraft = request.profileKey() == AgentProfileKey.PROMPT_DESIGNER;
-        boolean promptDesigner = profile.key() == AgentProfileKey.PROMPT_DESIGNER;
-        if ((fieldDraft || promptDesigner) && (!fieldDraft || !promptDesigner || sandbox
+        boolean fieldDraft = request.profileKey().isSingleTurnDraft();
+        boolean singleTurnProfile = profile.key().isSingleTurnDraft();
+        if ((fieldDraft || singleTurnProfile) && (!fieldDraft || !singleTurnProfile
+                || profile.key() != request.profileKey() || sandbox
                 || Objects.nonNull(request.profileId()) || Objects.nonNull(request.modelConfigId())
                 || turns != AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS
                 || !profile.allowedCapabilities().isEmpty())) {

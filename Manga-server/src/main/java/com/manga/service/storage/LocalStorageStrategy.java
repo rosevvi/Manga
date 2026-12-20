@@ -7,6 +7,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -144,6 +146,58 @@ public class LocalStorageStrategy implements StorageStrategy {
     public void writeGenerated(byte[] data, GeneratedMediaReference reference) {
         GeneratedMediaNames.require(reference, getType(), generatedNamespace());
         storeNamedBytes(data, StorageConstants.GENERATED_DIRECTORY, reference.format().extension(), reference.name());
+    }
+
+    /** 将本地临时文件流式落盘到生成目录的同代次稳定路径，并沿用 .part 原子替换保证崩溃可回收。 */
+    @Override
+    public void writeGenerated(Path sourceFile, long byteSize, GeneratedMediaReference reference) {
+        Objects.requireNonNull(sourceFile, "sourceFile");
+        if (byteSize <= 0 || !Files.isRegularFile(sourceFile, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException(STORAGE_FILE_SAVE_FAILED);
+        }
+        GeneratedMediaNames.require(reference, getType(), generatedNamespace());
+        String filename = reference.name() + normalizeExtension(reference.format().extension());
+        Path baseDirectory = resolveBaseDirectory();
+        Path targetDirectory = baseDirectory.resolve(normalizeSubDir(StorageConstants.GENERATED_DIRECTORY))
+                .normalize().toAbsolutePath();
+        Path targetPath = targetDirectory.resolve(filename).normalize();
+        if (!targetDirectory.startsWith(baseDirectory) || !targetPath.startsWith(targetDirectory)) {
+            throw new IllegalArgumentException(STORAGE_FILE_SAVE_FAILED);
+        }
+        Path temporary = null;
+        try {
+            Files.createDirectories(targetDirectory);
+            if (Files.isSymbolicLink(targetDirectory)) {
+                throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+            }
+            temporary = targetDirectory.resolve(filename + ".part");
+            long copied;
+            try (InputStream input = Files.newInputStream(sourceFile, LinkOption.NOFOLLOW_LINKS);
+                 OutputStream output = Files.newOutputStream(temporary,
+                         StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                         StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                copied = input.transferTo(output);
+            }
+            if (copied != byteSize) {
+                throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED);
+            }
+            try {
+                Files.move(temporary, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException exception) {
+                Files.move(temporary, targetPath, StandardCopyOption.REPLACE_EXISTING);
+            }
+            log.info("[LocalStorageStrategy#writeGenerated] stored path={} size={}", targetPath, copied);
+        } catch (IOException exception) {
+            throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED, exception);
+        } finally {
+            if (Objects.nonNull(temporary)) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException exception) {
+                    log.warn("Media temporary file cleanup deferred filename={}", filename);
+                }
+            }
+        }
     }
     /** 读取固定生成目录下的登记文件，拒绝软链接和超限输入。 */
     @Override

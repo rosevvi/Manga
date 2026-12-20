@@ -5,7 +5,9 @@ import {
   buildVideoReferenceHints,
   filterVideoMentionOptions,
   findActiveMentionQuery,
+  findRecommendedUnattachedAssets,
   insertMentionToken,
+  parseStagingBlocks,
   recommendVideoDuration,
 } from './videoPromptHelpers'
 import type { VideoMediaSelection } from './videoMediaReferences'
@@ -111,5 +113,54 @@ describe('videoPromptHelpers', () => {
 
     const atEnd = insertMentionToken('Animate @', 8, 9, '@Picture1')
     expect(atEnd).toEqual({ nextText: 'Animate @Picture1 ', nextCursor: 18 })
+  })
+
+  it('parses structured staging blocks and extracts recommended unattached chapter assets', () => {
+    const stagingText = [
+      '【演出构思】镜头穿入河底古铜镜的涟漪，切入幽暗玄青的镜内识海空间。',
+      '【出场主体与表演】陆江仙青衫神魂现身其中，低头端详微光双手后惊愕抬头开口。',
+      '【层次景致与氛围】前景河底卵石与摇曳水草，镜内虚空悬浮银白光丝。',
+      '【分秒镜内节拍】0-3秒入镜；3-8秒神魂低语；8-11秒月华汇聚。',
+      '【建议参考素材】陆江仙（正面）、小河夜景。',
+    ].join('\n')
+
+    const blocks = parseStagingBlocks(stagingText)
+    expect(blocks).toHaveLength(5)
+    expect(blocks[0]).toEqual({
+      tag: '演出构思',
+      content: '镜头穿入河底古铜镜的涟漪，切入幽暗玄青的镜内识海空间。',
+    })
+    expect(parseStagingBlocks('纯手写自由备注，无结构标签')).toEqual([])
+
+    const selection: VideoMediaSelection = {
+      mode: VIDEO_GENERATION_MODE.REFERENCE,
+      firstFrame: null,
+      lastFrame: null,
+      referenceImages: [{ value: '/uploads/river.png', previewUrl: '/uploads/river.png', label: '小河 · 场景设定图' }],
+      referenceAudios: [],
+    }
+    const chapterAssets = [
+      {
+        id: 10,
+        assetKind: 'CHARACTER',
+        fields: { displayName: '陆江仙' },
+        visuals: [
+          { id: 101, displayName: '正面', previewUrl: '/uploads/front.png' },
+          { id: 102, displayName: '三视图', previewUrl: '/uploads/turn.png' },
+        ],
+      },
+      {
+        id: 11,
+        assetKind: 'SCENE',
+        fields: { displayName: '小河' },
+        visuals: [
+          { id: 111, displayName: '场景设定图', previewUrl: '/uploads/river.png' },
+        ],
+      },
+    ]
+    const mentionOptions = buildVideoMentionOptions(selection, chapterAssets, null)
+    const recommended = findRecommendedUnattachedAssets(stagingText, mentionOptions)
+    // 小河已挂载不应重复推荐；陆江仙优先精确匹配「正面」
+    expect(recommended.map((item) => item.label)).toEqual(['陆江仙 · 正面'])
   })
 })

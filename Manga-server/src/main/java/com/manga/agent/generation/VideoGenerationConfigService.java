@@ -6,6 +6,8 @@ import com.manga.common.enums.AiProviderType;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.integration.ai.AgnesEndpoint;
+import com.manga.integration.ai.ApiMartEndpoint;
+import com.manga.integration.ai.MiniMaxEndpoint;
 import com.manga.repository.AiProviderConfigRepository;
 import com.manga.service.AiProviderConfigService;
 import com.manga.service.MediaStorageService;
@@ -23,8 +25,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class VideoGenerationConfigService {
     private static final Set<String> RATIOS = Set.of("16:9", "9:16", "1:1", "4:3", "3:4", "21:9");
-    static final int MAX_FLASH_REFERENCE_IMAGES = 5;
-    static final int MAX_STANDARD_REFERENCE_IMAGES = 8;
     static final int MAX_REFERENCE_AUDIOS = 3;
     private static final int MAX_MEDIA_REF_LENGTH = 2048;
 
@@ -32,14 +32,15 @@ public class VideoGenerationConfigService {
     private final AiProviderConfigService configs;
     private final MediaStorageService mediaStorage;
 
-    /** 默认配置由仓储排序优先返回，列表包含当前可用的 Agnes 视频配置。 */
+    /** 默认配置由仓储排序优先返回，列表包含当前可用的视频配置。 */
     public List<ImageGenerationOption> options(long userId) {
         return repository.findAllOwnedBy(userId).stream()
-                .filter(config -> config.getModelType() == AiModelType.VIDEO && config.getProviderType() == AiProviderType.AGNES)
+                .filter(config -> config.getModelType() == AiModelType.VIDEO)
                 .filter(config -> Boolean.TRUE.equals(config.getEnabled()) && config.getApiKeyCiphertext() != null)
-                .filter(config -> AgnesEndpoint.supports(config.getBaseUrl()) && hasText(config.getDefaultModel()))
-                .map(config -> new ImageGenerationOption(GenerationProviderKey.AGNES, config.getId(),
-                        config.getName(), config.getDefaultModel(), List.of()))
+                .filter(config -> supports(config.getProviderType(), config.getBaseUrl(), config.getDefaultModel()))
+                .map(config -> new ImageGenerationOption(route(config.getProviderType()), config.getId(),
+                        config.getName(), config.getDefaultModel(), List.of(), false,
+                        VideoOutputOptions.forModel(config.getProviderType(), config.getDefaultModel())))
                 .toList();
     }
 
@@ -50,13 +51,16 @@ public class VideoGenerationConfigService {
                 .orElseThrow(() -> new BusinessException(GenerationError.INVALID)) : input.configId();
         ResolvedAiProviderConfig config = resolve(configId, userId);
 
+        VideoOutputOptions options = VideoOutputOptions.forModel(config.providerType(), config.defaultModel());
+        options.validate(input);
+
         String firstFrame = normalizeMediaRef(input.firstFrameImage(), false);
         String lastFrame = normalizeMediaRef(input.lastFrameImage(), false);
         List<String> images = normalizeMediaList(input.referenceImages(), false);
         List<String> audios = normalizeMediaList(input.referenceAudios(), true);
 
         VideoGenerationMode resolvedMode = resolveMode(input.mode(), firstFrame, lastFrame, images, audios);
-        validateModeInputs(resolvedMode, config.defaultModel(), firstFrame, lastFrame, images, audios);
+        validateModeInputs(resolvedMode, options.maxReferenceImages(), firstFrame, lastFrame, images, audios);
 
         VideoGenerationMode storedMode = resolvedMode == VideoGenerationMode.TEXT && input.mode() == null
                 ? null : resolvedMode;
@@ -72,23 +76,36 @@ public class VideoGenerationConfigService {
                 firstFrame,
                 lastFrame,
                 images,
-                audios);
+                audios,
+                input.output());
     }
 
     /** 运行时校验类型、归属、启用状态、模型与网关地址格式。 */
     public ResolvedAiProviderConfig resolve(long configId, long userId) {
         return configs.resolveOwned(userId, configId, AiModelType.VIDEO)
-                .filter(value -> value.providerType() == AiProviderType.AGNES && AgnesEndpoint.supports(value.baseUrl()))
+                .filter(value -> supports(value.providerType(), value.baseUrl(), value.defaultModel()))
                 .filter(value -> hasText(value.defaultModel()) && hasText(value.apiKey()))
                 .orElseThrow(() -> new BusinessException(GenerationError.AUTHENTICATION));
     }
 
-    /** 返回当前视频模型允许的普通参考图上限（Flash 上限 5 张，其余上限 8 张）。 */
-    static int maxReferenceImages(String model) {
-        if (model != null && model.toLowerCase(Locale.ROOT).contains("flash")) {
-            return MAX_FLASH_REFERENCE_IMAGES;
-        }
-        return MAX_STANDARD_REFERENCE_IMAGES;
+    private static boolean supports(AiProviderType provider, String baseUrl, String model) {
+        return switch (provider) {
+            case AGNES -> AgnesEndpoint.supports(baseUrl) && hasText(model);
+            case MINIMAX, VECTRON_MINIMAX -> MiniMaxEndpoint.supports(baseUrl) && hasText(model);
+            case APIMART -> ApiMartEndpoint.supports(baseUrl) && hasText(model);
+            default -> false;
+        };
+    }
+
+    /** 审批入队与可选配置使用相同路由。 */
+    static GenerationProviderKey route(AiProviderType provider) {
+        return switch (provider) {
+            case AGNES -> GenerationProviderKey.AGNES;
+            case MINIMAX -> GenerationProviderKey.MINIMAX;
+            case VECTRON_MINIMAX -> GenerationProviderKey.VECTRON_MINIMAX;
+            case APIMART -> GenerationProviderKey.APIMART;
+            default -> throw new BusinessException(GenerationError.INVALID);
+        };
     }
 
     private VideoGenerationMode resolveMode(VideoGenerationMode requested, String firstFrame, String lastFrame,
@@ -105,7 +122,7 @@ public class VideoGenerationConfigService {
         return VideoGenerationMode.TEXT;
     }
 
-    private void validateModeInputs(VideoGenerationMode mode, String model, String firstFrame, String lastFrame,
+    private void validateModeInputs(VideoGenerationMode mode, int maxImages, String firstFrame, String lastFrame,
             List<String> images, List<String> audios) {
         boolean hasKeyframes = firstFrame != null || lastFrame != null;
         boolean hasReferences = (images != null && !images.isEmpty()) || (audios != null && !audios.isEmpty());
@@ -124,7 +141,6 @@ public class VideoGenerationConfigService {
                 if (!hasReferences || hasKeyframes) {
                     throw new BusinessException(GenerationError.INVALID);
                 }
-                int maxImages = maxReferenceImages(model);
                 if (images != null && images.size() > maxImages) {
                     throw new BusinessException(GenerationError.INVALID);
                 }

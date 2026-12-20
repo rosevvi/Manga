@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, RotateCcw, ScanText } from 'lucide-react'
+import { ChevronRight, LoaderCircle, RotateCcw, ScanText } from 'lucide-react'
 import { getChapterExtraction } from '@/api/projectAssetApi'
-import { createManualRun } from '@/api/creativeRunApi'
+import { createManualRun, listChildCreativeRuns } from '@/api/creativeRunApi'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
@@ -29,12 +29,14 @@ export default function ChapterAssetExtractionStatus({
 }: ChapterAssetExtractionStatusProps) {
   const initialCached = queryClient.getQueryData<any>(queryKeys.projects.chapterExtraction(projectId, chapterId))
   const [attempt, setAttempt] = useState<any>(() => initialCached ?? null)
+  const [childProgress, setChildProgress] = useState<{ total: number; completed: number; active: number } | null>(null)
   const [loading, setLoading] = useState(() => initialCached === undefined)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const completed = useRef<string | null>(initialCached?.status === 'COMPLETED' ? initialCached.runId : null)
   const sawActive = useRef<boolean>(Boolean(initialCached && !CREATIVE_TERMINAL_STATUSES.has(initialCached.status)))
+  const lastCompletedChildCount = useRef<{ runId: string; count: number } | null>(null)
 
   useEffect(() => {
     const onRetry = (event: Event) => {
@@ -66,16 +68,58 @@ export default function ChapterAssetExtractionStatus({
         setError('')
         if (latest && !CREATIVE_TERMINAL_STATUSES.has(latest.status)) {
           sawActive.current = true
+          setChildProgress(null)
           timer = window.setTimeout(() => { void check(true) }, STATUS_POLL_INTERVAL_MS)
         } else if (latest?.status === 'COMPLETED') {
+          let shouldRefresh = false
           if (sawActive.current && completed.current !== latest.runId) {
             sawActive.current = false
             completed.current = latest.runId
-            void onComplete()
-            notifyCreativeProjectChanged(projectId)
+            shouldRefresh = true
           } else {
             completed.current = latest.runId
           }
+
+          // 父任务结束后继续感知仍在后台执行的资产深化/世界美术圣经子任务，每完成一项实时刷新资产列表
+          let activeChildCount = 0
+          try {
+            const rawChildren = await listChildCreativeRuns(accessToken, latest.runId)
+            if (!active) return
+            const children = Array.isArray(rawChildren) ? rawChildren : []
+            if (children.length > 0) {
+              const completedChildren = children.filter((item: any) => item.status === 'COMPLETED').length
+              activeChildCount = children.filter((item: any) => !CREATIVE_TERMINAL_STATUSES.has(item.status)).length
+              setChildProgress(activeChildCount > 0 ? {
+                total: children.length,
+                completed: completedChildren,
+                active: activeChildCount,
+              } : null)
+              const prev = lastCompletedChildCount.current
+              if (!prev || prev.runId !== latest.runId) {
+                lastCompletedChildCount.current = { runId: latest.runId, count: completedChildren }
+                if (activeChildCount > 0) {
+                  sawActive.current = true
+                }
+              } else if (completedChildren > prev.count) {
+                lastCompletedChildCount.current = { runId: latest.runId, count: completedChildren }
+                shouldRefresh = true
+              }
+            } else {
+              setChildProgress(null)
+            }
+          } catch {
+            // 子任务查询偶发失败时不影响主状态展示
+          }
+
+          if (shouldRefresh) {
+            void onComplete()
+            notifyCreativeProjectChanged(projectId)
+          }
+          if (activeChildCount > 0) {
+            timer = window.setTimeout(() => { void check(true) }, STATUS_POLL_INTERVAL_MS)
+          }
+        } else {
+          setChildProgress(null)
         }
       } catch (failure: any) {
         if (!active) return
@@ -143,6 +187,17 @@ export default function ChapterAssetExtractionStatus({
             <ScanText size={13} aria-hidden="true" />
             <span>资产识别 · {(RUN_STATUS_LABEL as Record<string, string>)[attempt.status] ?? attempt.status}</span>
             <ChevronRight size={12} aria-hidden="true" />
+          </button>
+        )}
+
+        {childProgress && childProgress.active > 0 && attempt && (
+          <button
+            type="button"
+            onClick={() => openCreativeTask(attempt.runId, projectId)}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/18"
+          >
+            <LoaderCircle size={12} className="animate-spin text-amber-300" aria-hidden="true" />
+            <span>后台深化中 {childProgress.completed}/{childProgress.total}</span>
           </button>
         )}
 

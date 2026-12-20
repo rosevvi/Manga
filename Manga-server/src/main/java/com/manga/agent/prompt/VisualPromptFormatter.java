@@ -192,14 +192,14 @@ public final class VisualPromptFormatter {
     }
 
     /**
-     * 将分模块视频提示词编译为下游视频供应商（Agnes）直接消费的连贯提示词：
+     * 将分模块视频提示词编译为下游视频供应商（Agnes / MiniMax-H3 等）直接消费的连贯提示词：
      * 1) 剥离所有规范模块标签（[Visual Style & Tone] / 【画风与质感】等）；
      * 2) 将用户或 AI 编写的 {@code @PictureN}/{@code @图N} 转为 {@code <Picture N>}，
-     *    {@code @AudioN}/{@code @音频N} 转为 {@code <Audio N>}，
-     *    {@code @FirstFrame}/{@code @首帧} 转为 {@code the starting frame}，
-     *    {@code @LastFrame}/{@code @尾帧} 转为 {@code the ending frame}。
+     *    {@code @AudioN}/{@code @音频N} 转为 {@code <Audio N>}；
+     * 3) 根据正文主体语言，将 {@code @FirstFrame}/{@code @首帧} 转为 {@code 首帧画面}（中文）或 {@code the starting frame}（英文），
+     *    {@code @LastFrame}/{@code @尾帧} 转为 {@code 尾帧画面}（中文）或 {@code the ending frame}（英文）。
      *
-     * @param rawPrompt 镜头表单保存的原始或分模块视频提示词
+     * @param rawPrompt 镜头表单保存的原始或分模块视频提示词（支持中文或英文）
      * @return 适合发送给视频模型的最终提示词
      */
     public static String toVideoProviderPrompt(String rawPrompt) {
@@ -207,11 +207,29 @@ public final class VisualPromptFormatter {
         if (!StringUtils.hasText(flattened)) {
             return "";
         }
+        boolean chinese = isLikelyChinese(flattened);
         String normalized = replaceIndexedMention(VIDEO_PICTURE_MENTION, flattened, "<Picture %s>");
         normalized = replaceIndexedMention(VIDEO_AUDIO_MENTION, normalized, "<Audio %s>");
-        normalized = VIDEO_FIRST_FRAME_MENTION.matcher(normalized).replaceAll("the starting frame");
-        normalized = VIDEO_LAST_FRAME_MENTION.matcher(normalized).replaceAll("the ending frame");
+        normalized = VIDEO_FIRST_FRAME_MENTION.matcher(normalized)
+                .replaceAll(chinese ? "首帧画面" : "the starting frame");
+        normalized = VIDEO_LAST_FRAME_MENTION.matcher(normalized)
+                .replaceAll(chinese ? "尾帧画面" : "the ending frame");
         return normalized.strip();
+    }
+
+    /** 判断去标签后的提示词主体是否为中文，用于保持 @首帧/@尾帧 与统一画风锚点的自然语言一致。 */
+    public static boolean isLikelyChinese(String text) {
+        int cjk = 0;
+        int latin = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch >= '\u4e00' && ch <= '\u9fff') {
+                cjk++;
+            } else if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+                latin++;
+            }
+        }
+        return cjk > 0 && cjk * 2 >= latin;
     }
 
     private static String replaceIndexedMention(Pattern pattern, String input, String template) {

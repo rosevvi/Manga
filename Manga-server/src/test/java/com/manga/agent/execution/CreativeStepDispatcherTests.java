@@ -149,6 +149,8 @@ class CreativeStepDispatcherTests {
                     assertThat(draftExecutor.getThreadNamePrefix()).isEqualTo(AsyncConstants.PROMPT_DRAFT_THREAD_PREFIX);
                     assertThat(draftExecutor.getCorePoolSize()).isEqualTo(2);
                     assertThat(draftExecutor.getMaxPoolSize()).isEqualTo(5);
+                    assertThat(mainExecutor.getThreadPoolExecutor().allowsCoreThreadTimeOut()).isTrue();
+                    assertThat(draftExecutor.getThreadPoolExecutor().allowsCoreThreadTimeOut()).isTrue();
                 });
     }
 

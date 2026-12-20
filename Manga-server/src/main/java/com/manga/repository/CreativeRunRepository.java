@@ -3,6 +3,7 @@ package com.manga.repository;
 import com.manga.agent.api.CreativeConversationHistory;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.dto.CreativeRunChildSummary;
 import com.manga.dto.ProjectOverviewRunCounts;
 import com.manga.entity.CreativeRun;
 import com.manga.mapper.CreativeRunMapper;
@@ -36,6 +37,19 @@ public class CreativeRunRepository {
     /** 查询项目内最新活动的手动生成任务。 */
     public Optional<CreativeRun> findActiveManual(long userId, Long projectId) {
         return Optional.ofNullable(mapper.findActiveManual(userId, projectId));
+    }
+
+    /** 查询挂在指定父任务下的全部子任务。 */
+    public List<CreativeRun> findChildren(String parentRunId, long userId) {
+        return mapper.findChildren(parentRunId, userId);
+    }
+
+    /** 批量统计父任务列表下挂的子任务总数与活动数。 */
+    public List<CreativeRunChildSummary> countChildrenByParentIds(List<String> parentRunIds, long userId) {
+        if (parentRunIds == null || parentRunIds.isEmpty()) {
+            return List.of();
+        }
+        return mapper.countChildrenByParentIds(parentRunIds, userId);
     }
 
     /** 为悬浮入口查询跨项目运行状态，所有状态均限定在当前账号。 */

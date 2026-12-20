@@ -103,7 +103,11 @@ class CapabilityRegistryTests {
                 CapabilityName.START_PROMPT_DRAFT.code());
         for (CapabilityManifest manifest : legacy) {
             assertThat(CapabilityManifest.fromDescriptor(registry.require(manifest).descriptor())).isEqualTo(manifest);
-            long currentVersion = manifest.name() == CapabilityName.PROPOSE_ASSET_EDIT ? 3L : 2L;
+            long currentVersion = switch (manifest.name()) {
+                case PROPOSE_ASSET_EDIT -> 4L;
+                case START_PROMPT_DRAFT -> 3L;
+                default -> 2L;
+            };
             assertThat(registry.require(manifest.name()).descriptor().implementationVersion()).isEqualTo(currentVersion);
         }
 

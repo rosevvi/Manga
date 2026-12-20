@@ -2,6 +2,7 @@ import { authorizedRequest } from './authorizedApi'
 
 /** 专业 Agent 配置与公开发布目录路径。 */
 const ADMIN_AGENT_ENDPOINT = '/admin/agent-profiles'
+const ADMIN_CAPABILITY_ENDPOINT = '/admin/agent-capabilities'
 const CATALOG_ENDPOINT = '/agent-profiles'
 
 /** 对动态标识进行 URL 编码。 */
@@ -81,4 +82,27 @@ export const getAgentAudits = (token: string, key: string, beforeId?: string | n
   authorizedRequest(
     token,
     `${profilePath(key)}/audits${beforeId ? `?beforeId=${beforeId}` : ''}`,
+  )
+/** 读取已注册能力当前发布的参数 Schema 与契约指纹。 */
+export const getAgentCapabilitySchema = (token: string, name: string) =>
+  authorizedRequest(
+    token,
+    `${ADMIN_CAPABILITY_ENDPOINT}/${encodeURIComponent(name)}/schema`,
+    { cache: 'no-store' },
+  )
+/** 携带当前指纹 ETag 热发布兼容的工具参数 Schema。 */
+export const publishAgentCapabilitySchema = (
+  token: string,
+  name: string,
+  schema: unknown,
+  schemaSha256: string,
+) =>
+  authorizedRequest(
+    token,
+    `${ADMIN_CAPABILITY_ENDPOINT}/${encodeURIComponent(name)}/schema`,
+    {
+      method: 'PUT',
+      headers: { 'If-Match': `"${schemaSha256}"` },
+      body: JSON.stringify(schema),
+    },
   )

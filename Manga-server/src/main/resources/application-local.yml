@@ -6,8 +6,8 @@ spring:
     password: ${MANGA_DB_PASSWORD:}
     hikari:
       pool-name: MangaHikariPool
-      minimum-idle: 2
-      maximum-pool-size: 10
+      minimum-idle: 4
+      maximum-pool-size: 24
       connection-timeout: 30000
       validation-timeout: 5000
   data:

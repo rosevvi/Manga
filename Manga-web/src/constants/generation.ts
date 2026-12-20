@@ -1,19 +1,16 @@
-/** 图片供应商与首批开放模型，和后端契约保持一致。 */
-export const IMAGE_PROVIDER = Object.freeze({ OPENAI: 'OPENAI', FAKE: 'FAKE' } as const)
-
-/** 用户指定的真实图片模型和免费验证模型。 */
-export const IMAGE_MODEL = Object.freeze({ OPENAI: 'gpt-image-2', FAKE: 'fake-image' } as const)
-
 /** 平台允许的单张图片尺寸。 */
 export const IMAGE_SIZES = Object.freeze(['1024x1024', '1536x1024', '1024x1536'] as const)
 
 /** 图片提案允许的提示词长度，与后端提案约束一致。 */
-export const IMAGE_PROMPT_MAX_LENGTH = 6000
+export const IMAGE_PROMPT_MAX_LENGTH = 12000
 
 /** Default settings shared by storyboard video generation and its prompt drafts. */
 export const DEFAULT_VIDEO_SETTINGS = Object.freeze({ seconds: 5, aspectRatio: '16:9' } as const)
 
-/** Seconds accepted by the video generation request. */
+/** 提示词支持的总时长范围，实际生成受所选配置限制。 */
+export const VIDEO_PROMPT_MAX_SECONDS = 15
+
+/** 默认视频时长范围，用于推荐时长和兼容旧配置。 */
 export const VIDEO_SECONDS_RANGE = Object.freeze({ min: 4, max: 12 } as const)
 
 /** 视频生成控制模式，与后端 VideoGenerationMode 保持一致。 */
@@ -32,9 +29,8 @@ export const VIDEO_MODE_OPTIONS = Object.freeze([
   { value: VIDEO_GENERATION_MODE.REFERENCE, label: '参考素材' },
 ] as const)
 
-/** 视频参考素材上限约束（与 Agnes Video 2.5 / Flash 对齐）。 */
+/** 参考图默认上限仅在旧版接口未返回限制时使用。 */
 export const VIDEO_MEDIA_LIMITS = Object.freeze({
-  flashMaxImages: 5,
   standardMaxImages: 8,
   maxAudios: 3,
 } as const)
@@ -60,6 +56,3 @@ export const GENERATION_PAGE_SIZE = 25
 
 /** 卡片快照补偿间隔，单位毫秒。 */
 export const GENERATION_POLL_MS = 3000
-
-/** 图片支持的用户接入配置类型。 */
-export const IMAGE_CONFIG_TYPES = new Set(['OPENAI', 'OPENAI_COMPATIBLE', 'NEWAPI'])

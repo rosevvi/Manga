@@ -64,6 +64,25 @@
           AND next_action_at &lt;= #{now} AND (lease_until IS NULL OR lease_until &lt;= #{now})
         ORDER BY next_action_at, id LIMIT #{limit}
     </select>
+    <select id="findDeferredPendingIds" resultType="string">
+        SELECT job_id FROM manga_generation_job
+        WHERE provider = #{provider}
+          AND status = 'PENDING_SUBMISSION'
+          AND cancel_requested = 0
+          AND next_action_at &gt; #{now}
+          AND (lease_until IS NULL OR lease_until &lt;= #{now})
+        ORDER BY id ASC LIMIT #{limit}
+    </select>
+    <update id="markPendingDueNow">
+        UPDATE manga_generation_job
+        SET next_action_at = #{now}, updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'PENDING_SUBMISSION'
+          AND next_action_at &gt; #{now}
+          AND job_id IN
+          <foreach collection="jobIds" item="jobId" open="(" separator="," close=")">
+              #{jobId}
+          </foreach>
+    </update>
     <select id="findVisible" resultMap="jobListing">
         SELECT j.id, j.job_id, j.run_id, j.step_id, j.change_set_id, j.user_id, s.kind AS media_kind,
                j.project_id, j.shot_id, j.target_visual_id, j.provider, j.status, j.progress, j.cancel_requested,

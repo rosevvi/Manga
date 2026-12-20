@@ -226,7 +226,8 @@ public class RunAdmissionService {
                     || !command.permissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES)) {
                 throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
             }
-            assets.admitGeneration(projectId, command.target().resourceId(), command.userId());
+            assets.admitGeneration(projectId, command.target().resourceId(), command.userId(),
+                    ProjectAssetService.resolveAssetPromptLanguage(command.instruction()));
         }
         AgentStepConfiguration agentStep = null;
         if (sandbox != null) {
@@ -258,7 +259,7 @@ public class RunAdmissionService {
                 .createdBy(rootStep.getCreatedBy())
                 .updatedBy(rootStep.getUpdatedBy())
                 .build());
-        String journalInstruction = command.operationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT
+        String journalInstruction = command.operationType().isFieldDraft()
                 ? null : command.instruction();
         eventService.append(run.getRunId(), CreativeEventType.RUN_ACCEPTED,
                 new RunAcceptedEventPayload(command.requestId(), command.triggerSource(), command.operationType(), journalInstruction));
@@ -357,7 +358,7 @@ public class RunAdmissionService {
                 || command.agentSelection().sandbox() || Objects.nonNull(command.agentSelection().version()))) {
             throw new BusinessException(AgentProfileResponseCode.INVALID);
         }
-        if (command.operationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT
+        if (command.operationType().isFieldDraft()
                 && command.permissionPolicy() != AgentPermissionPolicy.READ_ONLY) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
         }
@@ -462,6 +463,7 @@ public class RunAdmissionService {
                 .requestId(command.requestId())
                 .requestFingerprint(requestFingerprint)
                 .conversationId(Objects.isNull(conversation) ? null : conversation.getConversationId())
+                .parentRunId(StringUtils.hasText(command.parentRunId()) ? command.parentRunId().strip() : null)
                 .userId(command.userId())
                 .projectId(projectId)
                 .autoApplyChanges(command.autoApplyChanges())
@@ -474,6 +476,7 @@ public class RunAdmissionService {
                 .operationType(command.operationType())
                 .targetType(Objects.isNull(command.target()) ? null : command.target().resourceType())
                 .targetId(Objects.isNull(command.target()) ? null : command.target().resourceId())
+                .targetLabel(normalizeTargetLabel(command.targetLabel()))
                 .status(CreativeRunStatus.QUEUED)
                 .activeConversationId(Objects.isNull(conversation) ? null : conversation.getConversationId())
                 .ownerEpoch(0L)
@@ -533,6 +536,15 @@ public class RunAdmissionService {
     private CreativeRunStartResult toResult(CreativeRun run) {
         return new CreativeRunStartResult(run.getRunId(), run.getConversationId(), run.getProjectId(),
                 run.getStatus(), run.getStartedAt(), run.getFinishedAt(), run.getErrorCode(), run.getErrorMessage());
+    }
+
+    /** 裁剪可读目标名称至列上限。 */
+    private static String normalizeTargetLabel(String label) {
+        if (!StringUtils.hasText(label)) {
+            return null;
+        }
+        String normalized = label.strip().replaceAll("\\s+", " ");
+        return normalized.length() <= 120 ? normalized : normalized.substring(0, 120);
     }
 
     /** 从用户指令生成长度受控的会话标题。 */

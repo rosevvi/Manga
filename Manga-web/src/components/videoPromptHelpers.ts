@@ -333,3 +333,92 @@ export function insertMentionToken(
     nextCursor: before.length + inserted.length,
   }
 }
+
+export interface StagingTreatmentBlock {
+  tag: string
+  content: string
+}
+
+const STAGING_BLOCK_LINE_RE = /^【([^】]{1,20})】\s*[：:]?\s*(.*)$/
+
+/** 解析视觉演出导演产出的【模块】单行结构；不足两段时返回空数组以按普通文本展示。 */
+export function parseStagingBlocks(text?: string | null): StagingTreatmentBlock[] {
+  const raw = (text ?? '').trim()
+  if (!raw) return []
+  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  const parsed: StagingTreatmentBlock[] = []
+  for (const line of lines) {
+    const match = STAGING_BLOCK_LINE_RE.exec(line)
+    if (match) {
+      parsed.push({ tag: match[1].trim(), content: match[2].trim() })
+    } else if (parsed.length > 0) {
+      parsed[parsed.length - 1].content = `${parsed[parsed.length - 1].content}\n${line}`.trim()
+    } else {
+      return []
+    }
+  }
+  return parsed.length >= 2 ? parsed : []
+}
+
+/** 从导演演出方案中识别提及但尚未挂载到右侧视频面板的章节资产参考图，供用户一键关联。 */
+export function findRecommendedUnattachedAssets(
+  stagingText: string | null | undefined,
+  mentionOptions: VideoMentionOption[],
+  limit = 4,
+): VideoMentionOption[] {
+  const raw = (stagingText ?? '').trim()
+  if (!raw || !mentionOptions.length) return []
+
+  const blocks = parseStagingBlocks(raw)
+  const refBlock = blocks.find((block) => block.tag.includes('参考') || block.tag.includes('素材'))
+  const searchPrimary = refBlock?.content || raw
+  const searchSecondary = raw
+
+  const attachable = mentionOptions.filter(
+    (option) => !option.attached && option.kind === 'CHAPTER_ASSET' && option.mediaItem,
+  )
+  if (!attachable.length) return []
+
+  const scored: Array<{ option: VideoMentionOption; score: number; assetName: string }> = []
+  for (const option of attachable) {
+    const [rawAssetName = '', rawVisualName = ''] = option.label.split(' · ')
+    const assetName = rawAssetName.trim()
+    const visualName = rawVisualName.trim()
+    if (!assetName || assetName.length < 2) continue
+
+    const inPrimaryAsset = searchPrimary.includes(assetName)
+    const inSecondaryAsset = inPrimaryAsset || searchSecondary.includes(assetName)
+    if (!inSecondaryAsset) continue
+
+    const visualHitPrimary = visualName.length >= 2 && searchPrimary.includes(visualName)
+    const visualHitSecondary = visualHitPrimary || (visualName.length >= 2 && searchSecondary.includes(visualName))
+
+    let score = 0
+    if (inPrimaryAsset && visualHitPrimary) score = 4
+    else if (inPrimaryAsset) score = 3
+    else if (visualHitSecondary) score = 2
+    else score = 1
+
+    scored.push({ option, score, assetName })
+  }
+
+  scored.sort((left, right) => right.score - left.score)
+
+  const picked: VideoMentionOption[] = []
+  const pickedExactAssets = new Set<string>()
+  const pickedFallbackAssets = new Set<string>()
+  for (const entry of scored) {
+    if (picked.length >= limit) break
+    if (entry.score >= 4) {
+      picked.push(entry.option)
+      pickedExactAssets.add(entry.assetName)
+      continue
+    }
+    if (pickedExactAssets.has(entry.assetName) || pickedFallbackAssets.has(entry.assetName)) {
+      continue
+    }
+    picked.push(entry.option)
+    pickedFallbackAssets.add(entry.assetName)
+  }
+  return picked
+}

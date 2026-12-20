@@ -90,4 +90,23 @@ class VisualPromptFormatterTests {
         assertThat(VisualPromptFormatter.toVideoProviderPrompt("contact user@picture1.com and @Picture1"))
                 .isEqualTo("contact user@picture1.com and <Picture 1>");
     }
+
+    @Test
+    void shouldStripChineseVideoModuleTagsAndCompileChineseFrameMentions() {
+        String modularVideoZh = """
+                【画风与质感】新国风2D厚涂仙侠动画，冷冽夜色。
+                【镜头与运镜】固定机位，由@首帧平滑过渡至@尾帧。
+                【主体与外观】@图1古铜镜悬于河底，@图2清光流转其上。
+                【环境音与音效】溪水流动与@音频1低沉嗡鸣交织。
+                """;
+
+        String compiled = VisualPromptFormatter.toVideoProviderPrompt(modularVideoZh);
+        assertThat(compiled)
+                .doesNotContain("【画风与质感】", "【镜头与运镜】", "@首帧", "@尾帧", "@图1", "@图2", "@音频1", "starting frame", "ending frame")
+                .contains(
+                        "新国风2D厚涂仙侠动画，冷冽夜色。",
+                        "由首帧画面平滑过渡至尾帧画面。",
+                        "<Picture 1>古铜镜悬于河底，<Picture 2>清光流转其上。",
+                        "溪水流动与<Audio 1>低沉嗡鸣交织。");
+    }
 }

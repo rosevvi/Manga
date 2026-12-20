@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.AssetVisualReferenceMapper">
+
+    <select id="findByVisualIds" resultType="com.manga.entity.AssetVisualReference">
+        SELECT id, visual_id, reference_visual_id, reference_role, display_order,
+               created_at, updated_at, created_by, updated_by
+        FROM manga_asset_visual_reference
+        WHERE visual_id IN
+        <foreach collection="visualIds" item="visualId" open="(" separator="," close=")">
+            #{visualId}
+        </foreach>
+        ORDER BY visual_id ASC, display_order ASC, id ASC
+    </select>
+
+    <select id="findReferencingVisualIds" resultType="long">
+        SELECT DISTINCT visual_id
+        FROM manga_asset_visual_reference
+        WHERE reference_visual_id = #{referenceVisualId}
+    </select>
+
+    <delete id="deleteByVisualId">
+        DELETE FROM manga_asset_visual_reference
+        WHERE visual_id = #{visualId}
+    </delete>
+
+    <delete id="deleteInvolvingVisualId">
+        DELETE FROM manga_asset_visual_reference
+        WHERE visual_id = #{visualId}
+           OR reference_visual_id = #{visualId}
+    </delete>
+
+    <insert id="insertBatch">
+        INSERT INTO manga_asset_visual_reference (
+            visual_id, reference_visual_id, reference_role, display_order, created_by, updated_by
+        ) VALUES
+        <foreach collection="items" item="item" separator=",">
+            (
+                #{item.visualId},
+                #{item.referenceVisualId},
+                #{item.referenceRole},
+                #{item.displayOrder},
+                #{item.createdBy},
+                #{item.updatedBy}
+            )
+        </foreach>
+    </insert>
+</mapper>

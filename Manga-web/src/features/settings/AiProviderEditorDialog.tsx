@@ -23,6 +23,7 @@ import {
   AI_CONFIG_LIMITS,
   AI_PROXY_OPTIONS,
   MODEL_LIST_UNSUPPORTED_PROVIDERS,
+  VECTRON_MODEL_EXAMPLE,
 } from '@/constants/aiProvider'
 import { toast } from '@/stores/toastStore'
 import type {
@@ -116,8 +117,11 @@ export default function AiProviderEditorDialog({
   const proxyEnabled = form.proxyType !== 'NONE'
   const proxyInvalid = isProxyInvalid(form)
   const modelListSupported = !MODEL_LIST_UNSUPPORTED_PROVIDERS.has(form.providerType)
+  const gatewayAddressChanged = editingConfig?.providerType === form.providerType
+    && ['MINIMAX', 'VECTRON_MINIMAX'].includes(form.providerType)
+    && form.baseUrl.trim().replace(/\/+$/, '') !== editingConfig.baseUrl
   const savedKey = Boolean(
-    editingConfig?.hasApiKey && !replacingKey && form.providerType === editingConfig.providerType,
+    editingConfig?.hasApiKey && !replacingKey && !gatewayAddressChanged && form.providerType === editingConfig.providerType,
   )
 
   const buildDraftPayload = (targetForm: AiProviderFormState, configId?: number): AiProviderDraftTestPayload => ({
@@ -273,6 +277,11 @@ export default function AiProviderEditorDialog({
   const updateForm = <K extends keyof AiProviderFormState>(field: K, value: AiProviderFormState[K]) => {
     if (field === 'baseUrl' && value !== form.baseUrl) {
       resetFetchedModels()
+      setConnectionResult(null)
+      keyGeneration.current += 1
+      setRevealedKey('')
+      setRevealingKey(false)
+      setShowApiKey(false)
     }
     setForm((current) => ({ ...current, [field]: value }))
     if (field === 'name' || field === 'baseUrl') {
@@ -286,67 +295,45 @@ export default function AiProviderEditorDialog({
     }
   }
 
-  const selectProvider = (providerType: string) => {
+  const selectProvider = (providerType: string, usePresetName = false) => {
+    const provider = providerLookup.get(providerType)
+    if (!provider) return
     keyGeneration.current += 1
     setRevealedKey('')
     setShowApiKey(false)
     setRevealingKey(false)
     if (providerType !== form.providerType) {
       resetFetchedModels()
-    }
-    const previousProvider = providerLookup.get(form.providerType)
-    const nextProvider = providerLookup.get(providerType)
-    const canApplyDefaultUrl = !form.baseUrl || form.baseUrl === previousProvider?.baseUrl
-    const modelType: AiCapability = nextProvider?.capabilities.includes(form.modelType)
-      ? form.modelType
-      : nextProvider?.capabilities[0] ?? 'TEXT'
-
-    setForm((current) => ({
-      ...current,
-      providerType,
-      modelType,
-      baseUrl: canApplyDefaultUrl
-        ? nextProvider?.baseUrl ?? ''
-        : current.baseUrl,
-      defaultModel: providerType === current.providerType ? current.defaultModel : '',
-      apiKey: providerType === current.providerType ? current.apiKey : '',
-    }))
-  }
-
-  const applyProviderPreset = (provider: AiProviderOption) => {
-    keyGeneration.current += 1
-    setRevealedKey('')
-    setShowApiKey(false)
-    setRevealingKey(false)
-    if (provider.value !== form.providerType) {
-      resetFetchedModels()
+      setConnectionResult(null)
     }
     setForm((current) => {
+      const changed = providerType !== current.providerType
       const previousProvider = providerLookup.get(current.providerType)
-      const canApplyDefaultUrl = !current.baseUrl || current.baseUrl === previousProvider?.baseUrl
+      const vectron = providerType === 'VECTRON_MINIMAX'
+      const applyUrl = !current.baseUrl || current.baseUrl === previousProvider?.baseUrl || (changed && vectron)
       const modelType: AiCapability = provider.capabilities.includes(current.modelType)
         ? current.modelType
         : provider.capabilities[0] ?? 'TEXT'
       return {
         ...current,
-        providerType: provider.value,
+        providerType,
         modelType,
-        apiKey: provider.value === current.providerType ? current.apiKey : '',
-        name: current.name || provider.label,
-        baseUrl: canApplyDefaultUrl
-          ? provider.baseUrl ?? ''
-          : current.baseUrl,
-        defaultModel: provider.value === current.providerType ? current.defaultModel : '',
+        apiKey: changed ? '' : current.apiKey,
+        name: usePresetName && !current.name ? provider.label : current.name,
+        baseUrl: applyUrl ? provider.baseUrl ?? '' : current.baseUrl,
+        defaultModel: changed ? (vectron ? VECTRON_MODEL_EXAMPLE : '') : current.defaultModel,
       }
     })
   }
 
   const selectModelType = (modelType: AiCapability) => {
     if (modelType === form.modelType) return
+    setConnectionResult(null)
+    if (['MINIMAX', 'APIMART'].includes(form.providerType)) resetFetchedModels()
     setForm((current) => ({
       ...current,
       modelType,
-      defaultModel: current.providerType === 'AGNES' ? '' : current.defaultModel,
+      defaultModel: ['AGNES', 'MINIMAX', 'APIMART'].includes(current.providerType) ? '' : current.defaultModel,
       defaultConfig: false,
     }))
   }
@@ -421,6 +408,9 @@ export default function AiProviderEditorDialog({
     onSubmit(buildConfigPayload(form), editingConfig?.id ?? null)
   }
 
+  const vectron = form.providerType === 'VECTRON_MINIMAX'
+  const miniMax = form.providerType === 'MINIMAX'
+  const miniMaxExample = { TEXT: 'MiniMax-M3', IMAGE: 'MiniMax-H3-Image', VIDEO: 'MiniMax-H3' }[form.modelType]
   const currentProvider = providerLookup.get(form.providerType)
   const currentCapabilities = currentProvider?.capabilities ?? ['TEXT']
   const canFetchModels = Boolean(modelListSupported && form.baseUrl.trim() && !proxyInvalid && !fetchingModels && !saving)
@@ -474,7 +464,7 @@ export default function AiProviderEditorDialog({
                       key={provider.value}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => applyProviderPreset(provider)}
+                      onClick={() => selectProvider(provider.value, true)}
                       className={cn(
                         'flex w-full cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-all duration-150',
                         active
@@ -550,6 +540,19 @@ export default function AiProviderEditorDialog({
                     placeholder="https://api.example.com"
                     className="h-8.5 text-[13px]"
                   />
+                  {vectron && (
+                    <p className="text-[11px] text-zinc-400">
+                      支持 Vectron 或自建网关，填写根地址或 /v2 地址。测试连接只查询任务列表。
+                      {gatewayAddressChanged && '更换地址后请重新填写该网关的 API Key。'}
+                    </p>
+                  )}
+                  {miniMax && (
+                    <p className="text-[11px] text-zinc-400">
+                      支持 MiniMax 官方地址或自建 HTTP / HTTPS 网关，例如 https://ai.example.com:8443/minimax/v1。请为文本、图片、视频分别保存配置。
+                      {gatewayAddressChanged && '更换地址后请重新填写该网关的 API Key。'}
+                      {form.modelType !== 'TEXT' && '媒体模型列表仅供参考，可手动输入其他模型名。连接测试仅检查服务访问，不会生成内容。'}
+                    </p>
+                  )}
                   {fieldErrors.baseUrl && <p className="text-[11px] text-danger">{fieldErrors.baseUrl}</p>}
                 </div>
 
@@ -580,7 +583,7 @@ export default function AiProviderEditorDialog({
                       value={savedKey ? (showApiKey ? revealedKey : (editingConfig?.apiKeyHint ?? '')) : form.apiKey}
                       readOnly={savedKey}
                       onChange={(event) => updateForm('apiKey', event.target.value)}
-                      placeholder={editingConfig?.hasApiKey ? (editingConfig.apiKeyHint ?? 'sk-...') : 'sk-...'}
+                      placeholder={gatewayAddressChanged ? '请输入新地址的 API Key' : (editingConfig?.apiKeyHint ?? 'sk-...')}
                       className="h-8.5 pr-9 text-[13px]"
                     />
                     <button
@@ -649,7 +652,7 @@ export default function AiProviderEditorDialog({
                         }
                       }}
                       onKeyDown={handleModelKeyDown}
-                      placeholder={t('aiConfig.modelPlaceholder')}
+                      placeholder={vectron ? VECTRON_MODEL_EXAMPLE : miniMax ? miniMaxExample : t('aiConfig.modelPlaceholder')}
                       className={cn('h-8.5 text-[13px]', fetchedModels && fetchedModels.length > 0 && 'pr-8')}
                     />
 
@@ -725,9 +728,9 @@ export default function AiProviderEditorDialog({
                     )}
                   </div>
 
-                  {!modelListSupported && (
+                  {vectron && (
                     <p className="text-[10px] leading-tight text-muted-foreground">
-                      {t('aiConfig.modelListUnsupported')}
+                      Vectron 推荐填写 {VECTRON_MODEL_EXAMPLE}，可改为网关实际使用的模型名。
                     </p>
                   )}
                 </div>
@@ -735,7 +738,7 @@ export default function AiProviderEditorDialog({
                 <div
                   className={cn(
                     'grid grid-cols-1 gap-3 sm:col-span-2',
-                    form.modelType === 'TEXT' ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
+                    form.modelType === 'TEXT' && !miniMax ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
                   )}
                 >
                   <div className="space-y-1">
@@ -756,7 +759,7 @@ export default function AiProviderEditorDialog({
                     )}
                   </div>
 
-                  {form.modelType === 'TEXT' && (
+                  {form.modelType === 'TEXT' && !miniMax && (
                     <div className="space-y-1">
                       <Label className="inline-flex items-center gap-1.5 text-xs">
                         <Globe className="h-3 w-3 text-muted-foreground" />

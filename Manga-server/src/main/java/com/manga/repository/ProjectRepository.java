@@ -50,6 +50,26 @@ public class ProjectRepository {
         projectMapper.updateOwned(project, ownerUserId);
     }
 
+    /** 单表按主键查询项目的世界美术圣经、画风与画风锚点配置。 */
+    public Optional<MangaProject> findWorldVisualConfigById(long projectId) {
+        return Optional.ofNullable(projectMapper.findWorldVisualConfigById(projectId));
+    }
+
+    /** 保存项目级世界美术圣经结构化 JSON。 */
+    public void updateWorldVisualBible(long projectId, long ownerUserId, String worldVisualBibleJson, String updatedBy) {
+        projectMapper.updateWorldVisualBible(projectId, ownerUserId, worldVisualBibleJson, updatedBy);
+    }
+
+    /** 更新或清空项目级画风锚点图片项指针。 */
+    public void updateStyleAnchorVisual(long projectId, long ownerUserId, Long styleAnchorVisualId, String updatedBy) {
+        projectMapper.updateStyleAnchorVisual(projectId, ownerUserId, styleAnchorVisualId, updatedBy);
+    }
+
+    /** 删除目标图片项时条件清空匹配的项目画风锚点指针。 */
+    public int clearStyleAnchorVisualIfMatches(long projectId, long styleAnchorVisualId, String updatedBy) {
+        return projectMapper.clearStyleAnchorVisualIfMatches(projectId, styleAnchorVisualId, updatedBy);
+    }
+
     /** 删除项目。 */
     public void delete(long projectId) {
         projectMapper.deleteById(projectId);

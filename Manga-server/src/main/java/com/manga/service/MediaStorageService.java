@@ -9,6 +9,7 @@ import com.manga.service.storage.LocalStorageStrategy;
 import com.manga.service.storage.GeneratedMediaReference;
 import com.manga.service.storage.GeneratedMediaFormat;
 import java.net.URI;
+import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.Objects;
@@ -105,6 +106,15 @@ public class MediaStorageService {
         return reference.startsWith(localStorage.publicPathPrefix() + "/");
     }
 
+    /** 需要二进制上传的供应商只能读取站内素材。 */
+    public byte[] readVideoInput(String reference, long userId, boolean audio, int maxBytes) {
+        if (!isLocalUploadPath(reference)) {
+            return aliyunOss.readVideoInput(reference, userId, audio, maxBytes);
+        }
+        return localStorage.readStoredMedia(reference, audio ? MediaUploadConstants.SUPPORTED_AUDIO_EXTENSIONS
+                : MediaUploadConstants.SUPPORTED_IMAGE_EXTENSIONS, maxBytes);
+    }
+
     /** 将站内本地文件转码为 Data URI，或为自有 OSS 对象签署新鲜可读链接；外部公网链接原样返回。 */
     public ResolvedProviderMedia resolveExternalMediaForProvider(
             String reference, long userId, boolean audio, int maxBytes) {
@@ -164,6 +174,10 @@ public class MediaStorageService {
     }
     /** 写入已登记位置，禁止客户端上传任意删除或写入地址。 */
     public void storeGeneratedBytes(byte[] data, GeneratedMediaReference reference) { requireStrategy(reference).writeGenerated(data, reference); }
+    /** 将本地临时媒体文件流式写入已登记位置，避免大视频整文件加载进内存。 */
+    public void storeGeneratedFile(Path sourceFile, long byteSize, GeneratedMediaReference reference) {
+        requireStrategy(reference).writeGenerated(sourceFile, byteSize, reference);
+    }
     /** 读取已经授权的登记对象，供图片模型使用真实参考图内容。 */
     public byte[] readGeneratedBytes(GeneratedMediaReference reference, int byteLimit) {
         return requireStrategy(reference).readGenerated(reference, byteLimit);

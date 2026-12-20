@@ -22,6 +22,8 @@ public interface AgentProfileQueryMapper {
     List<AgentProfileVersion> versions(@Param("key") String key, @Param("limit") int limit);
     /** 批量查询启用且已发布的定义，目录读取不产生 N+1。 */
     List<AgentProfileVersion> activeVersions(@Param("limit") int limit);
+    /** 批量查询所有配置当前生效版本（未发布则取最新草稿），用于管理列表展示中文名称与能力摘要。 */
+    List<AgentProfileVersion> latestVersions(@Param("limit") int limit);
     /** 审计游标分页。 */
     List<AgentProfileAudit> audits(@Param("key") String key, @Param("beforeId") Long beforeId, @Param("limit") int limit);
     /** 统计配置数，在目录锚点锁内检查创建上限。 */

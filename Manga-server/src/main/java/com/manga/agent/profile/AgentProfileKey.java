@@ -18,6 +18,8 @@ public enum AgentProfileKey {
     SCRIPT_PARSER("script_parser"),
     /** 导入章节时登记可复用的资产。 */ CHAPTER_ASSET_EXTRACTOR("chapter_asset_extractor"),
     /** 从创作表单上下文生成单字段草稿。 */ PROMPT_DESIGNER("prompt_designer"),
+    /** 为分镜镜头做影视化二次创作与视觉演出设计。 */ STAGING_DIRECTOR("staging_director"),
+    /** 为角色、场景和道具做美术概念深化与防撞脸视觉定妆设计。 */ ASSET_CONCEPT_DESIGNER("asset_concept_designer"),
     /** 产出章节候选草稿的只读 Worker。 */ SCRIPT_WRITER("script_writer"),
     /** 产出分镜候选草稿的只读 Worker。 */ STORYBOARD_DIRECTOR("storyboard_director"),
     /** 审核上游候选内容连贯性的只读 Worker。 */ CONTINUITY_REVIEWER("continuity_reviewer");
@@ -34,6 +36,11 @@ public enum AgentProfileKey {
     @JsonValue
     public String code() {
         return code;
+    }
+
+    /** 属于基于冻结表单上下文执行的单轮无工具文本草稿角色族。 */
+    public boolean isSingleTurnDraft() {
+        return this == PROMPT_DESIGNER || this == STAGING_DIRECTOR || this == ASSET_CONCEPT_DESIGNER;
     }
 
     /** 按稳定机器编码恢复 Profile 标识。 */

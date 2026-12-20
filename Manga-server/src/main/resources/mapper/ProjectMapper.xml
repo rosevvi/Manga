@@ -19,6 +19,7 @@
         <result property="artStyleDescription" column="art_style_description"/>
         <result property="artStyleImagePrompt" column="art_style_image_prompt"/>
         <result property="artStyleImageUrl" column="art_style_image_url"/>
+        <result property="styleAnchorVisualId" column="style_anchor_visual_id"/>
         <result property="shotCount" column="shot_count"/>
         <result property="createdAt" column="created_at"/>
         <result property="updatedAt" column="updated_at"/>
@@ -41,6 +42,7 @@
                p.art_style_description,
                p.art_style_image_prompt,
                p.art_style_image_url,
+               p.style_anchor_visual_id,
                p.created_at,
                p.updated_at,
                p.created_by,
@@ -64,6 +66,7 @@
                  p.art_style_description,
                  p.art_style_image_prompt,
                  p.art_style_image_url,
+                 p.style_anchor_visual_id,
                  p.created_at,
                  p.updated_at,
                  p.created_by,
@@ -86,6 +89,7 @@
                p.art_style_description,
                p.art_style_image_prompt,
                p.art_style_image_url,
+               p.style_anchor_visual_id,
                p.created_at,
                p.updated_at,
                p.created_by,
@@ -111,6 +115,7 @@
                  p.art_style_description,
                  p.art_style_image_prompt,
                  p.art_style_image_url,
+                 p.style_anchor_visual_id,
                  p.created_at,
                  p.updated_at,
                  p.created_by,
@@ -133,6 +138,7 @@
                p.art_style_description,
                p.art_style_image_prompt,
                p.art_style_image_url,
+               p.style_anchor_visual_id,
                p.created_at,
                p.updated_at,
                p.created_by,
@@ -157,6 +163,7 @@
                  p.art_style_description,
                  p.art_style_image_prompt,
                  p.art_style_image_url,
+                 p.style_anchor_visual_id,
                  p.created_at,
                  p.updated_at,
                  p.created_by,
@@ -178,6 +185,7 @@
                p.art_style_description,
                p.art_style_image_prompt,
                p.art_style_image_url,
+               p.style_anchor_visual_id,
                p.created_at,
                p.updated_at,
                p.created_by,
@@ -203,6 +211,7 @@
                  p.art_style_description,
                  p.art_style_image_prompt,
                  p.art_style_image_url,
+                 p.style_anchor_visual_id,
                  p.created_at,
                  p.updated_at,
                  p.created_by,
@@ -225,5 +234,40 @@
             updated_by = #{project.updatedBy}
         WHERE id = #{project.id}
           AND owner_user_id = #{ownerUserId}
+    </update>
+
+    <select id="findWorldVisualConfigById" resultType="com.manga.entity.MangaProject">
+        SELECT id, owner_user_id, name, description, genre, aspect_ratio,
+               art_style, art_style_description, art_style_image_prompt,
+               world_visual_bible_json, style_anchor_visual_id
+        FROM manga_project
+        WHERE id = #{projectId}
+    </select>
+
+    <update id="updateWorldVisualBible">
+        UPDATE manga_project
+        SET world_visual_bible_json = #{worldVisualBibleJson},
+            updated_by = #{updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = #{projectId}
+          AND owner_user_id = #{ownerUserId}
+    </update>
+
+    <update id="updateStyleAnchorVisual">
+        UPDATE manga_project
+        SET style_anchor_visual_id = #{styleAnchorVisualId},
+            updated_by = #{updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = #{projectId}
+          AND owner_user_id = #{ownerUserId}
+    </update>
+
+    <update id="clearStyleAnchorVisualIfMatches">
+        UPDATE manga_project
+        SET style_anchor_visual_id = NULL,
+            updated_by = #{updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = #{projectId}
+          AND style_anchor_visual_id = #{styleAnchorVisualId}
     </update>
 </mapper>

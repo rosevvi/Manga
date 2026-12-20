@@ -54,6 +54,10 @@ public class MangaProject {
     private String artStyleImagePrompt;
     /** 画风参考图片地址。 */
     private String artStyleImageUrl;
+    /** 项目级《世界美术圣经》结构化 JSON。 */
+    private String worldVisualBibleJson;
+    /** 项目级画风锚点图片项主键。 */
+    private Long styleAnchorVisualId;
     /** 项目分镜镜头数量。 */
     @TableField(exist = false)
     private Integer shotCount;

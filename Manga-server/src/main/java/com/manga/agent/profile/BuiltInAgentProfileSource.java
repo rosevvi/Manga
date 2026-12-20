@@ -25,6 +25,9 @@ import java.util.Set;
 public class BuiltInAgentProfileSource implements AgentProfileSource {
 
     private static final String PROMPT_DESIGNER_RESOURCE = "classpath:agent/profiles/prompt-designer-system.md";
+    private static final String STAGING_DIRECTOR_RESOURCE = "classpath:agent/profiles/staging-director-system.md";
+    private static final String ASSET_CONCEPT_DESIGNER_RESOURCE = "classpath:agent/profiles/asset-concept-designer-system.md";
+    private static final String STORYBOARD_DIRECTOR_RESOURCE = "classpath:agent/profiles/storyboard-director-system.md";
     private final Map<AgentProfileKey, AgentProfile> profiles;
 
     /** 加载系统提示词并建立不可变 Profile 索引。 */
@@ -60,8 +63,20 @@ public class BuiltInAgentProfileSource implements AgentProfileSource {
                 "根据项目和当前表单的创作素材，生成单个字段的候选草稿。",
                 readPrompt(resourceLoader, PROMPT_DESIGNER_RESOURCE), Set.of(),
                 AgentPermissionPolicy.READ_ONLY, AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS));
+        register(indexed, new AgentProfile(AgentProfileKey.STAGING_DIRECTOR, 1, "视觉演出导演",
+                "将偏文字化的分镜与小说原文做影视化二次创作，补全出场主体、空间设计、表演微动作、层次景致、秒级节拍与参考图建议。",
+                readPrompt(resourceLoader, STAGING_DIRECTOR_RESOURCE), Set.of(),
+                AgentPermissionPolicy.READ_ONLY, AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS));
+        register(indexed, new AgentProfile(AgentProfileKey.ASSET_CONCEPT_DESIGNER, 1, "美术概念设计师",
+                "基于小说原文、项目统一画风与同项目已有资产，为角色、场景和道具补全高辨识度、可绘制的视觉概念设定。",
+                readPrompt(resourceLoader, ASSET_CONCEPT_DESIGNER_RESOURCE), Set.of(),
+                AgentPermissionPolicy.READ_ONLY, AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS));
         registerWorker(indexed, AgentProfileKey.SCRIPT_WRITER, "剧本编剧", StepResultKind.SCRIPT_DRAFT, collaboration);
-        registerWorker(indexed, AgentProfileKey.STORYBOARD_DIRECTOR, "分镜导演", StepResultKind.STORYBOARD_DRAFT, collaboration);
+        register(indexed, new AgentProfile(AgentProfileKey.STORYBOARD_DIRECTOR, collaboration.workerProfileVersion(),
+                "分镜导演", "结合小说原文、章节资产与视听节奏设计可拍摄的分镜草案。",
+                readPrompt(resourceLoader, STORYBOARD_DIRECTOR_RESOURCE),
+                CapabilityName.phaseTwoReadOnlyCapabilities(), AgentPermissionPolicy.READ_ONLY,
+                collaboration.workerMaxTurns()));
         registerWorker(indexed, AgentProfileKey.CONTINUITY_REVIEWER, "连续性评审师", StepResultKind.REVIEW, collaboration);
         profiles = Map.copyOf(indexed);
     }

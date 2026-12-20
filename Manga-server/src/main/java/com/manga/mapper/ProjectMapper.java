@@ -23,4 +23,27 @@ public interface ProjectMapper extends BaseMapper<MangaProject> {
 
     /** 更新用户拥有的项目。 */
     int updateOwned(@Param("project") MangaProject project, @Param("ownerUserId") long ownerUserId);
+
+    /** 单表按主键查询项目的世界美术圣经、画风与画风锚点配置。 */
+    MangaProject findWorldVisualConfigById(@Param("projectId") long projectId);
+
+    /** 更新项目级世界美术圣经结构化 JSON。 */
+    int updateWorldVisualBible(
+            @Param("projectId") long projectId,
+            @Param("ownerUserId") long ownerUserId,
+            @Param("worldVisualBibleJson") String worldVisualBibleJson,
+            @Param("updatedBy") String updatedBy);
+
+    /** 更新或清空项目级画风锚点图片项指针。 */
+    int updateStyleAnchorVisual(
+            @Param("projectId") long projectId,
+            @Param("ownerUserId") long ownerUserId,
+            @Param("styleAnchorVisualId") Long styleAnchorVisualId,
+            @Param("updatedBy") String updatedBy);
+
+    /** 删除目标图片项时条件清空匹配的项目画风锚点指针。 */
+    int clearStyleAnchorVisualIfMatches(
+            @Param("projectId") long projectId,
+            @Param("styleAnchorVisualId") long styleAnchorVisualId,
+            @Param("updatedBy") String updatedBy);
 }

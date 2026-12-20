@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Box, ChevronDown, Image as ImageIcon, LoaderCircle, Mountain, Plus, Sparkles, Star, UserRound, UsersRound, X } from 'lucide-react'
+import { Box, ChevronDown, ChevronUp, Compass, Image as ImageIcon, LoaderCircle, Mountain, Plus, Sparkles, Star, UserRound, UsersRound, X } from 'lucide-react'
 import { listChapterAssets } from '@/api/projectAssetApi'
 import { getPromptDraft, PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
@@ -28,7 +28,18 @@ import { cn } from '@/lib/utils'
 
 const ASSET_REFRESH_INTERVAL_MS = 3000
 const PROMPT_DRAFT_POLL_INTERVAL_MS = 2500
+const ASSET_DETAIL_COLLAPSE_CHARS = 56
 const { CHARACTER, SCENE, PROP } = CHAPTER_ASSET_CATEGORY
+
+/** 判断单条资产描述文本是否超出缩略阈值（或包含换行），需要默认折叠并提供展开按钮。 */
+export function shouldCollapseAssetDetail(
+  value?: string | null,
+  threshold = ASSET_DETAIL_COLLAPSE_CHARS,
+): boolean {
+  const trimmed = value?.trim() || ''
+  if (!trimmed) return false
+  return trimmed.length > threshold || trimmed.includes('\n')
+}
 
 const VISUAL_KIND_SHORT_LABEL: Record<string, string> = {
   FRONT: '正面',
@@ -242,6 +253,8 @@ export function useChapterAssetCatalog(
 
 interface ChapterAssetCatalogProps {
   catalog: ChapterAssetCatalogState
+  sceneNameById?: Map<number, string>
+  styleAnchorVisualId?: number | null
   onOpen: (group: ChapterImageGroup, image?: ChapterVisualItem) => void
   onAddImage?: (group: ChapterImageGroup) => void
   onOpenPendingDraft?: (group: ChapterImageGroup, draft: PendingPromptDraftEntry) => void
@@ -251,6 +264,8 @@ interface ChapterAssetCatalogProps {
 /** 统一的章节资产展示（参考图风格：简洁胶囊分类切换 + 纯黑缩略图卡片）。 */
 export default function ChapterAssetCatalog({
   catalog,
+  sceneNameById,
+  styleAnchorVisualId,
   onOpen,
   onAddImage,
   onOpenPendingDraft,
@@ -319,13 +334,20 @@ export default function ChapterAssetCatalog({
 
       {asset ? (
         <div className="space-y-3">
-          <AssetInformation category={category} asset={asset} onOpen={onOpen} />
+          <AssetInformation
+            key={asset.id}
+            category={category}
+            asset={asset}
+            parentSceneName={asset.parentAssetId ? sceneNameById?.get(asset.parentAssetId) : undefined}
+            onOpen={onOpen}
+          />
           {asset.groups.map((group) => (
             <AssetImageGroup
               key={`${asset.id}-${group.id}`}
               assetId={asset.id}
               group={group}
               baselineImageId={asset.primaryVisualId}
+              styleAnchorVisualId={styleAnchorVisualId}
               pendingPromptDrafts={pendingPromptDrafts}
               onOpen={onOpen}
               onAdd={onAddImage}
@@ -345,25 +367,59 @@ export default function ChapterAssetCatalog({
 function AssetInformation({
   category,
   asset,
+  parentSceneName,
   onOpen,
 }: {
   category: ChapterAssetCategory
   asset: ChapterAssetView
+  parentSceneName?: string
   onOpen: (group: ChapterImageGroup, image?: ChapterVisualItem) => void
 }) {
+  const [expandedFields, setExpandedFields] = useState<Record<string, boolean>>({})
   const Icon = category.value === CHARACTER ? UserRound : category.icon
   const groups = flattenChapterImageGroups(asset.groups)
   const coverGroup = groups.find((group) => group.images.some((image) => image.id === asset.primaryVisualId && image.preview))
     || groups.find((group) => group.images.some((image) => image.preview))
   const cover = coverGroup?.images.find((image) => image.id === asset.primaryVisualId && image.preview)
     || coverGroup?.images.find((image) => image.preview)
+  const collapsibleKeys = useMemo(
+    () => asset.details.filter(([, value]) => shouldCollapseAssetDetail(value)).map(([key]) => key),
+    [asset.details],
+  )
+  const allExpanded = collapsibleKeys.length > 0 && collapsibleKeys.every((key) => Boolean(expandedFields[key]))
+
+  const toggleField = (key: string) => {
+    setExpandedFields((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const toggleAllFields = () => {
+    const nextState = !allExpanded
+    setExpandedFields(Object.fromEntries(collapsibleKeys.map((key) => [key, nextState])))
+  }
 
   return (
     <section className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#141418] p-3">
-      <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-100">
-        <Icon size={14} aria-hidden="true" className="shrink-0 text-zinc-400" />
-        <span>{category.label}信息</span>
-      </h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-100">
+          <Icon size={14} aria-hidden="true" className="shrink-0 text-zinc-400" />
+          <span>{category.label}信息</span>
+        </h3>
+        {collapsibleKeys.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={allExpanded}
+            onClick={toggleAllFields}
+            className="inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+          >
+            <span>{allExpanded ? '全部收起' : '全部展开'}</span>
+            {allExpanded ? (
+              <ChevronUp size={12} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={12} aria-hidden="true" />
+            )}
+          </button>
+        )}
+      </div>
       <div className="grid grid-cols-[clamp(76px,26%,108px)_minmax(0,1fr)] items-start gap-2.5">
         {cover && coverGroup ? (
           <button
@@ -379,21 +435,69 @@ function AssetInformation({
             <ChapterAssetImage preview={asset.preview} compact />
           </div>
         )}
-        <dl className="min-w-0 space-y-1 text-[11px] leading-relaxed">
+        <dl className="min-w-0 space-y-1.5 text-[11px] leading-relaxed">
           <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2">
             <dt className="text-zinc-500">名称</dt>
             <dd className="min-w-0 break-words font-medium text-zinc-100">{asset.name}</dd>
           </div>
-          {asset.details.map(([key, value]) => (
-            <div key={key} className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2">
-              <dt className="text-zinc-500">{key}</dt>
-              <dd className="min-w-0 break-words text-zinc-300">{value}</dd>
-            </div>
-          ))}
+          {asset.details.map(([key, value]) => {
+            const collapsible = shouldCollapseAssetDetail(value)
+            const isExpanded = Boolean(expandedFields[key])
+            return (
+              <div key={key} className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2">
+                <dt className="text-zinc-500">{key}</dt>
+                <dd className="min-w-0 break-words text-zinc-300">
+                  {collapsible ? (
+                    <>
+                      <span
+                        onClick={!isExpanded ? () => toggleField(key) : undefined}
+                        className={cn(
+                          'block whitespace-pre-wrap break-words',
+                          !isExpanded && 'line-clamp-2 cursor-pointer transition-colors hover:text-zinc-100',
+                        )}
+                      >
+                        {value}
+                      </span>
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleField(key)}
+                        className="mt-0.5 inline-flex cursor-pointer items-center gap-0.5 text-[10px] font-medium text-indigo-300/90 transition-colors hover:text-indigo-200"
+                      >
+                        <span>{isExpanded ? '收起' : '展开'}</span>
+                        {isExpanded ? (
+                          <ChevronUp size={11} aria-hidden="true" />
+                        ) : (
+                          <ChevronDown size={11} aria-hidden="true" />
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    value
+                  )}
+                </dd>
+              </div>
+            )
+          })}
           {asset.role && (
             <div className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-2">
               <dt className="text-zinc-500">角色定位</dt>
               <dd><Badge variant="default" className="px-2 py-0 text-[10px]">{asset.role}</Badge></dd>
+            </div>
+          )}
+          {category.value === SCENE && (
+            <div className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-2">
+              <dt className="text-zinc-500">空间归属</dt>
+              <dd>
+                <span className={cn(
+                  'inline-flex items-center rounded border px-1.5 py-0 text-[10px] font-medium',
+                  parentSceneName
+                    ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
+                    : 'border-white/[0.1] bg-white/[0.04] text-zinc-300',
+                )}>
+                  {parentSceneName ? `归属 · ${parentSceneName}` : '顶层 / 母场景'}
+                </span>
+              </dd>
             </div>
           )}
         </dl>
@@ -406,6 +510,7 @@ function AssetImageGroup({
   assetId,
   group,
   baselineImageId,
+  styleAnchorVisualId,
   pendingPromptDrafts,
   onOpen,
   onAdd,
@@ -415,6 +520,7 @@ function AssetImageGroup({
   assetId: number
   group: ChapterImageGroup
   baselineImageId?: number | null
+  styleAnchorVisualId?: number | null
   pendingPromptDrafts: PendingPromptDraftEntry[]
   onOpen: (group: ChapterImageGroup, image?: ChapterVisualItem) => void
   onAdd?: (group: ChapterImageGroup) => void
@@ -443,6 +549,7 @@ function AssetImageGroup({
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(86px,100%),1fr))] gap-2 pt-2">
       {group.images.map((image) => {
         const isBaseline = baselineImageId === image.id
+        const isStyleAnchor = styleAnchorVisualId === image.id
         const tileBusy = Boolean(image.busy || runningVisualIds.has(image.id))
         return (
           <button
@@ -459,9 +566,11 @@ function AssetImageGroup({
                 'relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-lg border bg-[#0b0b0d] transition-colors',
                 tileBusy
                   ? 'border-amber-400/45 bg-amber-500/[0.06] ring-1 ring-amber-400/20'
-                  : isBaseline
-                    ? 'border-white/60 ring-1 ring-white/25'
-                    : 'border-white/[0.09] group-hover/tile:border-white/35',
+                  : isStyleAnchor
+                    ? 'border-amber-400/60 ring-1 ring-amber-400/25'
+                    : isBaseline
+                      ? 'border-white/60 ring-1 ring-white/25'
+                      : 'border-white/[0.09] group-hover/tile:border-white/35',
               )}
             >
               <ChapterAssetImage preview={image.preview} busy={tileBusy} compact />
@@ -471,6 +580,14 @@ function AssetImageGroup({
                   className="absolute left-1 top-1 z-[2] inline-flex h-[17px] w-[17px] items-center justify-center rounded bg-white text-zinc-950 shadow"
                 >
                   <Star size={10} aria-hidden="true" className="fill-current" />
+                </span>
+              )}
+              {isStyleAnchor && (
+                <span
+                  title="项目画风锚点"
+                  className="absolute right-1 top-1 z-[2] inline-flex h-[17px] w-[17px] items-center justify-center rounded bg-amber-400 text-zinc-950 shadow"
+                >
+                  <Compass size={10} aria-hidden="true" />
                 </span>
               )}
             </span>
@@ -575,6 +692,7 @@ function AssetImageGroup({
           assetId={assetId}
           group={section}
           baselineImageId={baselineImageId}
+          styleAnchorVisualId={styleAnchorVisualId}
           pendingPromptDrafts={pendingPromptDrafts}
           onOpen={onOpen}
           onAdd={onAdd}

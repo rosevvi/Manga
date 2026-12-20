@@ -20,8 +20,11 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /** 管理草稿、不可变发布版本和启停指针，所有变更都追加操作者审计。 */
 @Service
@@ -48,10 +51,10 @@ public class AgentProfileManagementService {
             AgentProfile builtIn = builtIns.require(key);
             AgentModelSelection selection = switch (key) {
                 case MANGA_DIRECTOR, SCRIPT_PARSER -> AgentModelSelection.USER_SELECTABLE;
-                case CHAPTER_ASSET_EXTRACTOR, PROMPT_DESIGNER -> AgentModelSelection.USER_DEFAULT;
+                case CHAPTER_ASSET_EXTRACTOR, PROMPT_DESIGNER, STAGING_DIRECTOR, ASSET_CONCEPT_DESIGNER -> AgentModelSelection.USER_DEFAULT;
                 default -> AgentModelSelection.INHERIT_PARENT;
             };
-            AgentBudgetLimits limits = key == AgentProfileKey.PROMPT_DESIGNER
+            AgentBudgetLimits limits = key.isSingleTurnDraft()
                     ? AgentProfileContracts.PROMPT_DESIGNER_BUDGET
                     : new AgentBudgetLimits(budgets.maxSteps(), budgets.maxDepth(), budgets.maxParallel(), budgets.maxRepairRounds(),
                             budgets.maxInvocations(), budgets.maxReservedTurns());
@@ -70,10 +73,13 @@ public class AgentProfileManagementService {
         }
     }
 
-    /** 管理员有界身份目录。 */
+    /** 管理员有界身份目录，单次批量回填当前生效或最新草稿的中文名称与能力摘要。 */
     @Transactional(readOnly = true)
     public List<AgentProfileApi.Summary> list() {
-        return profiles.profiles(AgentProfileContracts.CATALOG_LIMIT).stream().map(this::summary).toList();
+        List<AgentProfileRecord> rows = profiles.profiles(AgentProfileContracts.CATALOG_LIMIT);
+        Map<String, AgentProfileVersion> snapshots = profiles.latestVersions(AgentProfileContracts.CATALOG_LIMIT).stream()
+                .collect(Collectors.toMap(AgentProfileVersion::getProfileKey, Function.identity(), (left, right) -> left));
+        return rows.stream().map(row -> summary(row, snapshots.get(row.getProfileKey()))).toList();
     }
 
     /** 当前聚合指针和版本摘要，不批量返回历史 Prompt。 */
@@ -83,7 +89,11 @@ public class AgentProfileManagementService {
         var versions = profiles.versions(key, AgentProfileContracts.CATALOG_LIMIT).stream().map(version ->
                 new AgentProfileApi.VersionSummary(version.getVersionNo(), version.getStatus(), version.getDefinitionFingerprint(),
                         version.getPublishedAt(), version.getUpdatedBy())).toList();
-        return new AgentProfileApi.Detail(summary(record), versions);
+        Long summaryVersionNo = Objects.nonNull(record.getActiveVersion())
+                ? record.getActiveVersion()
+                : (record.getLastVersion() > 0 ? record.getLastVersion() : null);
+        AgentProfileVersion snapshot = Objects.isNull(summaryVersionNo) ? null : profiles.version(key, summaryVersionNo);
+        return new AgentProfileApi.Detail(summary(record, snapshot), versions);
     }
 
     /** 读取精确版本及 schema 校验后的内容。 */
@@ -177,7 +187,14 @@ public class AgentProfileManagementService {
         var names = java.util.EnumSet.copyOf(CapabilityName.directorCapabilities());
         names.addAll(CapabilityName.chapterAssetCapabilities());
         return capabilities.descriptors(names).stream().map(value ->
-                new AgentProfileApi.CapabilityOption(value.name(), value.description(), value.requiredPermission(), value.schemaSha256())).toList();
+                new AgentProfileApi.CapabilityOption(
+                        value.name(),
+                        value.description(),
+                        value.requiredPermission(),
+                        value.schemaSha256(),
+                        value.readOnly(),
+                        value.concurrencySafe(),
+                        value.implementationVersion())).toList();
     }
 
     /** 发布表单仅允许平台已经实现的对话模型协议。 */
@@ -249,10 +266,35 @@ public class AgentProfileManagementService {
         audit.setCreatedBy(actor); audit.setUpdatedBy(actor); profiles.append(audit);
     }
 
-    /** HTTP 元数据投影不泄露持久化实体。 */
-    private AgentProfileApi.Summary summary(AgentProfileRecord row) {
-        return new AgentProfileApi.Summary(row.getProfileKey(), row.getBuiltIn(), row.getEnabled(), row.getActiveVersion(),
-                row.getLastVersion(), row.getRevision(), row.getUpdatedAt(), row.getUpdatedBy());
+    /** HTTP 元数据投影不泄露 Prompt 或持久化实体，仅附带展示名称与能力摘要。 */
+    private AgentProfileApi.Summary summary(AgentProfileRecord row, AgentProfileVersion snapshot) {
+        AgentProfileDefinition definition = readSummaryDefinition(snapshot);
+        return new AgentProfileApi.Summary(
+                row.getProfileKey(),
+                Objects.isNull(definition) ? null : definition.displayName(),
+                Objects.isNull(definition) ? null : definition.role(),
+                Objects.isNull(definition) ? null : definition.description(),
+                Objects.isNull(definition) || Objects.isNull(definition.capabilities()) ? Set.of() : definition.capabilities(),
+                row.getBuiltIn(),
+                row.getEnabled(),
+                row.getActiveVersion(),
+                row.getLastVersion(),
+                row.getRevision(),
+                row.getUpdatedAt(),
+                row.getUpdatedBy());
+    }
+
+    private AgentProfileDefinition readSummaryDefinition(AgentProfileVersion snapshot) {
+        if (Objects.isNull(snapshot) || Objects.isNull(snapshot.getDefinitionJson())) {
+            return null;
+        }
+        try {
+            return codec.read(snapshot.getDefinitionJson());
+        } catch (RuntimeException exception) {
+            log.warn("Failed to read AgentProfile summary definition profileId={} version={}",
+                    snapshot.getProfileKey(), snapshot.getVersionNo(), exception);
+            return null;
+        }
     }
 
     /** 发布协议、资源数量或模型配置不合法时拒绝提交。 */

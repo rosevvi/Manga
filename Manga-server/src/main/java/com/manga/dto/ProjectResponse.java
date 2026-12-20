@@ -45,6 +45,19 @@ public record ProjectResponse(
         /** 封面即时预览地址，OSS 链接可能过期。 */
         String coverPreviewUrl,
         /** 画风参考图即时预览地址，OSS 链接可能过期。 */
-        String artStyleImagePreviewUrl
+        String artStyleImagePreviewUrl,
+        /** 项目级画风锚点图片项主键（未设置时为空）。 */
+        Long styleAnchorVisualId
 ) {
+    /** 兼容未携带项目画风锚点字段的旧构造调用。 */
+    public ProjectResponse(
+            Long id, String name, String description, String coverUrl, String genre, String aspectRatio,
+            ProjectVisibilityScope visibilityScope, ProjectStatus status, ProjectWorkflowStage workflowStage,
+            String artStyle, String artStyleName, String artStyleDescription, String artStyleImagePrompt,
+            String artStyleImageUrl, int shotCount, LocalDateTime createdAt, LocalDateTime updatedAt,
+            String coverPreviewUrl, String artStyleImagePreviewUrl) {
+        this(id, name, description, coverUrl, genre, aspectRatio, visibilityScope, status, workflowStage,
+                artStyle, artStyleName, artStyleDescription, artStyleImagePrompt, artStyleImageUrl,
+                shotCount, createdAt, updatedAt, coverPreviewUrl, artStyleImagePreviewUrl, null);
+    }
 }

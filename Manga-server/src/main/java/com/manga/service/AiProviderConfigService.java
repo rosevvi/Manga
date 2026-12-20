@@ -6,6 +6,7 @@ import com.manga.common.constant.AiSecretConstants;
 import com.manga.common.constant.AiProviderConstants;
 import com.manga.common.enums.AiProviderConfigResponseCode;
 import com.manga.common.enums.AiProviderType;
+import com.manga.integration.ai.MiniMaxEndpoint;
 import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProxyType;
 import com.manga.common.enums.ModelCallTimeout;
@@ -79,6 +80,7 @@ public class AiProviderConfigService {
     /** 查询可供前端展示的 AI 服务商元数据。 */
     public List<AiProviderOptionResponse> findProviderOptions() {
         return Arrays.stream(AiProviderType.values())
+                .filter(provider -> !provider.capabilities().isEmpty())
                 .map(provider -> new AiProviderOptionResponse(
                         provider, provider.label(), provider.defaultBaseUrl(),
                         provider.apiKeyRequired(), provider.capabilities(), provider.description()))
@@ -88,7 +90,8 @@ public class AiProviderConfigService {
     /** 查询当前用户的 AI 服务配置。 */
     public List<AiProviderConfigResponse> findAll() {
         long ownerUserId = SecurityUtils.requireCurrentUserId();
-        return configRepository.findAllOwnedBy(ownerUserId).stream().map(this::toResponse).toList();
+        return configRepository.findAllOwnedBy(ownerUserId).stream()
+                .filter(this::implemented).map(this::toResponse).toList();
     }
 
     /** 创建并加密保存 AI 服务配置。 */
@@ -100,6 +103,7 @@ public class AiProviderConfigService {
         requireUniqueName(ownerUserId, name, null);
         AiModelType modelType = modelType(request.providerType(), request.modelType());
         boolean firstConfig = configRepository.findAllOwnedBy(ownerUserId).stream()
+                .filter(this::implemented)
                 .noneMatch(item -> item.getModelType() == modelType);
         boolean defaultConfig = firstConfig || Boolean.TRUE.equals(request.defaultConfig());
         String apiKey = normalize(request.apiKey());
@@ -110,7 +114,7 @@ public class AiProviderConfigService {
                 .ownerUserId(ownerUserId)
                 .name(name)
                 .providerType(request.providerType())
-                .baseUrl(normalizeBaseUrl(request.baseUrl()))
+                .baseUrl(providerBaseUrl(request.providerType(), request.baseUrl()))
                 .defaultModel(normalize(request.defaultModel()))
                 .modelType(modelType)
                 .callTimeout(ModelCallTimeout.resolve(request.callTimeout()))
@@ -148,6 +152,7 @@ public class AiProviderConfigService {
         String name = request.name().trim();
         requireUniqueName(ownerUserId, name, configId);
         String newApiKey = normalize(request.apiKey());
+        requireGatewayKeyOnChange(current, request.providerType(), request.baseUrl(), newApiKey);
         if (changesAgnesProvider(current, request.providerType())
                 && newApiKey == null) {
             throw new BusinessException(AiProviderConfigResponseCode.AGNES_KEY_REQUIRED);
@@ -171,7 +176,7 @@ public class AiProviderConfigService {
                 .id(configId)
                 .name(name)
                 .providerType(request.providerType())
-                .baseUrl(normalizeBaseUrl(request.baseUrl()))
+                .baseUrl(providerBaseUrl(request.providerType(), request.baseUrl()))
                 .defaultModel(normalize(request.defaultModel()))
                 .modelType(modelType)
                 .callTimeout(ModelCallTimeout.resolve(request.callTimeout() == null ? current.getCallTimeout() : request.callTimeout()))
@@ -217,6 +222,7 @@ public class AiProviderConfigService {
         long ownerUserId = SecurityUtils.requireCurrentUserId();
         String actor = SecurityUtils.requireCurrentUsername();
         AiProviderConfig current = requireOwned(configId, ownerUserId);
+        modelType(current.getProviderType(), current.getModelType());
         configRepository.clearDefault(ownerUserId, current.getModelType(), actor);
         configRepository.setDefault(configId, ownerUserId, actor);
         log.info("Default AI provider config changed configId={} ownerUserId={}", configId, ownerUserId);
@@ -225,7 +231,7 @@ public class AiProviderConfigService {
 
     /** 为未来 AI 调用解析指定用户当前启用的默认配置。 */
     public Optional<ResolvedAiProviderConfig> resolveDefault(long ownerUserId) {
-        return configRepository.findDefaultOwnedBy(ownerUserId).map(config -> new ResolvedAiProviderConfig(
+        return configRepository.findDefaultOwnedBy(ownerUserId).filter(this::implemented).map(config -> new ResolvedAiProviderConfig(
                 config.getId(),
                 config.getProviderType(),
                 config.getBaseUrl(),
@@ -275,6 +281,7 @@ public class AiProviderConfigService {
         long ownerUserId = SecurityUtils.requireCurrentUserId();
         AiProviderConfig savedConfig = request.configId() == null ? null : requireOwned(request.configId(), ownerUserId);
         String apiKey = normalize(request.apiKey());
+        requireGatewayKeyOnChange(savedConfig, request.providerType(), request.baseUrl(), apiKey);
         if (savedConfig != null && changesAgnesProvider(savedConfig, request.providerType()) && apiKey == null) {
             throw new BusinessException(AiProviderConfigResponseCode.AGNES_KEY_REQUIRED);
         }
@@ -284,11 +291,12 @@ public class AiProviderConfigService {
                     : secretCipher.decrypt(savedConfig.getApiKeyCiphertext());
         }
         String proxyPassword = resolveDraftProxyPassword(request, savedConfig);
+        AiModelType modelType = modelType(request.providerType(), request.modelType());
         AiProviderConfig config = AiProviderConfig.builder()
                 .id(request.configId())
                 .providerType(request.providerType())
-                .modelType(request.modelType())
-                .baseUrl(normalizeBaseUrl(request.baseUrl()))
+                .modelType(modelType)
+                .baseUrl(providerBaseUrl(request.providerType(), request.baseUrl()))
                 .defaultModel(normalize(request.defaultModel()))
                 .proxyType(AiProxyType.normalize(request.proxyType()))
                 .proxyHost(normalize(request.proxyHost()))
@@ -303,7 +311,7 @@ public class AiProviderConfigService {
         long ownerUserId = SecurityUtils.requireCurrentUserId();
         AiProviderConfig savedConfig = request.configId() == null ? null : requireOwned(request.configId(), ownerUserId);
         AiProviderType provider = request.providerType();
-        String baseUrl = normalizeBaseUrl(request.baseUrl());
+        String baseUrl = providerBaseUrl(provider, request.baseUrl());
         URI serviceUri = URI.create(baseUrl);
         if (serviceUri.getRawUserInfo() != null || serviceUri.getRawQuery() != null || serviceUri.getRawFragment() != null) {
             throw new BusinessException(AiProviderConfigResponseCode.BASE_URL_INVALID);
@@ -322,7 +330,11 @@ public class AiProviderConfigService {
         String proxyPassword = resolveDraftProxyPassword(request, reuseProxyPassword ? savedConfig : null);
         AiProviderProxySettings proxy = proxyRuntimeSettings(proxyType, request.proxyHost(), request.proxyPort(),
                 request.proxyUsername(), proxyPassword);
-        return aiProviderHttpClient.listModels(provider, serviceUri, apiKey, proxy);
+        if (provider == AiProviderType.MINIMAX && !MiniMaxEndpoint.mediaModels(request.modelType()).isEmpty()) {
+            return MiniMaxEndpoint.mediaModels(request.modelType()).stream()
+                    .map(model -> new AiProviderModelOptionResponse(model, model)).toList();
+        }
+        return aiProviderHttpClient.listModels(provider, request.modelType(), serviceUri, apiKey, proxy);
     }
 
     /** 检测 AI 服务连接并生成安全结果摘要。 */
@@ -344,14 +356,12 @@ public class AiProviderConfigService {
                 String expectedModel = normalize(config.getDefaultModel());
                 try {
                     boolean modelExists = containsModel(response.getBody(), expectedModel);
-                    reachable = modelExists;
                     message = modelExists
                             ? AiProviderConstants.CONNECTION_TEST_MODEL_OK_TEMPLATE.formatted(statusCode)
                             : AiProviderConstants.CONNECTION_TEST_MODEL_NOT_FOUND_TEMPLATE.formatted(
                                     statusCode, expectedModel);
                 } catch (IOException exception) {
-                    reachable = false;
-                    message = upstreamResponseMessage(response, AiProviderConstants.CONNECTION_TEST_MODEL_LIST_UNREADABLE);
+                    message = AiProviderConstants.CONNECTION_TEST_MODEL_LIST_UNREADABLE;
                 }
             } else if (!reachable) {
                 message = upstreamResponseMessage(response, null);
@@ -383,6 +393,7 @@ public class AiProviderConfigService {
     /** 选择首个启用配置作为默认项。 */
     private void promoteFirstEnabled(long ownerUserId, AiModelType modelType, String actor, long excludedConfigId) {
         configRepository.findAllOwnedBy(ownerUserId).stream()
+                .filter(this::implemented)
                 .filter(config -> config.getId() != excludedConfigId && config.getModelType() == modelType)
                 .filter(config -> Boolean.TRUE.equals(config.getEnabled()))
                 .findFirst()
@@ -390,7 +401,14 @@ public class AiProviderConfigService {
     }
 
     /** 校验所选用途是供应商声明支持的能力。 */
+    private boolean implemented(AiProviderConfig config) {
+        return config.getProviderType().capabilities().contains(config.getModelType().name());
+    }
+
     private AiModelType modelType(AiProviderType provider, AiModelType requested) {
+        if (provider.capabilities().isEmpty()) {
+            throw new BusinessException(AiProviderConfigResponseCode.MODEL_TYPE_INVALID);
+        }
         AiModelType type = requested == null ? AiModelType.valueOf(provider.capabilities().getFirst()) : requested;
         if (!provider.capabilities().contains(type.name())) {
             throw new BusinessException(AiProviderConfigResponseCode.MODEL_TYPE_INVALID);
@@ -490,6 +508,18 @@ public class AiProviderConfigService {
                 normalizedProxyPassword);
     }
 
+    private boolean usesVersionedGateway(AiProviderType provider) {
+        return provider == AiProviderType.MINIMAX || provider == AiProviderType.VECTRON_MINIMAX;
+    }
+
+    private String providerBaseUrl(AiProviderType provider, String raw) {
+        String address = normalizeBaseUrl(raw);
+        if (usesVersionedGateway(provider) && !MiniMaxEndpoint.supports(address)) {
+            throw new BusinessException(AiProviderConfigResponseCode.MINIMAX_URL_INVALID);
+        }
+        return address;
+    }
+
     /** 规范并校验 AI 服务基础地址。 */
     private String normalizeBaseUrl(String baseUrl) {
         String normalized = baseUrl.trim().replaceAll("/+$", "");
@@ -522,6 +552,14 @@ public class AiProviderConfigService {
                 config.getRemark(), config.getCreatedAt(), config.getUpdatedAt());
     }
 
+    private void requireGatewayKeyOnChange(AiProviderConfig saved, AiProviderType provider, String address, String key) {
+        if (saved == null || key != null) return;
+        if ((usesVersionedGateway(saved.getProviderType()) || usesVersionedGateway(provider))
+                && (saved.getProviderType() != provider || !saved.getBaseUrl().equals(normalizeBaseUrl(address)))) {
+            throw new BusinessException(AiProviderConfigResponseCode.MODEL_LIST_KEY_REQUIRED);
+        }
+    }
+
     /** 切换到或离开 Agnes 必须显式提交当前供应商的凭据。 */
     private boolean changesAgnesProvider(AiProviderConfig current, AiProviderType requested) {
         return current.getProviderType() != requested
@@ -535,7 +573,8 @@ public class AiProviderConfigService {
             return false;
         }
         return switch (config.getProviderType()) {
-            case CUSTOM, COMFYUI, NEWAPI -> false;
+            case VECTRON_MINIMAX, CUSTOM, COMFYUI, NEWAPI -> false;
+            case MINIMAX -> config.getModelType() == AiModelType.TEXT;
             default -> true;
         };
     }

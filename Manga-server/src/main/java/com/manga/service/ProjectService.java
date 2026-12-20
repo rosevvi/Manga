@@ -178,7 +178,8 @@ public class ProjectService {
                 project.getShotCount() == null ? 0 : project.getShotCount(),
                 project.getCreatedAt(), project.getUpdatedAt(),
                 mediaStorageService.previewUserImage(project.getCoverUrl(), project.getOwnerUserId()),
-                mediaStorageService.previewUserImage(project.getArtStyleImageUrl(), project.getOwnerUserId()));
+                mediaStorageService.previewUserImage(project.getArtStyleImageUrl(), project.getOwnerUserId()),
+                project.getStyleAnchorVisualId());
     }
 
     /** 将项目成员转换为响应对象。 */

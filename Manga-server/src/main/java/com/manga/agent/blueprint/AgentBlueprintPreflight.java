@@ -50,7 +50,7 @@ public class AgentBlueprintPreflight {
                 AgentProfilePolicySupport.requireModel(blueprint.executionPolicy().model(), blueprint.model());
                 matches = matches && (!blueprint.executionPolicy().sandbox() || blueprint.permissionPolicy() == AgentPermissionPolicy.READ_ONLY);
             }
-            if (blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER) {
+            if (blueprint.profileKey().isSingleTurnDraft()) {
                 matches = matches && blueprint.maxTurns() == AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS;
             }
             if (!matches) {
@@ -66,7 +66,7 @@ public class AgentBlueprintPreflight {
 
     /** 固定角色仅定义安全上限，精确工具清单仍以快照 manifest 为准。 */
     private Set<CapabilityName> allowedCapabilities(AgentBlueprint blueprint) {
-        if (blueprint.profileKey() == AgentProfileKey.PROMPT_DESIGNER) return Set.of();
+        if (blueprint.profileKey().isSingleTurnDraft()) return Set.of();
         if (Objects.nonNull(blueprint.executionPolicy()) && blueprint.executionPolicy().sandbox()) {
             return CapabilityName.phaseTwoReadOnlyCapabilities();
         }

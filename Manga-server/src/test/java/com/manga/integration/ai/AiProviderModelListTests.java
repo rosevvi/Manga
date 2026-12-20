@@ -78,6 +78,66 @@ class AiProviderModelListTests {
         server.stop(0);
     }
 
+    @Test
+    void optionsOnlyExposeImplementedCapabilities() {
+        var service = new AiProviderConfigService(configs, cipher, new ObjectMapper(), null);
+        var options = service.findProviderOptions();
+        assertThat(options).noneMatch(option -> option.capabilities().isEmpty());
+        assertThat(options).extracting(option -> option.providerType())
+                .doesNotContain(AiProviderType.ANTHROPIC, AiProviderType.GEMINI, AiProviderType.OLLAMA,
+                        AiProviderType.KLING, AiProviderType.JIMENG, AiProviderType.COMFYUI);
+        assertThat(options).filteredOn(option -> option.capabilities().contains("VIDEO"))
+                .extracting(option -> option.label()).containsExactlyInAnyOrder("MiniMax", "Agnes AI", "vectronMiniMax");
+    }
+
+    @Test
+    void vectronProbeUsesTaskListWithoutCreatingVideo() throws Exception {
+        String path = "/custom/v2/query/video_generation";
+        server.createContext(path, exchange -> {
+            requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+            respond(exchange, 200, "{\"tasks\":[]}");
+        });
+        mvc.perform(post("/api/v1/ai-provider-configs/test-connection").contentType(MediaType.APPLICATION_JSON).content("""
+                {"providerType":"VECTRON_MINIMAX","baseUrl":"%s/custom/v2","modelType":"VIDEO",
+                 "defaultModel":"private/MyVideo","apiKey":"%s"}
+                """.formatted(upstream, FIXTURE_KEY)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.reachable").value(true));
+        assertThat(requests).containsExactly("GET " + path);
+    }
+
+    @Test
+    void miniMaxUsesPrivateGatewayPrefixForCatalogAndProbe() throws Exception {
+        String path = "/private/minimax/v1/models";
+        server.createContext(path, exchange -> {
+            requests.add(exchange.getRequestURI().getPath());
+            respond(exchange, 200, """
+                    {"data":[{"id":"MiniMax-M3"}]}
+                    """);
+        });
+        String payload = """
+                {"providerType":"MINIMAX","baseUrl":"%s/private/minimax/v1/","modelType":"TEXT",
+                 "defaultModel":"private/MyText","apiKey":"%s"}
+                """.formatted(upstream, FIXTURE_KEY);
+        mvc.perform(post(MODEL_LIST_PATH).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value("MiniMax-M3"));
+        mvc.perform(post("/api/v1/ai-provider-configs/test-connection").contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.reachable").value(true));
+        assertThat(requests).containsExactly(path, path);
+    }
+
+    @Test
+    void miniMaxCatalogSeparatesImageAndVideoWithoutSubmittingPaidJobs() throws Exception {
+        for (String type : List.of("IMAGE", "VIDEO")) {
+            mvc.perform(post(MODEL_LIST_PATH).contentType(MediaType.APPLICATION_JSON).content("""
+                    {"providerType":"MINIMAX","baseUrl":"https://api.minimax.cn/v1","modelType":"%s"}
+                    """.formatted(type)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[0].id").value("IMAGE".equals(type) ? "MiniMax-H3-Image" : "MiniMax-H3"))
+                    .andExpect(jsonPath("$.data.length()").value("IMAGE".equals(type) ? 1 : 4));
+        }
+        verifyNoInteractions(configs, cipher);
+    }
+
     /** 新配置可直接读取目录，并保留网关路径、模型顺序和模型编码。 */
     @Test
     void listsCompatibleDraftWithoutSaving() throws Exception {
@@ -223,7 +283,7 @@ class AiProviderModelListTests {
                 {"providerType":"AGNES","modelType":"IMAGE","baseUrl":"%s","defaultModel":"missing-model","apiKey":"%s"}
                 """.formatted(customBaseUrl, FIXTURE_KEY)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.reachable").value(false))
+                .andExpect(jsonPath("$.data.reachable").value(true))
                 .andExpect(jsonPath("$.data.httpStatus").value(200));
 
         String authorization = AiProviderConstants.BEARER_PREFIX + FIXTURE_KEY;

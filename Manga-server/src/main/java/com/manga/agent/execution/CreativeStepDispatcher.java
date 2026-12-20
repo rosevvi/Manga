@@ -79,9 +79,9 @@ public class CreativeStepDispatcher {
         selectExecutor(operationType).execute(() -> dispatch(stepId, scheduleVersion));
     }
 
-    /** 按业务操作类型选择执行池：提示词草稿进入独立隔离池，其余创作步骤进入主创作池。 */
+    /** 按业务操作类型选择执行池：提示词草稿与视觉演出设计进入独立隔离池，其余创作步骤进入主创作池。 */
     private Executor selectExecutor(CreativeOperationType operationType) {
-        return operationType == CreativeOperationType.GENERATE_PROMPT_DRAFT
+        return operationType != null && operationType.isFieldDraft()
                 ? promptDraftTaskExecutor
                 : taskExecutor;
     }

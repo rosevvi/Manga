@@ -26,11 +26,14 @@ import java.util.List;
 @Component
 public class StartPromptDraftCapability implements MangaAgentCapability {
 
-    /** 工具契约的首版及支持表单补充要求的版本。 */
+    /** 工具契约的首版、次版及支持视觉演出方案（SHOT_STAGING）的当前版本。 */
     private static final long INITIAL_VERSION = 1;
-    private static final long CURRENT_VERSION = 2;
+    private static final long SECOND_VERSION = 2;
+    private static final long CURRENT_VERSION = 3;
     private static final List<Field> LEGACY_FIELDS = List.of(Field.IMAGE_PROMPT, Field.IMAGE_NEGATIVE_PROMPT,
             Field.SHOT_CONTENT, Field.SHOT_DIALOGUE, Field.SHOT_SOUND_EFFECT, Field.VIDEO_PROMPT);
+    private static final List<Field> V2_FIELDS = List.of(Field.IMAGE_PROMPT, Field.IMAGE_NEGATIVE_PROMPT,
+            Field.SHOT_IMAGE_PROMPT, Field.SHOT_CONTENT, Field.SHOT_DIALOGUE, Field.SHOT_SOUND_EFFECT, Field.VIDEO_PROMPT);
     private static final String LEGACY_DESCRIPTION =
             "对当前项目中已保存的镜头或资产图片项生成单字段文本草稿。IMAGE_PROMPT 或 IMAGE_NEGATIVE_PROMPT 需要 assetId 和 visualId，"
                     + "镜头字段需要 shotId。chapterId 可选。使用 get_project_task 读取草稿。此工具只生成文本。";
@@ -48,8 +51,12 @@ public class StartPromptDraftCapability implements MangaAgentCapability {
     /** 工具摘要动作文案。 */
     private static final String SUMMARY_ACTION = "生成提示词草稿";
 
-    /** 工具能力说明，指导主助手在资产设图、镜头生图与视频生成前优先复用提示词设计师。 */
+    /** 工具能力说明，指导主助手在资产设图、镜头演出深化、镜头生图与视频生成前优先复用专用设计师。 */
     private static final String DESCRIPTION =
+            "调用平台专用提示词设计师或视觉演出导演（field=SHOT_STAGING 时自动路由至视觉演出导演，补全主体表演、空间设计、层次景致、分秒节拍与参考图建议），结合项目画风预设、世界观、章节原文与基准图锚点生成专业单字段草稿（IMAGE_PROMPT、IMAGE_NEGATIVE_PROMPT、SHOT_IMAGE_PROMPT、VIDEO_PROMPT 默认返回纯英文；角色/道具基础设定图自动强制纯白无影底与正交规范）。"
+                    + "资产图片字段需传 assetId，以及 visualId（已有图片项）或 visualKind（新建设定图时必传，无需先保存）；镜头字段需传 shotId；"
+                    + "可通过 userInstruction 传入用户对话里的补充要求。工具会优先同步等待并直接返回 value，若未终态再使用 get_project_task 读取。此工具只生成文本，不直接落库。";
+    private static final String V2_DESCRIPTION =
             "调用平台专用提示词设计师，结合项目画风预设、世界观、章节原文与基准图锚点生成专业单字段提示词（IMAGE_PROMPT、IMAGE_NEGATIVE_PROMPT、SHOT_IMAGE_PROMPT、VIDEO_PROMPT 默认返回纯英文；角色/道具基础设定图自动强制纯白无影底与正交规范）。"
                     + "资产图片字段需传 assetId，以及 visualId（已有图片项）或 visualKind（新建设定图时必传，无需先保存）；镜头字段需传 shotId；"
                     + "可通过 userInstruction 传入用户对话里的补充要求。工具会优先同步等待并直接返回 value，若未终态再使用 get_project_task 读取。此工具只生成文本，不直接落库。";
@@ -71,8 +78,11 @@ public class StartPromptDraftCapability implements MangaAgentCapability {
         this.codec = codec;
         this.mapper = mapper;
         this.descriptor = draftDescriptor(DESCRIPTION, CURRENT_VERSION);
-        this.legacyVersions = List.of(new VersionedAgentCapability(
-                draftDescriptor(LEGACY_DESCRIPTION, INITIAL_VERSION), this::executeInitialVersion));
+        this.legacyVersions = List.of(
+                new VersionedAgentCapability(
+                        draftDescriptor(LEGACY_DESCRIPTION, INITIAL_VERSION), this::executeInitialVersion),
+                new VersionedAgentCapability(
+                        draftDescriptor(V2_DESCRIPTION, SECOND_VERSION), this::executeSecondVersion));
     }
 
     /** 计算草稿工具的 Schema 指纹并保留提案权限门。 */
@@ -126,6 +136,16 @@ public class StartPromptDraftCapability implements MangaAgentCapability {
         PromptDraftService.Result accepted = tasks.startPromptDraft(
                 input.field(), input.chapterId(), input.assetId(), input.visualId(), input.shotId(), context);
         return toCapabilityResult(accepted, SUMMARY_ACCEPTED);
+    }
+
+    /** 次版工具兼容不含 SHOT_STAGING 的历史冻结规格。 */
+    private CapabilityResult executeSecondVersion(CapabilityCommand command, AgentRuntimeContext context) {
+        Input input = codec.validateForTool(command.input(), Input.class);
+        if (!V2_FIELDS.contains(input.field())) {
+            throw new ToolInputValidationException(List.of(
+                    new ToolInputValidationException.FieldIssue("field", LEGACY_FIELD_UNSUPPORTED)));
+        }
+        return execute(command, context);
     }
 
     /** 发布供助手和任务中心消费的统一结果。 */

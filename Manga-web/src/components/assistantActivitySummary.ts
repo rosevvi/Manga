@@ -200,4 +200,6 @@ export function isRetryableCreativeRun(
   if (!run?.status) return false
   if (run.status !== 'FAILED' && run.status !== 'CANCELLED') return false
   return run.operationType !== CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT
+    && run.operationType !== CREATIVE_OPERATION.GENERATE_SHOT_STAGING
+    && run.operationType !== CREATIVE_OPERATION.ENHANCE_ASSET_CONCEPT
 }

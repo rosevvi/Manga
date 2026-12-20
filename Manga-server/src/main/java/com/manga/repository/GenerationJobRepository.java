@@ -49,6 +49,22 @@ public class GenerationJobRepository {
     }
     /** 返回待处理 ID，不读取媒体。 */
     public List<String> due(LocalDateTime now, int limit) { return mapper.findDue(now, limit); }
+    /** 将同供应商下因并发限流延后的待提交作业提前为立即可执行，并返回需调度的作业标识列表。 */
+    public List<String> wakeDeferredPending(
+            GenerationProviderKey provider,
+            LocalDateTime now,
+            int limit,
+            String actor) {
+        if (provider == null || limit <= 0) {
+            return List.of();
+        }
+        List<String> deferred = mapper.findDeferredPendingIds(provider, now, limit);
+        if (deferred.isEmpty()) {
+            return List.of();
+        }
+        mapper.markPendingDueNow(deferred, now, actor);
+        return deferred;
+    }
     /** 在 Run 锁内查询未终止作业。 */
     public List<String> byRun(String runId) { return mapper.findByRun(runId); }
     /** 查询权限范围内有界历史。 */

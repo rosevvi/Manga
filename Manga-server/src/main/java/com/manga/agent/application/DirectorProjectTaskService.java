@@ -212,7 +212,7 @@ public class DirectorProjectTaskService {
         String summary = null;
         if (run.getStatus() == CreativeRunStatus.COMPLETED && (run.getOperationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS
                 || run.getOperationType() == CreativeOperationType.PARSE_SCRIPT
-                || run.getOperationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT)) {
+                || run.getOperationType().isFieldDraft())) {
             summary = steps.findByRunId(run.getRunId()).stream().filter(step -> step.getParentStepId() == null).findFirst()
                     .map(step -> completedSummary(run.getOperationType(), step)).orElse(null);
         }

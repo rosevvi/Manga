@@ -134,7 +134,7 @@ export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigP
     providerType: form.providerType,
     modelType: form.modelType,
     callTimeout: form.callTimeout,
-    webSearchMode: form.modelType === 'TEXT' ? form.webSearchMode : DEFAULT_MODEL_WEB_SEARCH_MODE,
+    webSearchMode: form.modelType === 'TEXT' && form.providerType !== 'MINIMAX' ? form.webSearchMode : DEFAULT_MODEL_WEB_SEARCH_MODE,
     baseUrl: form.baseUrl,
     defaultModel: form.defaultModel,
     apiKey: form.apiKey,

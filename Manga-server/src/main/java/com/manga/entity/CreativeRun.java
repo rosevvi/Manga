@@ -39,6 +39,8 @@ public class CreativeRun {
     private String requestFingerprint;
     /** 可选的所属会话标识，手动触发时为空。 */
     private String conversationId;
+    /** 可选的父运行标识；非空时表示挂在父任务下的子任务（如章节提取自动触发的美术概念深化）。 */
+    private String parentRunId;
     /** 发起运行的用户主键。 */
     private Long userId;
     /** 运行所属项目主键。 */
@@ -67,6 +69,8 @@ public class CreativeRun {
     private CreativeResourceType targetType;
     /** 可选的直接目标资源主键。 */
     private Long targetId;
+    /** 可选的可读目标名称（如资产名、镜头标题），供任务列表与子任务面板直接展示。 */
+    private String targetLabel;
     /** 当前运行状态。 */
     private CreativeRunStatus status;
     /** 仅活跃会话 Run 使用的并发唯一键。 */

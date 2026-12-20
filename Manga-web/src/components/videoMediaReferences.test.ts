@@ -5,7 +5,6 @@ import {
   EMPTY_VIDEO_MEDIA_SELECTION,
   formatMediaLabel,
   isValidExternalMediaUrl,
-  maxVideoReferenceImages,
   validateVideoMediaSelection,
   videoModeLabel,
 } from './videoMediaReferences'
@@ -23,33 +22,35 @@ const sampleAudio = (n: number) => ({
 })
 
 describe('videoMediaReferences', () => {
-  it('applies Flash 5-image cap and Standard 8-image cap', () => {
-    expect(maxVideoReferenceImages('agnes-video-2.5-flash')).toBe(5)
-    expect(maxVideoReferenceImages('agnes-video-2.5')).toBe(8)
-    expect(maxVideoReferenceImages(null)).toBe(8)
+  it('使用配置返回的参考图上限', () => {
+    const selection = { ...EMPTY_VIDEO_MEDIA_SELECTION, mode: VIDEO_GENERATION_MODE.REFERENCE,
+      referenceImages: Array.from({ length: 9 }, (_, index) => sampleImg(index)),
+    }
+    expect(validateVideoMediaSelection(selection, 9)).toBeNull()
+    expect(validateVideoMediaSelection(selection, 8)).toContain('最多支持 8 张')
   })
 
   it('validates mode requirements cleanly', () => {
-    expect(validateVideoMediaSelection(EMPTY_VIDEO_MEDIA_SELECTION, 'agnes-video-2.5-flash')).toBeNull()
+    expect(validateVideoMediaSelection(EMPTY_VIDEO_MEDIA_SELECTION, 5)).toBeNull()
 
     expect(
       validateVideoMediaSelection(
         { ...EMPTY_VIDEO_MEDIA_SELECTION, mode: VIDEO_GENERATION_MODE.KEYFRAME },
-        'agnes-video-2.5-flash',
+        5,
       ),
     ).toContain('至少选择首帧图或尾帧图')
 
     expect(
       validateVideoMediaSelection(
         { ...EMPTY_VIDEO_MEDIA_SELECTION, mode: VIDEO_GENERATION_MODE.KEYFRAME, lastFrame: sampleImg(1) },
-        'agnes-video-2.5-flash',
+        5,
       ),
     ).toBeNull()
 
     expect(
       validateVideoMediaSelection(
         { ...EMPTY_VIDEO_MEDIA_SELECTION, mode: VIDEO_GENERATION_MODE.REFERENCE },
-        'agnes-video-2.5-flash',
+        5,
       ),
     ).toContain('至少添加 1 张参考图或 1 段参考音频')
 
@@ -60,7 +61,7 @@ describe('videoMediaReferences', () => {
           mode: VIDEO_GENERATION_MODE.REFERENCE,
           referenceImages: [1, 2, 3, 4, 5, 6].map(sampleImg),
         },
-        'agnes-video-2.5-flash',
+        5,
       ),
     ).toContain('最多支持 5 张')
 
@@ -71,7 +72,7 @@ describe('videoMediaReferences', () => {
           mode: VIDEO_GENERATION_MODE.REFERENCE,
           referenceImages: [1, 2, 3, 4, 5, 6].map(sampleImg),
         },
-        'agnes-video-2.5',
+        8,
       ),
     ).toBeNull()
 
@@ -82,7 +83,7 @@ describe('videoMediaReferences', () => {
           mode: VIDEO_GENERATION_MODE.REFERENCE,
           referenceAudios: [1, 2, 3, 4].map(sampleAudio),
         },
-        'agnes-video-2.5',
+        8,
       ),
     ).toContain('最多支持 3 段')
   })

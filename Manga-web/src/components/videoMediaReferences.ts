@@ -29,18 +29,10 @@ export const EMPTY_VIDEO_MEDIA_SELECTION: VideoMediaSelection = {
   referenceAudios: [],
 }
 
-/** 按模型计算允许的普通参考图上限（Flash 上限 5 张，标准上限 8 张）。 */
-export function maxVideoReferenceImages(model?: string | null): number {
-  if (model && model.toLowerCase().includes('flash')) {
-    return VIDEO_MEDIA_LIMITS.flashMaxImages
-  }
-  return VIDEO_MEDIA_LIMITS.standardMaxImages
-}
-
 /** 校验当前视频模式的参考素材是否满足互斥与必填规则，合法返回 null。 */
 export function validateVideoMediaSelection(
   selection: VideoMediaSelection,
-  model?: string | null,
+  maxImages: number = VIDEO_MEDIA_LIMITS.standardMaxImages,
 ): string | null {
   if (selection.mode === VIDEO_GENERATION_MODE.KEYFRAME) {
     if (!selection.firstFrame && !selection.lastFrame) {
@@ -52,7 +44,6 @@ export function validateVideoMediaSelection(
     if (selection.referenceImages.length === 0 && selection.referenceAudios.length === 0) {
       return '参考素材模式请至少添加 1 张参考图或 1 段参考音频。'
     }
-    const maxImages = maxVideoReferenceImages(model)
     if (selection.referenceImages.length > maxImages) {
       return `当前模型最多支持 ${maxImages} 张参考图，请先移除多余图片。`
     }

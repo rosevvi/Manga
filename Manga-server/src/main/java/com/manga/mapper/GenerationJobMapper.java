@@ -18,6 +18,12 @@ public interface GenerationJobMapper extends BaseMapper<GenerationJob> {
             @Param("epoch") long epoch, @Param("now") LocalDateTime now);
     /** 有界查找无有效 worker 的到期作业。 */
     List<String> findDue(@Param("now") LocalDateTime now, @Param("limit") int limit);
+    /** 查找同供应商下因并发满额被延后、且尚未取消的待提交作业标识。 */
+    List<String> findDeferredPendingIds(@Param("provider") GenerationProviderKey provider,
+            @Param("now") LocalDateTime now, @Param("limit") int limit);
+    /** 将因并发延后的待提交作业的下次执行时间提前到当前时刻，便于立即重新竞争槽位。 */
+    int markPendingDueNow(@Param("jobIds") List<String> jobIds,
+            @Param("now") LocalDateTime now, @Param("actor") String actor);
     /** 不读取大媒体和配置快照的列表。 */
     List<GenerationJob> findVisible(@Param("userId") long userId, @Param("projectId") long projectId,
             @Param("runId") String runId, @Param("conversationId") String conversationId,

@@ -6,6 +6,8 @@ import com.manga.common.exception.BusinessException;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.AiProviderConfig;
 import com.manga.integration.ai.AgnesEndpoint;
+import com.manga.integration.ai.ApiMartEndpoint;
+import com.manga.integration.ai.MiniMaxEndpoint;
 import com.manga.service.AiProviderConfigService;
 import com.manga.repository.AiProviderConfigRepository;
 import lombok.RequiredArgsConstructor;
@@ -58,15 +60,19 @@ public class ImageGenerationConfigService {
                 input.width(), input.height(), snapshot);
     }
 
-    /** 官方 OpenAI 编辑端点与 Agnes 网关均支持接收参考图，其余兼容网关继续按文生图能力运行。 */
+    /** 官方 OpenAI 编辑端点、MiniMax 和 Agnes 网关均支持接收参考图，其余兼容网关继续按文生图能力运行。 */
     public boolean supportsReferences(GenerationProviderKey provider, GenerationConfigSnapshot snapshot) {
         return snapshot != null && supportsReferences(provider, snapshot.baseUrl());
     }
 
     private boolean supportsReferences(GenerationProviderKey provider, String address) {
         if (address == null) return false;
+        if (provider == GenerationProviderKey.MINIMAX) return MiniMaxEndpoint.supports(address);
         if (provider == GenerationProviderKey.AGNES) {
             return AgnesEndpoint.supports(address);
+        }
+        if (provider == GenerationProviderKey.APIMART) {
+            return ApiMartEndpoint.supports(address);
         }
         if (provider != GenerationProviderKey.OPENAI) return false;
         URI endpoint = URI.create(address);
@@ -87,11 +93,17 @@ public class ImageGenerationConfigService {
 
     /** 配置列表和作业执行使用相同的供应商识别规则。 */
     private GenerationProviderKey route(AiProviderType type, String model, String address) {
-        if (type == AiProviderType.AGNES && AgnesEndpoint.supports(address)
-                && Objects.nonNull(model) && !model.isBlank()) {
+        if (model == null || model.isBlank()) return null;
+        if (type == AiProviderType.MINIMAX && MiniMaxEndpoint.supports(address)) {
+            return GenerationProviderKey.MINIMAX;
+        }
+        if (type == AiProviderType.AGNES && AgnesEndpoint.supports(address)) {
             return GenerationProviderKey.AGNES;
         }
-        if (Objects.isNull(type) || !COMPATIBLE_TYPES.contains(type) || !GenerationConstants.OPENAI_MODEL.equals(model)
+        if (type == AiProviderType.APIMART && ApiMartEndpoint.supports(address)) {
+            return GenerationProviderKey.APIMART;
+        }
+        if (Objects.isNull(type) || !COMPATIBLE_TYPES.contains(type)
                 || Objects.isNull(address)) return null;
         try {
             URI endpoint = URI.create(address);

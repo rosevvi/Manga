@@ -31,7 +31,6 @@ import { cn } from '@/lib/utils'
 import {
   formatMediaLabel,
   isValidExternalMediaUrl,
-  maxVideoReferenceImages,
   type VideoMediaItem,
   type VideoMediaSelection,
 } from './videoMediaReferences'
@@ -41,7 +40,8 @@ interface VideoMediaReferencesFieldProps {
   projectId: number | string
   chapterId?: number | string | null
   selectedShot?: any
-  model?: string | null
+  maxImages: number
+  vectron: boolean
   value: VideoMediaSelection
   disabled?: boolean
   onChange: (next: VideoMediaSelection) => void
@@ -88,7 +88,8 @@ export default function VideoMediaReferencesField({
   projectId,
   chapterId,
   selectedShot,
-  model,
+  maxImages,
+  vectron,
   value,
   disabled = false,
   onChange,
@@ -107,7 +108,6 @@ export default function VideoMediaReferencesField({
   const refImagesInputRef = useRef<HTMLInputElement>(null)
   const refAudiosInputRef = useRef<HTMLInputElement>(null)
 
-  const maxImages = maxVideoReferenceImages(model)
   const maxAudios = VIDEO_MEDIA_LIMITS.maxAudios
 
   const shotImageItem = useMemo<VideoMediaItem | null>(() => {
@@ -437,7 +437,7 @@ export default function VideoMediaReferencesField({
           <input
             ref={firstInputRef}
             type="file"
-            accept={IMAGE_ACCEPT}
+            accept={vectron ? 'image/jpeg,image/png' : IMAGE_ACCEPT}
             className="hidden"
             onChange={(event) => {
               void handleImageUpload(event.target.files, 'first')
@@ -447,7 +447,7 @@ export default function VideoMediaReferencesField({
           <input
             ref={lastInputRef}
             type="file"
-            accept={IMAGE_ACCEPT}
+            accept={vectron ? 'image/jpeg,image/png' : IMAGE_ACCEPT}
             className="hidden"
             onChange={(event) => {
               void handleImageUpload(event.target.files, 'last')
@@ -538,7 +538,7 @@ export default function VideoMediaReferencesField({
                     <Upload size={10} />
                     <span>上传</span>
                   </button>
-                  <button
+                  {!vectron && <button
                     type="button"
                     disabled={disabled || busyUploading}
                     onClick={() => {
@@ -554,13 +554,13 @@ export default function VideoMediaReferencesField({
                   >
                     <Link2 size={10} />
                     <span>链接</span>
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))}
           </div>
 
-          {(urlInputTarget === 'first' || urlInputTarget === 'last') && (
+          {!vectron && (urlInputTarget === 'first' || urlInputTarget === 'last') && (
             <div className="flex items-center gap-1.5 pt-1">
               <Input
                 type="url"
@@ -602,7 +602,7 @@ export default function VideoMediaReferencesField({
               ref={refImagesInputRef}
               type="file"
               multiple
-              accept={IMAGE_ACCEPT}
+              accept={vectron ? 'image/jpeg,image/png' : IMAGE_ACCEPT}
               className="hidden"
               onChange={(event) => {
                 void handleImageUpload(event.target.files, 'reference')
@@ -649,7 +649,7 @@ export default function VideoMediaReferencesField({
                   : <Upload size={11} />}
                 <span>上传图片</span>
               </button>
-              <button
+              {!vectron && <button
                 type="button"
                 disabled={disabled || busyUploading || value.referenceImages.length >= maxImages}
                 onClick={() => {
@@ -665,10 +665,10 @@ export default function VideoMediaReferencesField({
               >
                 <Link2 size={11} />
                 <span>图片链接</span>
-              </button>
+              </button>}
             </div>
 
-            {urlInputTarget === 'referenceImage' && (
+            {!vectron && urlInputTarget === 'referenceImage' && (
               <div className="flex items-center gap-1.5">
                 <Input
                   type="url"
@@ -764,7 +764,7 @@ export default function VideoMediaReferencesField({
               ref={refAudiosInputRef}
               type="file"
               multiple
-              accept={AUDIO_ACCEPT}
+              accept={vectron ? '.mp3,.wav' : AUDIO_ACCEPT}
               className="hidden"
               onChange={(event) => {
                 void handleAudioUpload(event.target.files)
@@ -784,7 +784,7 @@ export default function VideoMediaReferencesField({
                   : <Upload size={11} />}
                 <span>上传音频</span>
               </button>
-              <button
+              {!vectron && <button
                 type="button"
                 disabled={disabled || busyUploading || value.referenceAudios.length >= maxAudios}
                 onClick={() => {
@@ -800,10 +800,10 @@ export default function VideoMediaReferencesField({
               >
                 <Link2 size={11} />
                 <span>音频链接</span>
-              </button>
+              </button>}
             </div>
 
-            {urlInputTarget === 'referenceAudio' && (
+            {!vectron && urlInputTarget === 'referenceAudio' && (
               <div className="flex items-center gap-1.5">
                 <Input
                   type="url"
@@ -860,7 +860,7 @@ export default function VideoMediaReferencesField({
             )}
 
             <p className="text-[10px] text-zinc-500">
-              支持 MP3/WAV/M4A/AAC/OGG（≤15MB），提示词中可输入 <code className="text-zinc-300">@Audio1</code> / <code className="text-zinc-300">@音频1</code>，提交时自动编译为 <code className="text-zinc-300">{'<Audio 1>'}</code>。
+              支持 {vectron ? 'MP3/WAV' : 'MP3/WAV/M4A/AAC/OGG'}（≤15MB），提示词中可输入 <code className="text-zinc-300">@Audio1</code> / <code className="text-zinc-300">@音频1</code>，提交时自动编译为 <code className="text-zinc-300">{'<Audio 1>'}</code>。
             </p>
           </div>
         </div>

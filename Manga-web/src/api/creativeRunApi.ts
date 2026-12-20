@@ -74,6 +74,15 @@ export function getCreativeRun(accessToken: string, runId: string) {
   return authorizedRequest(accessToken, `${CREATIVE_RUN_ENDPOINT}/${encodeURIComponent(runId)}`)
 }
 
+/** 查询挂在当前用户指定父任务下的全部子任务（如章节资产提取触发的美术概念深化子任务）。 */
+export function listChildCreativeRuns(accessToken: string, runId: string, signal?: AbortSignal) {
+  return authorizedRequest(
+    accessToken,
+    `${CREATIVE_RUN_ENDPOINT}/${encodeURIComponent(runId)}/children`,
+    { signal },
+  )
+}
+
 /** 按持久化事件序号读取安全时间线。 */
 export function getCreativeRunTimeline(accessToken: string, runId: string, afterSequence = 0, limit = 2000) {
   return authorizedRequest(

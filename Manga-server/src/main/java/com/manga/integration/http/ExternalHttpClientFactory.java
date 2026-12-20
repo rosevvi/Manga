@@ -75,6 +75,14 @@ public class ExternalHttpClientFactory {
                 .build();
     }
 
+    /** 视频等超大媒体下载使用流式传输、独立超时和禁止重定向的客户端，由调用方按块落盘并校验总字节上限。 */
+    public WebClient createStreamingWebClient(String baseUrl, ExternalProxySettings proxySettings, Duration timeout) {
+        return WebClient.builder().baseUrl(normalizeBaseUrl(baseUrl))
+                .clientConnector(new ReactorClientHttpConnector(createReactorClient(proxySettings)
+                        .responseTimeout(timeout).followRedirect(false).disableRetry(true)))
+                .build();
+    }
+
     /** 创建同步服务接口代理。 */
     private <T> T createRestServiceInternal(Class<T> serviceType, String baseUrl, ExternalProxySettings proxySettings) {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(createJdkClient(proxySettings));

@@ -52,6 +52,8 @@ public class CreativeDispatchPoolConfiguration {
         executor.setCorePoolSize(corePoolSize);
         executor.setMaxPoolSize(maxPoolSize);
         executor.setQueueCapacity(queueCapacity);
+        executor.setKeepAliveSeconds(Math.toIntExact(properties.keepAlive().toSeconds()));
+        executor.setAllowCoreThreadTimeOut(true);
         executor.setTaskDecorator(decorator);
         executor.setThreadNamePrefix(threadNamePrefix);
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());

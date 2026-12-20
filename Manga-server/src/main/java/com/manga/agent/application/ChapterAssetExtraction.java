@@ -72,17 +72,27 @@ public class ChapterAssetExtraction {
     /** 校验版本和执行租约，重放同一步时直接返回第一次已提交的回执。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public String register(AgentRuntimeContext context, Submission submission) {
+        return registerDetailed(context, submission).summary();
+    }
+
+    /** 校验版本和执行租约，提交本章资产与摘要，并返回首次新建的资产主键供事务外执行容错式美术概念深化。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RegistrationReceipt registerDetailed(AgentRuntimeContext context, Submission submission) {
         var run = runs.lockByRunId(context.runId());
         var step = steps.findByStepId(context.stepId()).orElse(null);
         checkScope(run, step, context);
-        if (step.getResultJson() != null) return codec.read(step.getResultJson(), CreativeStepResult.class).content();
         long projectId = run.getProjectId(), chapterId = run.getTargetId(), userId = run.getUserId();
+        if (step.getResultJson() != null) {
+            String replayed = codec.read(step.getResultJson(), CreativeStepResult.class).content();
+            return new RegistrationReceipt(replayed, projectId, chapterId, userId, List.of());
+        }
         revisions.lock(projectId, userId);
         var chapter = revisions.chapter(projectId, chapterId);
         if (!Objects.equals(submission.revision(), chapter.getRevision())) {
             throw new BusinessException(ChangeSetResponseCode.REVISION_CONFLICT, HttpStatus.CONFLICT);
         }
-        int count = assets.registerRecognized(projectId, chapterId, userId, submission.assets());
+        var recognition = assets.registerRecognizedDetailed(projectId, chapterId, userId, submission.assets());
+        int count = recognition.totalCount();
         String actor = CreativeActor.user(userId);
         if (!StringUtils.hasText(chapter.getSynopsis())) {
             revisions.edit(projectId, userId, null, actor);
@@ -95,8 +105,9 @@ public class ChapterAssetExtraction {
         if (!graph.saveResult(step.getStepId(), context.ownerInstanceId(), context.ownerEpoch(), codec.write(result), actor)) {
             throw new AgentRuntimeException(CreativeErrorCode.OWNER_LEASE_LOST, CreativeRuntimeMessages.AGENT_STEP_OWNER_LEASE_LOST);
         }
-        log.info("Chapter assets registered projectId={} chapterId={} runId={} count={}", projectId, chapterId, run.getRunId(), count);
-        return summary;
+        log.info("Chapter assets registered projectId={} chapterId={} runId={} count={} newlyCreated={}",
+                projectId, chapterId, run.getRunId(), count, recognition.newlyCreatedAssetIds().size());
+        return new RegistrationReceipt(summary, projectId, chapterId, userId, recognition.newlyCreatedAssetIds());
     }
 
     private void checkScope(CreativeRun run, CreativeStep step, AgentRuntimeContext context) {
@@ -115,4 +126,6 @@ public class ChapterAssetExtraction {
     /** 整章一次提交，空列表代表读完正文后没有识别出资产。 */
     public record Submission(@NotNull @Positive Long revision, @NotBlank @Size(max = 2000) String synopsis,
                              @NotNull @Size(max = MAX_ASSETS) List<@NotNull @Valid RecognizedAsset> assets) {}
+    /** 章节资产登记回执，附带首次新建资产主键清单（重放或复用资产不包含在内）。 */
+    public record RegistrationReceipt(String summary, long projectId, long chapterId, long userId, List<Long> newlyCreatedAssetIds) {}
 }

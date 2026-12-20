@@ -181,12 +181,15 @@ export default function ProjectSettingsDialog({
       ...form,
       artStyle: artStyleMode === 'custom' ? CUSTOM_ART_STYLE : form.artStyle,
       artStyleDescription: artStyleMode === 'custom' ? form.artStyleDescription : '',
-      artStyleImagePrompt: artStyleMode === 'custom' ? form.artStyleImagePrompt : '',
+      artStyleImagePrompt: form.artStyleImagePrompt,
       artStyleImageUrl: artStyleMode === 'custom' ? form.artStyleImageUrl : '',
     })
   }
 
   const artStylePresets = presetsQuery.data ?? []
+  const selectedPreset = artStyleMode === 'preset'
+    ? artStylePresets.find((preset: any) => preset.key === form.artStyle) ?? null
+    : null
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -403,38 +406,75 @@ export default function ProjectSettingsDialog({
                     presetsQuery.isLoading ? (
                       <div className="py-6 text-center text-xs text-zinc-500">{t('common.loading')}</div>
                     ) : (
-                      <div className="grid max-h-[244px] grid-cols-3 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-4">
-                        {artStylePresets.map((preset) => {
-                          const active = form.artStyle === preset.key
-                          return (
-                            <button
-                              key={preset.key}
-                              type="button"
-                              onClick={() => selectPreset(preset)}
-                              className={cn(
-                                'flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-[#111113] text-left transition-all',
-                                active
-                                  ? 'border-white/60 ring-1 ring-white/40'
-                                  : 'border-white/[0.08] hover:border-white/[0.2]',
-                              )}
-                            >
-                              <span className="relative grid aspect-[16/10] w-full place-items-center overflow-hidden bg-[#19191d]">
-                                <MediaImage
-                                  src={preset.referenceImagePath}
-                                  fallback={
-                                    <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                                      <ImageOff size={15} />
-                                    </div>
-                                  }
-                                  className="absolute inset-0 h-full w-full object-cover"
-                                />
+                      <div className="space-y-2.5">
+                        <div className="grid max-h-[210px] grid-cols-3 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-4">
+                          {artStylePresets.map((preset: any) => {
+                            const active = form.artStyle === preset.key
+                            return (
+                              <button
+                                key={preset.key}
+                                type="button"
+                                onClick={() => selectPreset(preset)}
+                                className={cn(
+                                  'flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-[#111113] text-left transition-all',
+                                  active
+                                    ? 'border-white/60 ring-1 ring-white/40'
+                                    : 'border-white/[0.08] hover:border-white/[0.2]',
+                                )}
+                              >
+                                <span className="relative grid aspect-[16/10] w-full place-items-center overflow-hidden bg-[#19191d]">
+                                  <MediaImage
+                                    src={preset.referenceImagePath}
+                                    fallback={
+                                      <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                                        <ImageOff size={15} />
+                                      </div>
+                                    }
+                                    className="absolute inset-0 h-full w-full object-cover"
+                                  />
+                                </span>
+                                <strong className="truncate px-2 py-1 text-[11px] font-medium text-zinc-200">
+                                  {preset.name}
+                                </strong>
+                              </button>
+                            )
+                          })}
+                        </div>
+
+                        {selectedPreset && (
+                          <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[#101014] p-2.5 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="font-medium text-zinc-200">
+                                全局统一画风 · {selectedPreset.name}
                               </span>
-                              <strong className="truncate px-2 py-1 text-[11px] font-medium text-zinc-200">
-                                {preset.name}
-                              </strong>
-                            </button>
-                          )
-                        })}
+                              <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                全项目生图 / 场景 / 视频自动锁定
+                              </span>
+                            </div>
+                            <p className="leading-relaxed text-zinc-300">
+                              {selectedPreset.imagePromptZh || selectedPreset.description}
+                            </p>
+                            {selectedPreset.negativePromptZh && (
+                              <p className="leading-relaxed text-zinc-500">
+                                <span className="text-zinc-400">自动排斥漂移：</span>
+                                {selectedPreset.negativePromptZh}
+                              </p>
+                            )}
+                            <div className="space-y-1 pt-0.5">
+                              <Label className="text-[10px] text-zinc-400">
+                                微调本项目专属画风词（可选，留空自动使用上方双语默认专属词）
+                              </Label>
+                              <Textarea
+                                maxLength={PROJECT_LIMITS.artStyleImagePrompt}
+                                rows={2}
+                                value={form.artStyleImagePrompt}
+                                placeholder={selectedPreset.imagePromptZh || selectedPreset.imagePrompt}
+                                onChange={(event) => updateForm('artStyleImagePrompt', event.target.value)}
+                                className="min-h-[52px] text-[11.5px]"
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )
                   ) : (

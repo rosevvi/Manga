@@ -10,9 +10,10 @@ import CreativeChangeSetPanel from './CreativeChangeSetPanel'
 import GenerationJobsPanel from './GenerationJobsPanel'
 import CreativeExecutionTimeline from './CreativeExecutionTimeline'
 import ConversationTimeline, { ConversationLoading } from './ConversationTimeline'
-import ConversationMarkdown from './ConversationMarkdown'
 import { ConversationAssistantTurn } from './ConversationTurns'
 import CreativeRepairPanel from './CreativeRepairPanel'
+import ChildCreativeRunsPanel from './ChildCreativeRunsPanel'
+import StructuredTaskResultCard from './StructuredTaskResultCard'
 import useCreativeRunActivity from './useCreativeRunActivity'
 import { imageProposalInstruction, imageRegenerationRequest, regenerationInstruction, shotImageRunRequest } from './changeSetPreview'
 import { taskActionSequences } from './creativeTimeline'
@@ -130,7 +131,17 @@ function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask, onRe
   )
 }
 
-function PromptDraftTaskResult({ accessToken, projectId, runId }: { accessToken: string; projectId: number | string; runId: string }) {
+function PromptDraftTaskResult({
+  accessToken,
+  projectId,
+  runId,
+  operationType,
+}: {
+  accessToken: string
+  projectId: number | string
+  runId: string
+  operationType?: string | null
+}) {
   const [result, setResult] = useState<any>(null)
   const [error, setError] = useState('')
 
@@ -144,7 +155,13 @@ function PromptDraftTaskResult({ accessToken, projectId, runId }: { accessToken:
 
   if (error) return <p role="alert" className="text-xs text-red-300">{error}</p>
   if (!result) return <ConversationLoading>正在读取草稿…</ConversationLoading>
-  return <ConversationMarkdown text={result.value || '此字段留空'} />
+  return (
+    <StructuredTaskResultCard
+      operationType={operationType}
+      value={result.value}
+      valueZh={result.valueZh}
+    />
+  )
 }
 
 interface CreativeRunDetailsProps {
@@ -285,7 +302,10 @@ export default function CreativeRunDetails({
     .map((status) => graph?.nodes?.find((node: any) => node.status === status))
     .find(Boolean)
   const { approval, media } = taskActionSequences(events)
-  const finalSummary = taskView && run?.status === 'COMPLETED' && !isDirectMediaTask
+  const isFieldDraftTask = run?.operationType === CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT
+    || run?.operationType === CREATIVE_OPERATION.GENERATE_SHOT_STAGING
+    || run?.operationType === CREATIVE_OPERATION.ENHANCE_ASSET_CONCEPT
+  const finalSummary = taskView && run?.status === 'COMPLETED' && !isDirectMediaTask && !isFieldDraftTask
     ? graph?.nodes?.find((node: any) => !node.parentStepId && node.resultSummary)?.resultSummary
     : undefined
   const canRetry = isRetryableCreativeRun(run)
@@ -355,7 +375,7 @@ export default function CreativeRunDetails({
               events={events}
               graph={graph}
               run={run}
-              persistedAnswer={assistantFallback || finalSummary}
+              persistedAnswer={isFieldDraftTask ? undefined : (assistantFallback || finalSummary)}
               loadingText={taskView ? current?.waitingReason || (!run ? '正在读取…' : undefined) : undefined}
               onOpenTask={onOpenTask}
             />
@@ -369,8 +389,22 @@ export default function CreativeRunDetails({
             />
           )}
 
-          {taskView && run?.projectId && run.operationType === CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT && run.status === 'COMPLETED' && (
-            <PromptDraftTaskResult accessToken={accessToken} projectId={run.projectId} runId={runId} />
+          {taskView && run?.projectId && isFieldDraftTask && run.status === 'COMPLETED' && (
+            <PromptDraftTaskResult
+              accessToken={accessToken}
+              projectId={run.projectId}
+              runId={runId}
+              operationType={run.operationType}
+            />
+          )}
+
+          {taskView && (
+            <ChildCreativeRunsPanel
+              accessToken={accessToken}
+              runId={runId}
+              projectId={run?.projectId}
+              parentTerminal={terminal}
+            />
           )}
 
           {mediaOutput}

@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clapperboard,
   Clock3,
+  Compass,
   Download,
   Expand,
   FileText,
@@ -32,6 +33,7 @@ import {
   WandSparkles,
 } from 'lucide-react'
 import { getProjectOverview } from '@/api/projectApi'
+import { getWorldVisualBible } from '@/api/worldVisualBibleApi'
 import { createManualRun } from '@/api/creativeRunApi'
 import { getGeneratedMediaDownload } from '@/api/generationApi'
 import { resolveMediaUrl } from '@/api/mediaUrl'
@@ -45,9 +47,11 @@ import type {
   ProjectOverviewSnapshot,
   ProjectRecentOutput,
 } from '@/types/project'
+import { countFilledWorldBibleSections, type WorldVisualBibleResponse } from '@/types/worldVisualBible'
 import AssistantMarkdown from './AssistantMarkdown'
 import MediaImage from './MediaImage'
 import ProjectSettingsDialog from './ProjectSettingsDialog'
+import WorldVisualBibleDrawer from './WorldVisualBibleDrawer'
 import { CREATIVE_PROJECT_CHANGED, notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { creativeTaskName, openCreativeTask, RUN_STATUS_LABEL } from './creativeTaskEvents'
 import {
@@ -107,6 +111,8 @@ export default function ProjectOverview({
   const [descExpanded, setDescExpanded] = useState(false)
   const [assetFilter, setAssetFilter] = useState<'ALL' | ProjectAssetKind>('ALL')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [worldBible, setWorldBible] = useState<WorldVisualBibleResponse | null>(null)
+  const [worldBibleOpen, setWorldBibleOpen] = useState(false)
   const [selectedAsset, setSelectedAsset] = useState<ProjectOverviewAssetItem | null>(null)
   const [analysisModalOpen, setAnalysisModalOpen] = useState(false)
   const [previewOutput, setPreviewOutput] = useState<ProjectRecentOutput | null>(null)
@@ -122,14 +128,18 @@ export default function ProjectOverview({
     const version = ++requestScope.current
     if (!silent && !hasLoadedRef.current) setLoading(true)
     try {
-      const data: ProjectOverviewSnapshot = await queryClient.fetchQuery({
-        queryKey: queryKeys.projects.overview(projectId),
-        queryFn: () => getProjectOverview(accessToken, projectId),
-        ...(force ? { staleTime: 0 } : {}),
-      })
+      const [data, bibleData] = await Promise.all([
+        queryClient.fetchQuery({
+          queryKey: queryKeys.projects.overview(projectId),
+          queryFn: () => getProjectOverview(accessToken, projectId),
+          ...(force ? { staleTime: 0 } : {}),
+        }),
+        getWorldVisualBible(accessToken, projectId).catch(() => null),
+      ])
       if (version === requestScope.current) {
         hasLoadedRef.current = true
         setOverview(data)
+        if (bibleData) setWorldBible(bibleData)
         setError('')
       }
     } catch (failure) {
@@ -549,6 +559,41 @@ export default function ProjectOverview({
               Prompt: {artStyle.imagePrompt}
             </p>
           )}
+
+          {/* 世界美术圣经与项目画风锚点快捷入口 */}
+          <div className="flex items-center justify-between gap-2.5 rounded-xl border border-white/[0.07] bg-[#16161b] px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {worldBible?.styleAnchorPreviewUrl ? (
+                <span className="relative h-8 w-11 shrink-0 overflow-hidden rounded-md border border-amber-400/35 bg-[#0b0b0d]">
+                  <MediaImage
+                    src={worldBible.styleAnchorPreviewUrl}
+                    alt={worldBible.styleAnchorAssetName || '画风锚点'}
+                    className="h-full w-full object-cover"
+                  />
+                </span>
+              ) : (
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/20 bg-amber-500/10 text-amber-300">
+                  <Compass size={14} />
+                </span>
+              )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <strong className="truncate text-xs font-medium text-zinc-100">世界美术圣经</strong>
+                  <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] tabular-nums text-zinc-300">
+                    {countFilledWorldBibleSections(worldBible?.bible)}/5
+                  </span>
+                </div>
+                <p className="truncate text-[10.5px] text-zinc-400">
+                  {worldBible?.styleAnchorAssetName
+                    ? `画风锚点：${worldBible.styleAnchorAssetName}`
+                    : '统一全项目渲染介质、建筑材质与场景拓扑'}
+                </p>
+              </div>
+            </div>
+            <Button variant="secondary" size="sm" onClick={() => setWorldBibleOpen(true)} className="h-7 shrink-0 px-2.5 text-[11px]">
+              查看 / 编辑
+            </Button>
+          </div>
         </article>
       </section>
 
@@ -1221,6 +1266,20 @@ export default function ProjectOverview({
           await onProjectUpdated?.()
         }}
       />
+
+      {/* 项目级世界美术圣经与画风锚点管理抽屉 */}
+      {worldBibleOpen && (
+        <WorldVisualBibleDrawer
+          accessToken={accessToken}
+          projectId={projectId}
+          initialData={worldBible}
+          onUpdated={(next) => {
+            setWorldBible(next)
+            void loadOverview(true)
+          }}
+          onClose={() => setWorldBibleOpen(false)}
+        />
+      )}
 
       {/* 资产快速详情预览弹窗 */}
       <Dialog open={Boolean(selectedAsset)} onOpenChange={(open) => { if (!open) setSelectedAsset(null) }}>

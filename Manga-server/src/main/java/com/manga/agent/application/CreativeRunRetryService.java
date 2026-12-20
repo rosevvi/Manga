@@ -55,7 +55,7 @@ public class CreativeRunRetryService {
                 && original.getStatus() != CreativeRunStatus.CANCELLED) {
             throw new BusinessException(CreativeRuntimeResponseCode.RUN_NOT_RETRYABLE, HttpStatus.CONFLICT);
         }
-        if (original.getOperationType() == CreativeOperationType.GENERATE_PROMPT_DRAFT) {
+        if (original.getOperationType().isFieldDraft()) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
         }
         String effectiveRequestId = StringUtils.hasText(requestId)

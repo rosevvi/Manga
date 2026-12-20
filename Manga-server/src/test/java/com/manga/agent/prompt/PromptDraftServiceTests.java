@@ -61,6 +61,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -546,5 +547,106 @@ class PromptDraftServiceTests {
                 assertThat(rs.getString(1)).isEqualTo("中文视频提示词");
             }
         }
+    }
+
+    @Test
+    void startAssetProfileRoutesToEnhanceAssetConceptWithSameKindSiblingsFirst() {
+        MangaProject project = MangaProject.builder()
+                .id(PROJECT_ID)
+                .name("玄鉴仙族")
+                .artStyle("anime_cn")
+                .build();
+        ProjectAsset target = new ProjectAsset();
+        target.setId(ASSET_ID);
+        target.setProjectId(PROJECT_ID);
+        target.setAssetKind(ProjectAssetKind.CHARACTER);
+        target.setDisplayName("陆江仙");
+        target.setOverview("镜灵主角");
+
+        ProjectAsset sceneSibling = new ProjectAsset();
+        sceneSibling.setId(201L);
+        sceneSibling.setProjectId(PROJECT_ID);
+        sceneSibling.setAssetKind(ProjectAssetKind.SCENE);
+        sceneSibling.setDisplayName("清澈小河");
+
+        ProjectAsset charSibling = new ProjectAsset();
+        charSibling.setId(202L);
+        charSibling.setProjectId(PROJECT_ID);
+        charSibling.setAssetKind(ProjectAssetKind.CHARACTER);
+        charSibling.setDisplayName("李江群");
+
+        when(revisions.lock(PROJECT_ID, USER_ID)).thenReturn(project);
+        when(runs.findByRequestId(USER_ID, "req-concept-1")).thenReturn(Optional.empty());
+        when(assets.findAsset(PROJECT_ID, ASSET_ID)).thenReturn(Optional.of(target));
+        when(assets.findProject(PROJECT_ID)).thenReturn(List.of(target, sceneSibling, charSibling));
+        when(admissionProvider.getObject()).thenReturn(admission);
+        var commandCaptor = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
+        when(admission.admit(commandCaptor.capture())).thenReturn(new CreativeRunStartResult(
+                "run-concept-1", null, PROJECT_ID, CreativeRunStatus.QUEUED, null, null, null, null));
+
+        PromptDraftService.Result started = service.start(PROJECT_ID, USER_ID, new PromptDraftRequest(
+                "req-concept-1",
+                PromptDraftRequest.Field.ASSET_PROFILE,
+                null,
+                ASSET_ID,
+                null,
+                null,
+                null,
+                null,
+                "本体是一面古铜镜"));
+
+        assertThat(started.runId()).isEqualTo("run-concept-1");
+        StartCreativeRunCommand admitted = commandCaptor.getValue();
+        assertThat(admitted.operationType()).isEqualTo(CreativeOperationType.ENHANCE_ASSET_CONCEPT);
+        assertThat(admitted.parentRunId()).isNull();
+        assertThat(admitted.targetLabel()).isEqualTo("陆江仙");
+        PromptDraftSnapshot snapshot = codec.read(admitted.instruction(), PromptDraftSnapshot.class);
+        assertThat(snapshot.context().asset().fields().displayName()).isEqualTo("陆江仙");
+        assertThat(snapshot.context().userInstruction()).isEqualTo("本体是一面古铜镜");
+        assertThat(snapshot.context().siblingAssets())
+                .extracting(sibling -> sibling.fields().displayName())
+                .containsExactly("李江群", "清澈小河");
+        assertThat(snapshot.context().autoApply()).isNull();
+
+        // autoApply=true 仅对 ASSET_PROFILE 生效并在快照中冻结 targetAssetId 与 autoApply 标记
+        when(runs.findByRequestId(USER_ID, "req-concept-auto")).thenReturn(Optional.empty());
+        service.start(PROJECT_ID, USER_ID, new PromptDraftRequest(
+                "req-concept-auto",
+                PromptDraftRequest.Field.ASSET_PROFILE,
+                null,
+                ASSET_ID,
+                null,
+                null,
+                null,
+                null,
+                null,
+                Boolean.TRUE));
+        PromptDraftSnapshot autoSnapshot = codec.read(commandCaptor.getValue().instruction(), PromptDraftSnapshot.class);
+        assertThat(autoSnapshot.context().autoApply()).isTrue();
+        assertThat(autoSnapshot.context().targetAssetId()).isEqualTo(ASSET_ID);
+        assertThat(commandCaptor.getValue().targetLabel()).isEqualTo("陆江仙");
+
+        // 章节自动深化可挂载 parentRunId 形成父子任务关系
+        when(runs.findByRequestId(eq(USER_ID), any())).thenReturn(Optional.empty());
+        service.startAutoAssetConcept(PROJECT_ID, USER_ID, 20L, ASSET_ID, "parent-extract-run-1");
+        StartCreativeRunCommand childAdmitted = commandCaptor.getValue();
+        assertThat(childAdmitted.parentRunId()).isEqualTo("parent-extract-run-1");
+        assertThat(childAdmitted.targetLabel()).isEqualTo("陆江仙");
+        PromptDraftSnapshot childSnapshot = codec.read(childAdmitted.instruction(), PromptDraftSnapshot.class);
+        assertThat(childSnapshot.context().autoApply()).isTrue();
+
+        // 非 ASSET_PROFILE 字段携带 autoApply=true 必须被拒绝
+        PromptDraftRequest invalidAuto = new PromptDraftRequest(
+                "req-invalid-auto",
+                PromptDraftRequest.Field.VIDEO_PROMPT,
+                null,
+                null,
+                null,
+                55L,
+                null,
+                null,
+                null,
+                Boolean.TRUE);
+        assertThat(invalidAuto.isTargetValid()).isFalse();
     }
 }

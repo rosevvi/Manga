@@ -87,8 +87,8 @@ public class GenerationJobService {
                 if (!video.equals(videoConfigs.canonicalize(video, userId))) return false;
                 shotId = video.shotId();
                 configId = video.configId();
-                provider = GenerationProviderKey.AGNES;
                 snapshot = video.configSnapshot();
+                provider = VideoGenerationConfigService.route(snapshot.providerType());
                 approved = video;
             } else {
                 var image = codec.read(proposal.getPayloadJson(), ImageGenerationChange.class);
@@ -96,8 +96,9 @@ public class GenerationJobService {
                 shotId = image.shotId();
                 if (shotId == null) {
                     CreativeRun run = runs.lockByRunId(proposal.getRunId());
+                    var language = ProjectAssetService.resolveAssetPromptLanguage(proposal.getInstruction());
                     if (run.getOperationType() != CreativeOperationType.GENERATE_ASSET_IMAGE
-                            || !image.equals(assets.generationSettings(proposal.getProjectId(), run.getTargetId(), userId))) return false;
+                            || !image.equals(assets.generationSettings(proposal.getProjectId(), run.getTargetId(), userId, language))) return false;
                     targetVisualId = run.getTargetId();
                 }
                 configId = image.configId();
@@ -186,13 +187,20 @@ public class GenerationJobService {
         job.setErrorCode(Objects.isNull(snapshot.error()) ? null : snapshot.error().code());
         job.setErrorMessage(snapshotMessage);
         if (Boolean.TRUE.equals(job.getCancelRequested()) && snapshot.status() == GenerationJobStatus.MATERIALIZING) {
-            terminal(job, GenerationJobStatus.CANCELLED, null);
+            terminal(job, GenerationJobStatus.CANCELLED, null, job.getProvider() == GenerationProviderKey.VECTRON_MINIMAX
+                    ? "Vectron 已生成视频，本地已放弃结果" : null);
         } else if (snapshot.status().isTerminal()) {
             terminal(job, snapshot.status(), snapshot.error(), snapshotMessage);
         } else {
             transition(job, snapshot.status()); job.setResultBase64(snapshot.imageBase64()); job.setResultUrl(snapshot.resultUrl());
         }
-        release(job); jobs.saveResponse(job, claim.getOwnerEpoch());
+        release(job);
+        // 提交或查询期间收到停止请求，保存刚返回的上游 ID 后即可取消。
+        if (Boolean.TRUE.equals(job.getCancelRequested()) && !Boolean.TRUE.equals(claim.getCancelRequested())
+                && !job.getStatus().isTerminal()) {
+            job.setNextActionAt(LocalDateTime.now());
+        }
+        jobs.saveResponse(job, claim.getOwnerEpoch());
         if (job.getStatus().isTerminal()) finish(job); else {
             emit(job, CreativeEventType.JOB_PROGRESS);
             if (job.getStatus() == GenerationJobStatus.MATERIALIZING) publisher.publishEvent(new GenerationJobSignal(job.getJobId()));
@@ -258,7 +266,9 @@ public class GenerationJobService {
             terminal(job, GenerationJobStatus.FAILED, error, detail);
         } else {
             job.setErrorCode(error.code());
-            job.setErrorMessage(transientRetryMessage(job.getStatus()));
+            job.setErrorMessage(Boolean.TRUE.equals(job.getCancelRequested())
+                    && job.getProvider() == GenerationProviderKey.VECTRON_MINIMAX
+                    ? "尚未确认 Vectron 取消状态，稍后重试" : transientRetryMessage(job.getStatus()));
             release(job);
             long multiplier = 1L << Math.min(job.getAttempts(), 10);
             job.setNextActionAt(LocalDateTime.now().plus(Duration.ofMillis(Math.min(properties.maxBackoff().toMillis(), properties.pollInterval().toMillis() * multiplier))));
@@ -273,8 +283,9 @@ public class GenerationJobService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void stopped(CreativeRunStopped stopped) {
         for (String id : jobs.byRun(stopped.runId())) {
-            GenerationJob job = jobs.lock(id); job.setCancelRequested(true); job.setUpdatedBy(actor());
-            jobs.save(job, job.getOwnerEpoch());
+            GenerationJob job = jobs.lock(id);
+            if (job.getStatus().isTerminal() || Boolean.TRUE.equals(job.getCancelRequested())) continue;
+            requestCancellation(job, actor());
         }
     }
 
@@ -299,10 +310,17 @@ public class GenerationJobService {
                 .orElseThrow(() -> new BusinessException(GenerationError.NOT_FOUND));
         runs.lockByRunId(candidate.getRunId()); GenerationJob job = jobs.lock(id);
         if (job.getStatus().isTerminal() || Boolean.TRUE.equals(job.getCancelRequested())) return;
-        job.setCancelRequested(true); job.setUpdatedBy(CreativeActor.user(userId));
-        if (Objects.isNull(job.getLeaseUntil())) job.setNextActionAt(LocalDateTime.now());
-        jobs.save(job, job.getOwnerEpoch()); emit(job, CreativeEventType.JOB_PROGRESS);
-        publisher.publishEvent(new GenerationJobSignal(id));
+        requestCancellation(job, CreativeActor.user(userId));
+        emit(job, CreativeEventType.JOB_PROGRESS);
+    }
+
+    /** 两个停止入口共用同一调度。保留正在执行的租约，避免并发调用同一供应商任务。 */
+    private void requestCancellation(GenerationJob job, String actor) {
+        job.setCancelRequested(true);
+        job.setUpdatedBy(actor);
+        job.setNextActionAt(LocalDateTime.now());
+        jobs.save(job, job.getOwnerEpoch());
+        publisher.publishEvent(new GenerationJobSignal(job.getJobId()));
     }
 
     /** 旧代次、过期 lease 和终态均不具备结果写权限。 */
@@ -384,8 +402,11 @@ public class GenerationJobService {
     private void emit(GenerationJob job, CreativeEventType type) {
         events.append(job.getRunId(), job.getStepId(), type, CreativeEventSources.RUNTIME, job.getJobId(), summary(job));
     }
-    /** 终态只恢复仍在 WAITING_JOB 的原步骤；Run 取消后不复活、不创建新会话状态。 */
+    /** 终态只恢复仍在 WAITING_JOB 的原步骤，并发布槽位释放信号以立即唤醒同供应商排队作业。 */
     private void finish(GenerationJob job) {
+        if (Objects.nonNull(job.getProvider())) {
+            publisher.publishEvent(new GenerationCapacityFreedSignal(job.getProvider()));
+        }
         emit(job, job.getStatus() == GenerationJobStatus.SUCCEEDED ? CreativeEventType.JOB_COMPLETED
                 : job.getStatus() == GenerationJobStatus.CANCELLED ? CreativeEventType.JOB_CANCELLED : CreativeEventType.JOB_FAILED);
         CreativeRun run = runs.lockByRunId(job.getRunId());

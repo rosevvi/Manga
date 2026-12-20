@@ -28,11 +28,11 @@ public class AgentProfileDefinitionValidator {
         if (builtIn && definition.role() != AgentProfileKey.fromCode(key)) invalid();
         boolean director = definition.role() == AgentProfileKey.MANGA_DIRECTOR;
         boolean extractor = definition.role() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR;
-        boolean promptDesigner = definition.role() == AgentProfileKey.PROMPT_DESIGNER;
+        boolean singleTurnDraft = definition.role().isSingleTurnDraft();
         if (extractor && (!builtIn || definition.permissionPolicy() != AgentPermissionPolicy.AUTOMATION
                 || definition.model().selection() != AgentModelSelection.USER_DEFAULT
                 || !definition.capabilities().equals(CapabilityName.chapterAssetCapabilities()))) invalid();
-        if (promptDesigner && (!builtIn || definition.model().selection() != AgentModelSelection.USER_DEFAULT
+        if (singleTurnDraft && (!builtIn || definition.model().selection() != AgentModelSelection.USER_DEFAULT
                 || !definition.capabilities().isEmpty()
                 || definition.maxTurns() != AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS
                 || !AgentProfileContracts.PROMPT_DESIGNER_BUDGET.equals(definition.budget()))) invalid();

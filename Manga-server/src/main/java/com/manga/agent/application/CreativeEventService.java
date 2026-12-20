@@ -84,14 +84,22 @@ public class CreativeEventService {
                 .createdBy(actor)
                 .updatedBy(actor)
                 .build());
+        boolean hasConversation = Objects.nonNull(run.getConversationId());
         run.setNextSequence(sequence + 1L);
+        if (!hasConversation) {
+            run.setProjectedThroughSequence(sequence);
+        }
         if (isTerminal(eventType)) {
             run.setTerminalSequence(sequence);
         }
         run.setUpdatedBy(actor);
         runRepository.update(run);
-        if (sequence == 1L) { projectionCheckpoints.create(runId, actor); }
-        publisher.publishEvent(new CreativeEventsCommitted(runId, sequence));
+        if (sequence == 1L && hasConversation) {
+            projectionCheckpoints.create(runId, actor);
+        }
+        if (shouldWakeProjection(hasConversation, eventType)) {
+            publisher.publishEvent(new CreativeEventsCommitted(runId, sequence));
+        }
         if (eventType == CreativeEventType.RUN_CANCEL_REQUESTED || isTerminal(eventType)) {
             stateSessions.retire(run, eventType != CreativeEventType.RUN_COMPLETED);
             publisher.publishEvent(new CreativeRunStopped(runId));
@@ -145,6 +153,11 @@ public class CreativeEventService {
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException(CreativeRuntimeMessages.EVENT_PAYLOAD_SERIALIZATION_FAILED, exception);
         }
+    }
+
+    /** 判断当前事件是否需要唤醒消息投影器；无会话手动任务与不落消息表的思考增量直接跳过以消除行锁争用。 */
+    private boolean shouldWakeProjection(boolean hasConversation, CreativeEventType eventType) {
+        return hasConversation && eventType != CreativeEventType.REASONING_DELTA;
     }
 
     /** 判断事件是否结束 Run 的事件流。 */

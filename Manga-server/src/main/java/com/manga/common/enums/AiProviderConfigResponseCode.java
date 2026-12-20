@@ -17,6 +17,7 @@ public enum AiProviderConfigResponseCode implements ResponseCode {
     /** 服务商与模型用途不匹配。 */
     MODEL_TYPE_INVALID("AI_MODEL_TYPE_INVALID", "该服务商不支持所选模型用途"),
     /** 切换供应商时不可沿用另一供应商的密钥。 */
+    MINIMAX_URL_INVALID("AI_MINIMAX_URL_INVALID", "请输入有效的 HTTP 或 HTTPS 网关地址，不含用户名、密码、查询参数或片段"),
     AGNES_KEY_REQUIRED("AI_AGNES_KEY_REQUIRED", "更换 Agnes 服务商配置时请填写当前供应商的 API Key"),
     /** AI 出站代理配置无效。 */
     PROXY_CONFIG_INVALID("AI_PROXY_CONFIG_INVALID", "代理配置不正确"),

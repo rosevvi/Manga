@@ -87,7 +87,7 @@ public class GenerationJobController {
     }
     /** 查询当前用户可用的视频模型，默认项排在最前。 */
     @GetMapping("/video-options")
-    @Operation(summary = "查询可选视频模型配置", description = "仅返回启用且已保存凭据的 Agnes 视频配置和 720P 每秒预估价格。")
+    @Operation(summary = "查询可选视频模型配置", description = "仅返回启用且已保存凭据的 Agnes 或 MiniMax 视频配置。")
     public ApiResponse<List<ImageGenerationOption>> videoOptions() {
         return ApiResponse.success(videoConfigs.options(SecurityUtils.requireCurrentUserId()));
     }
