@@ -27,6 +27,7 @@ import {
 } from '@/api/projectApi'
 import { listChapterAssets } from '@/api/projectAssetApi'
 import { createManualRun, listProjectCreativeRuns } from '@/api/creativeRunApi'
+import { getErrorCode, getErrorMessage } from '@/lib/errors'
 import { PROMPT_DRAFT_FIELD, PROMPT_LANGUAGE, type PromptLanguage } from '@/api/promptDraftApi'
 import { PROJECT_LIMITS, STORYBOARD_SHOT_STATUS } from '@/constants/project'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
@@ -841,11 +842,11 @@ export default function StoryboardModule({
       setRevealChapterSignal({ chapterId: chapterKey, version: Date.now() })
       pollChapterRunsRef.current?.()
       openCreativeTask(run.runId, projectId)
-    } catch (failure: any) {
-      if (failure?.code === 'ACTIVE_RUN_CONFLICT') {
+    } catch (failure: unknown) {
+      if (getErrorCode(failure) === 'ACTIVE_RUN_CONFLICT') {
         pollChapterRunsRef.current?.()
       }
-      const message = failure instanceof Error ? failure.message : String(failure)
+      const message = getErrorMessage(failure)
       setError(message)
       toast.error(message, '生成分镜失败')
     } finally {

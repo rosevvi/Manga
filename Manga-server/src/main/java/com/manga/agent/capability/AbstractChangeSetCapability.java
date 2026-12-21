@@ -15,6 +15,7 @@ abstract class AbstractChangeSetCapability implements MangaAgentCapability {
     private static final long INITIAL_VERSION = 1;
     private static final String LEGACY_FIELD_UNSUPPORTED = "当前工具版本不支持该字段";
     private static final String LEGACY_FIELD_TOO_LONG = "当前工具版本的字段长度上限为 %d";
+    private static final String LEGACY_FIELD_EXCEEDS_MAX = "当前工具版本的字段数值上限为 %d";
     private final ChangeSetProposalService service;
     private final ObjectMapper mapper;
     private final ChangeSetKind kind;
@@ -67,6 +68,14 @@ abstract class AbstractChangeSetCapability implements MangaAgentCapability {
         if (value.isTextual() && value.textValue().length() > maxLength) {
             throw new ToolInputValidationException(List.of(
                     new ToolInputValidationException.FieldIssue(path, LEGACY_FIELD_TOO_LONG.formatted(maxLength))));
+        }
+    }
+
+    /** 校验历史契约中后来被放宽的整数数值上限。 */
+    protected static void requireLegacyMaximum(JsonNode value, String path, int maxValue) {
+        if (value.isNumber() && value.intValue() > maxValue) {
+            throw new ToolInputValidationException(List.of(
+                    new ToolInputValidationException.FieldIssue(path, LEGACY_FIELD_EXCEEDS_MAX.formatted(maxValue))));
         }
     }
 

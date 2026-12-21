@@ -66,10 +66,37 @@ abstract class AsyncVideoProvider implements GenerationProvider {
     protected final MediaStorageService mediaStorage;
     /** 可选项目仓储，用于在视频提交前按项目统一画风做防漂移兜底锁定。 */
     private ProjectRepository projectRepository;
+    /** 可选实时取消状态探测器，用于在上传参考素材间隙与提交前及时中止已停止作业。 */
+    private GenerationCancellationChecker cancellationChecker;
 
     @Autowired(required = false)
     void setProjectRepository(ProjectRepository projectRepository) {
         this.projectRepository = projectRepository;
+    }
+
+    /** 注入实时取消状态探测器。 */
+    @Autowired(required = false)
+    void setCancellationChecker(GenerationCancellationChecker cancellationChecker) {
+        this.cancellationChecker = cancellationChecker;
+    }
+
+    /** 检查当前作业是否已被用户请求停止；若已停止则抛出内部中止信号，避免继续上传素材或发起生成。 */
+    protected void checkNotCancelledBeforeSubmit(GenerationJob job) {
+        if (job == null) {
+            return;
+        }
+        boolean cancelled = Boolean.TRUE.equals(job.getCancelRequested())
+                || (cancellationChecker != null && cancellationChecker.isCancellationRequested(job));
+        if (cancelled) {
+            log.info("Video generation aborted before upstream submission jobId={} provider={}",
+                    job.getJobId(), key());
+            throw new GenerationSubmissionAbortedException();
+        }
+    }
+
+    /** 构造尚未提交上游即确认取消的统一提交结果。 */
+    protected static GenerationSubmission cancelledBeforeSubmit() {
+        return new GenerationSubmission(null, new GenerationSnapshot(GenerationJobStatus.CANCELLED, null, null, null));
     }
 
     /** 剥离模块标签、编译 @ 引用标记，并按当前提交语言幂等注入项目统一画风专属词与防混搭排斥约束。 */
@@ -302,18 +329,30 @@ abstract class AsyncVideoProvider implements GenerationProvider {
         return current.getClass().getSimpleName();
     }
 
-    protected List<String> resolveMediaList(List<String> references, long userId, boolean audio, int[] remainingLocalBytes) {
+    /** 按原始顺序解析参考素材列表，并在逐个读取前复核取消状态。 */
+    protected List<String> resolveMediaList(GenerationJob job, List<String> references, long userId, boolean audio, int[] remainingLocalBytes) {
         if (references == null || references.isEmpty()) {
             return null;
         }
         List<String> resolved = new ArrayList<>(references.size());
         for (String reference : references) {
-            String item = resolveMediaInput(reference, userId, audio, remainingLocalBytes);
+            checkNotCancelledBeforeSubmit(job);
+            String item = resolveMediaInput(job, reference, userId, audio, remainingLocalBytes);
             if (item != null) {
                 resolved.add(item);
             }
         }
         return resolved.isEmpty() ? null : List.copyOf(resolved);
+    }
+
+    /** 解析单个参考素材并在读取前复核取消状态。 */
+    protected String resolveMediaInput(GenerationJob job, String reference, long userId, boolean audio, int[] remainingLocalBytes) {
+        checkNotCancelledBeforeSubmit(job);
+        return resolveMediaInput(reference, userId, audio, remainingLocalBytes);
+    }
+
+    protected List<String> resolveMediaList(List<String> references, long userId, boolean audio, int[] remainingLocalBytes) {
+        return resolveMediaList(null, references, userId, audio, remainingLocalBytes);
     }
 
     protected String resolveMediaInput(String reference, long userId, boolean audio, int[] remainingLocalBytes) {

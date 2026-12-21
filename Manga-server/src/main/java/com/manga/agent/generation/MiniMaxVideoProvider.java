@@ -21,6 +21,6 @@ public class MiniMaxVideoProvider extends H3VideoProvider {
     @Override
     protected MediaResolver mediaResolver(WebClient gateway, GenerationJob job) {
         int[] remaining = { MAX_LOCAL_MEDIA_TOTAL_BYTES };
-        return (ref, audio) -> resolveMediaInput(ref, job.getUserId(), audio, remaining);
+        return (ref, audio) -> resolveMediaInput(job, ref, job.getUserId(), audio, remaining);
     }
 }

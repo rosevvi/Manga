@@ -85,7 +85,7 @@ interface ProjectOverviewProps {
   busy?: boolean
   onNavigateStage?: (stage: string, search?: string) => void | Promise<boolean> | boolean
   onNavigateChapter?: (chapterId: number, search?: string) => void | Promise<boolean> | boolean
-  onImportScript?: (event: ChangeEvent<HTMLInputElement>) => void
+  onImportScript?: (event: ChangeEvent<HTMLInputElement>) => void | Promise<unknown>
   onOpenNewChapter?: () => void
   onProjectUpdated?: () => void | Promise<unknown>
 }
@@ -409,8 +409,9 @@ export default function ProjectOverview({
         disabled={busy || actionBusy}
         accept=".txt,.md,text/plain,text/markdown"
         onChange={(event) => {
-          onImportScript?.(event)
-          window.setTimeout(() => { void loadOverview(true) }, 800)
+          void Promise.resolve(onImportScript?.(event)).finally(() => {
+            void loadOverview(true)
+          })
         }}
         className="sr-only"
       />

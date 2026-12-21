@@ -1,6 +1,7 @@
 package com.manga.agent.prompt;
 
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.changeset.ChangeSetCorruptedException;
 import com.manga.agent.prompt.PromptDraftRequest.Field;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.StoryboardShot;
@@ -65,12 +66,19 @@ public class PromptTranslationPersistenceService {
      * @param snapshotJson 持久化快照 JSON
      * @param translatedChinese 模型产出的中文译文
      */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void backfillIfApplicable(Long projectId, String snapshotJson, String translatedChinese) {
         if (projectId == null || !StringUtils.hasText(snapshotJson) || !StringUtils.hasText(translatedChinese)) {
             return;
         }
-        PromptDraftSnapshot snapshot = codec.read(snapshotJson, PromptDraftSnapshot.class);
+        PromptDraftSnapshot snapshot;
+        try {
+            snapshot = codec.read(snapshotJson, PromptDraftSnapshot.class);
+        } catch (ChangeSetCorruptedException exception) {
+            log.warn("Skip translation backfill due to invalid snapshot JSON projectId={} reason={}",
+                    projectId, exception.getMessage());
+            return;
+        }
         if (PromptDraftMode.resolve(snapshot.mode()) != PromptDraftMode.TRANSLATE) {
             return;
         }

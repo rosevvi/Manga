@@ -206,3 +206,53 @@ export interface ProjectOverviewSnapshot {
   scriptAnalysis?: ProjectScriptAnalysis | null
   recentOutputs: ProjectRecentOutput[]
 }
+
+/** 图片生成模型选项（由 /generation-jobs/options 返回）。 */
+export interface ImageGenerationModelOption {
+  provider: string
+  configId?: number | null
+  name: string
+  model: string
+  sizes?: string[]
+  supportsReferences?: boolean
+}
+
+/** 项目资产列表条目（由 /projects/{id}/assets 返回）。 */
+export interface ProjectAssetListItem {
+  id: number
+  assetKind: ProjectAssetKind
+  displayName: string
+}
+
+/** 资产图片项保存请求载荷。 */
+export interface AssetVisualSavePayload {
+  visualKind: string
+  displayName: string
+  prompt: string
+  promptZh: string
+  negativePrompt: string
+  negativePromptZh: string
+  provider: string | null
+  modelConfigId: number | null | undefined
+  modelName: string | null
+  imageWidth: number | null
+  imageHeight: number | null
+  referenceVisualIds: number[]
+  references: Array<{ referenceVisualId: number; role: 'SUBJECT' | 'STYLE_ANCHOR' | 'WORLD_ENV' }>
+}
+
+/** 资产图片项保存响应。 */
+export interface AssetVisualSaveResult {
+  id: number
+}
+
+/** 手动触发的创作运行回执。 */
+export interface ManualCreativeRunReceipt {
+  runId: string
+  status?: string | null
+}
+
+/** 剧本工作区章节视图。 */
+export interface ScriptWorkspaceChapter extends ChapterSummary {
+  updatedAt?: string | null
+}

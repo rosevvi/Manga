@@ -1,14 +1,15 @@
 package com.manga.service;
 
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.changeset.ChangeSetCorruptedException;
 import com.manga.agent.domain.CreativeActor;
-import com.manga.agent.domain.CreativeStepInput;
-import com.manga.agent.execution.AgentStepResult;
+import com.manga.agent.prompt.CompletedPromptDraftStep;
+import com.manga.agent.prompt.PromptAutoApplyOutcome;
 import com.manga.agent.prompt.PromptDraftContext;
 import com.manga.agent.prompt.PromptDraftMode;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftSnapshot;
-import com.manga.common.constant.WorldVisualBibleConstants;
+import com.manga.agent.prompt.PromptDraftStepReader;
 import com.manga.common.enums.ProjectAssetError;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.common.exception.BusinessException;
@@ -21,10 +22,8 @@ import com.manga.dto.WorldVisualBibleResponse;
 import com.manga.dto.WorldVisualBibleUpdateRequest;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.CreativeArtifact;
-import com.manga.entity.CreativeStep;
 import com.manga.entity.MangaProject;
 import com.manga.entity.ProjectAsset;
-import com.manga.repository.CreativeStepRepository;
 import com.manga.repository.ProjectAssetRepository;
 import com.manga.repository.ProjectRepository;
 import lombok.RequiredArgsConstructor;
@@ -35,45 +34,31 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.text.Normalizer;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 管理项目级《世界美术圣经》、项目画风锚点图及场景空间拓扑关系的读写与 AI 自动落库。
- * 全部数据库读取均采用单表按索引批量查询并在内存中装配，避免多表复杂连表查询。
+ * 管理项目级《世界美术圣经》、画风锚点图及场景空间拓扑关系的读写与自动落库。
  */
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class WorldVisualBibleService {
 
-    /** 空世界美术圣经默认视图，供前端表单直接绑定。 */
     private static final WorldVisualBible EMPTY_BIBLE = new WorldVisualBible(null, null, null, null, null);
 
-    /** 项目权限与基础信息服务。 */
     private final ProjectService projects;
-    /** 项目行锁与版本服务。 */
     private final ProjectRevisionService revisions;
-    /** 项目数据仓储。 */
     private final ProjectRepository projectRepository;
-    /** 项目资产与图片项仓储。 */
     private final ProjectAssetRepository assetRepository;
-    /** 创作步骤仓储（用于同步等待线程按 runId 幂等兜底落库）。 */
-    private final CreativeStepRepository stepRepository;
-    /** 媒体签名预览地址生成服务。 */
+    private final PromptDraftStepReader stepReader;
     private final MediaStorageService mediaStorage;
-    /** 世界美术圣经 JSON 编解码组件。 */
     private final WorldVisualBibleCodec bibleCodec;
-    /** 通用规范化 JSON 编解码器。 */
     private final ChangeSetCodec codec;
 
     /**
@@ -169,37 +154,77 @@ public class WorldVisualBibleService {
 
     /**
      * 按已完成草稿任务标识幂等落库《世界美术圣经》与场景空间拓扑（供同步等待方在返回前确保已落库）。
+     * 步骤 JSON 解析损坏由 {@link PromptDraftStepReader} 识别并安全跳过，数据库或业务异常直接抛出以确保事务完整回滚。
      *
      * @param projectId 所属项目主键
      * @param userId 发起用户主键
      * @param runId 已完成的提示词草稿运行标识
      * @return 是否实际落库写入
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public boolean applyRunIfApplicable(long projectId, long userId, String runId) {
-        if (!StringUtils.hasText(runId)) {
+        Optional<CompletedPromptDraftStep> completed = stepReader.readCompletedRoot(runId);
+        if (completed.isEmpty()) {
             return false;
         }
-        CreativeStep root = stepRepository.findByRunId(runId).stream()
-                .filter(step -> step.getParentStepId() == null)
-                .findFirst()
-                .orElse(null);
-        if (root == null || !StringUtils.hasText(root.getInputJson()) || !StringUtils.hasText(root.getOutputJson())) {
-            return false;
-        }
-        try {
-            CreativeStepInput input = codec.read(root.getInputJson(), CreativeStepInput.class);
-            AgentStepResult output = codec.read(root.getOutputJson(), AgentStepResult.class);
-            return applyDraftIfApplicable(projectId, userId, input.instruction(), output.content());
-        } catch (RuntimeException exception) {
-            log.warn("Auto-apply world visual bible by runId skipped projectId={} runId={} reason={}",
-                    projectId, runId, exception.getMessage());
-            return false;
-        }
+        CompletedPromptDraftStep step = completed.orElseThrow();
+        return applyDraftWithOutcome(projectId, userId, step.snapshotJson(), step.outputContent()).persisted();
     }
 
     /**
-     * 当单轮 {@code WORLD_VISUAL_BIBLE} 任务携带 {@code autoApply=true} 完成时，自动将圣经与新发现的场景拓扑写回项目。
+     * 当单轮 {@code WORLD_VISUAL_BIBLE} 任务携带 {@code autoApply=true} 完成时，自动将圣经与新发现的场景拓扑写回项目，
+     * 并返回明确持久化结果。数据解析与资格校验全部在加锁写库之前完成；数据库异常及写库期业务异常直接上抛触发事务回滚。
+     *
+     * @param projectId 所属项目主键
+     * @param userId 发起用户主键
+     * @param snapshotJson 持久化快照 JSON
+     * @param outputJson 经校验的 {@link WorldBibleDraftPayload} JSON
+     * @return 明确标注是否落库及未落库原因的结果对象
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public PromptAutoApplyOutcome applyDraftWithOutcome(Long projectId, Long userId, String snapshotJson, String outputJson) {
+        if (projectId == null || userId == null || !StringUtils.hasText(snapshotJson) || !StringUtils.hasText(outputJson)) {
+            return PromptAutoApplyOutcome.notPersisted("世界美术圣经任务缺少有效上下文或输出，未自动保存。");
+        }
+        PromptDraftSnapshot snapshot;
+        try {
+            snapshot = codec.read(snapshotJson, PromptDraftSnapshot.class);
+        } catch (ChangeSetCorruptedException exception) {
+            log.warn("Auto-apply world visual bible skipped due to invalid snapshot JSON projectId={} reason={}",
+                    projectId, exception.getMessage());
+            return PromptAutoApplyOutcome.notPersisted("世界美术圣经任务上下文格式异常，未自动保存。");
+        }
+        if (PromptDraftMode.resolve(snapshot.mode()) != PromptDraftMode.GENERATE) {
+            return PromptAutoApplyOutcome.notPersisted("当前任务不是世界美术圣经生成模式，未自动保存。");
+        }
+        PromptDraftContext context = snapshot.context();
+        if (context == null
+                || context.field() != PromptDraftRequest.Field.WORLD_VISUAL_BIBLE
+                || !Boolean.TRUE.equals(context.autoApply())) {
+            return PromptAutoApplyOutcome.notPersisted("当前任务未开启自动保存，未写入世界美术圣经。");
+        }
+        WorldBibleDraftPayload payload;
+        try {
+            payload = codec.read(outputJson, WorldBibleDraftPayload.class);
+        } catch (ChangeSetCorruptedException exception) {
+            log.warn("Auto-apply world visual bible skipped due to invalid payload JSON projectId={} reason={}",
+                    projectId, exception.getMessage());
+            return PromptAutoApplyOutcome.notPersisted("AI 返回的世界美术圣经格式无效，未自动保存，请重试。");
+        }
+        if (payload == null) {
+            return PromptAutoApplyOutcome.notPersisted("AI 返回的世界美术圣经内容为空，未自动保存，请重试。");
+        }
+        WorldVisualBible nextBible = payload.toBible();
+        if (nextBible.isEmpty()) {
+            return PromptAutoApplyOutcome.notPersisted("AI 返回的世界美术圣经内容为空，未自动保存，请重试。");
+        }
+        persistDraftPayload(projectId, userId, payload, nextBible);
+        return PromptAutoApplyOutcome.applied();
+    }
+
+    /**
+     * 当单轮 {@code WORLD_VISUAL_BIBLE} 任务携带 {@code autoApply=true} 完成时，自动将圣经与新发现的场景拓扑写回项目；
+     * 数据解析失败在写库前安全返回 {@code false}，数据库异常或持久化业务异常直接抛出以保证事务回滚。
      *
      * @param projectId 所属项目主键
      * @param userId 发起用户主键
@@ -207,29 +232,9 @@ public class WorldVisualBibleService {
      * @param outputJson 经校验的 {@link WorldBibleDraftPayload} JSON
      * @return 是否实际执行了写入
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public boolean applyDraftIfApplicable(Long projectId, Long userId, String snapshotJson, String outputJson) {
-        if (projectId == null || userId == null || !StringUtils.hasText(snapshotJson) || !StringUtils.hasText(outputJson)) {
-            return false;
-        }
-        try {
-            PromptDraftSnapshot snapshot = codec.read(snapshotJson, PromptDraftSnapshot.class);
-            if (PromptDraftMode.resolve(snapshot.mode()) != PromptDraftMode.GENERATE) {
-                return false;
-            }
-            PromptDraftContext context = snapshot.context();
-            if (context == null
-                    || context.field() != PromptDraftRequest.Field.WORLD_VISUAL_BIBLE
-                    || !Boolean.TRUE.equals(context.autoApply())) {
-                return false;
-            }
-            WorldBibleDraftPayload payload = codec.read(outputJson, WorldBibleDraftPayload.class);
-            return applyDraftPayload(projectId, userId, payload);
-        } catch (RuntimeException exception) {
-            log.warn("Auto-apply world visual bible skipped projectId={} reason={}",
-                    projectId, exception.getMessage());
-            return false;
-        }
+        return applyDraftWithOutcome(projectId, userId, snapshotJson, outputJson).persisted();
     }
 
     /**
@@ -238,16 +243,13 @@ public class WorldVisualBibleService {
      * @param projectId 项目主键
      * @param userId 操作用户主键
      * @param payload AI 产出的世界美术圣经与场景拓扑载荷
-     * @return 是否执行了有效持久化写入
+     * @param nextBible 经校验非空的世界美术圣经主体
      */
-    private boolean applyDraftPayload(long projectId, long userId, WorldBibleDraftPayload payload) {
-        if (payload == null) {
-            return false;
-        }
-        WorldVisualBible nextBible = payload.toBible();
-        if (nextBible.isEmpty()) {
-            return false;
-        }
+    private void persistDraftPayload(
+            long projectId,
+            long userId,
+            WorldBibleDraftPayload payload,
+            WorldVisualBible nextBible) {
         revisions.lock(projectId, userId);
         String actor = CreativeActor.user(userId);
         String serialized = bibleCodec.writeOrNull(nextBible);
@@ -255,12 +257,11 @@ public class WorldVisualBibleService {
         int linkedScenes = applySceneTopologyPatches(projectId, payload.sceneTopology(), actor);
         log.info("Auto-applied world visual bible projectId={} userId={} topologyUpdated={}",
                 projectId, userId, linkedScenes);
-        return true;
     }
 
     /**
-     * 将 AI 识别到的场景母子归属与空间方位安全回填至项目场景资产表：
-     * 仅按精确归一化名称匹配，严格拒绝自引用与父子环路，且不覆盖用户已手工指定的母场景归属。
+     * 将 AI 识别到的场景母子归属与空间方位安全回填至项目场景资产表；
+     * 拓扑匹配、无环校验与变更规划统一委托给 {@link SceneTopologySupport}。
      *
      * @param projectId 项目主键
      * @param patches 拓扑建议列表
@@ -272,50 +273,12 @@ public class WorldVisualBibleService {
             return 0;
         }
         List<ProjectAsset> scenes = assetRepository.findProjectByKind(projectId, ProjectAssetKind.SCENE);
-        if (scenes.isEmpty()) {
-            return 0;
+        List<SceneTopologyUpdate> updates = SceneTopologySupport.planTopologyPatches(scenes, patches);
+        for (SceneTopologyUpdate update : updates) {
+            assetRepository.updateSceneTopology(
+                    projectId, update.assetId(), update.parentAssetId(), update.spatialRelation(), actor);
         }
-        Map<String, ProjectAsset> byNormalizedName = new HashMap<>(scenes.size());
-        Map<Long, ProjectAsset> byId = new HashMap<>(scenes.size());
-        for (ProjectAsset scene : scenes) {
-            byId.put(scene.getId(), scene);
-            if (StringUtils.hasText(scene.getDisplayName())) {
-                byNormalizedName.putIfAbsent(normalizeAssetName(scene.getDisplayName()), scene);
-            }
-        }
-        int updated = 0;
-        for (WorldBibleSceneTopologyPatch patch : patches) {
-            if (patch == null || !StringUtils.hasText(patch.sceneName())) {
-                continue;
-            }
-            ProjectAsset target = byNormalizedName.get(normalizeAssetName(patch.sceneName()));
-            if (target == null) {
-                continue;
-            }
-            Long candidateParentId = target.getParentAssetId();
-            if (candidateParentId == null && StringUtils.hasText(patch.parentSceneName())) {
-                ProjectAsset parent = byNormalizedName.get(normalizeAssetName(patch.parentSceneName()));
-                if (parent != null
-                        && !Objects.equals(parent.getId(), target.getId())
-                        && !wouldCreateCycle(byId, target.getId(), parent.getId())) {
-                    candidateParentId = parent.getId();
-                }
-            }
-            String candidateRelation = StringUtils.hasText(target.getSpatialRelation())
-                    ? target.getSpatialRelation().strip()
-                    : normalizeSpatialRelation(patch.spatialRelation());
-            boolean parentChanged = !Objects.equals(target.getParentAssetId(), candidateParentId);
-            boolean relationChanged = !Objects.equals(
-                    normalizeSpatialRelation(target.getSpatialRelation()),
-                    normalizeSpatialRelation(candidateRelation));
-            if (parentChanged || relationChanged) {
-                assetRepository.updateSceneTopology(projectId, target.getId(), candidateParentId, candidateRelation, actor);
-                target.setParentAssetId(candidateParentId);
-                target.setSpatialRelation(candidateRelation);
-                updated++;
-            }
-        }
-        return updated;
+        return updates.size();
     }
 
     /**
@@ -375,27 +338,8 @@ public class WorldVisualBibleService {
             }
         }
 
-        Map<Long, String> sceneNamesById = scenes.stream()
-                .collect(Collectors.toMap(ProjectAsset::getId, ProjectAsset::getDisplayName));
-        Map<Long, List<AssetVisual>> visualsByScene = sceneVisuals.stream()
-                .collect(Collectors.groupingBy(AssetVisual::getProjectAssetId));
-
-        List<SceneTopologyItemResponse> topology = new ArrayList<>(scenes.size());
-        for (ProjectAsset scene : scenes) {
-            List<AssetVisual> visuals = visualsByScene.getOrDefault(scene.getId(), List.of());
-            CreativeArtifact previewArtifact = resolvePreferredArtifact(scene, visuals, artifactsById);
-            String previewUrl = previewArtifact == null ? null : mediaStorage.previewGeneratedMedia(previewArtifact.getUrl());
-            Long parentId = scene.getParentAssetId();
-            String parentName = parentId == null ? null : sceneNamesById.get(parentId);
-            topology.add(new SceneTopologyItemResponse(
-                    scene.getId(),
-                    scene.getDisplayName(),
-                    parentName == null ? null : parentId,
-                    parentName,
-                    normalizeSpatialRelation(scene.getSpatialRelation()),
-                    previewArtifact != null,
-                    previewUrl));
-        }
+        List<SceneTopologyItemResponse> topology = SceneTopologySupport.buildTopologyViews(
+                scenes, sceneVisuals, artifactsById, mediaStorage::previewGeneratedMedia);
 
         return new WorldVisualBibleResponse(
                 safeBible,
@@ -404,35 +348,12 @@ public class WorldVisualBibleService {
                 anchorAssetName,
                 anchorVisualName,
                 anchorPreviewUrl,
-                List.copyOf(topology));
-    }
-
-    /** 优先解析场景资产基准图产物，未设置基准图时回退到首个已生成产物。 */
-    private static CreativeArtifact resolvePreferredArtifact(
-            ProjectAsset asset,
-            List<AssetVisual> visuals,
-            Map<Long, CreativeArtifact> artifactsById) {
-        CreativeArtifact fallback = null;
-        for (AssetVisual visual : visuals) {
-            if (visual.getCurrentArtifactId() == null) {
-                continue;
-            }
-            CreativeArtifact artifact = artifactsById.get(visual.getCurrentArtifactId());
-            if (artifact == null || !StringUtils.hasText(artifact.getUrl())) {
-                continue;
-            }
-            if (Objects.equals(visual.getId(), asset.getPrimaryVisualId())) {
-                return artifact;
-            }
-            if (fallback == null) {
-                fallback = artifact;
-            }
-        }
-        return fallback;
+                topology);
     }
 
     /**
-     * 检查将 {@code childId} 挂载到 {@code proposedParentId} 下是否会造成父子循环。
+     * 检查将 {@code childId} 挂载到 {@code proposedParentId} 下是否会造成父子循环；
+     * 实际计算统一委托给 {@link SceneTopologySupport#wouldCreateCycle(Map, long, long)}。
      *
      * @param scenesById 项目场景索引
      * @param childId 待更新子场景主键
@@ -440,32 +361,6 @@ public class WorldVisualBibleService {
      * @return 会形成环路或超出安全深度时返回 {@code true}
      */
     public static boolean wouldCreateCycle(Map<Long, ProjectAsset> scenesById, long childId, long proposedParentId) {
-        Long cursor = proposedParentId;
-        int steps = 0;
-        while (cursor != null && steps < WorldVisualBibleConstants.MAX_TOPOLOGY_DEPTH) {
-            if (Objects.equals(cursor, childId)) {
-                return true;
-            }
-            ProjectAsset parent = scenesById.get(cursor);
-            cursor = parent == null ? null : parent.getParentAssetId();
-            steps++;
-        }
-        return cursor != null;
-    }
-
-    /** 归一化资产名用于精准不区分全半角与大小写匹配。 */
-    private static String normalizeAssetName(String name) {
-        return Normalizer.normalize(name.strip(), Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
-    }
-
-    /** 裁剪并规范化空间方位描述文本。 */
-    private static String normalizeSpatialRelation(String value) {
-        if (!StringUtils.hasText(value)) {
-            return null;
-        }
-        String trimmed = value.strip();
-        return trimmed.length() <= WorldVisualBibleConstants.SPATIAL_RELATION_MAX_LENGTH
-                ? trimmed
-                : trimmed.substring(0, WorldVisualBibleConstants.SPATIAL_RELATION_MAX_LENGTH).strip();
+        return SceneTopologySupport.wouldCreateCycle(scenesById, childId, proposedParentId);
     }
 }

@@ -3,6 +3,7 @@ import { Check, RefreshCw } from 'lucide-react'
 import { adoptGeneratedArtifact, previewArtifactAdoption } from '@/api/generationApi'
 import { getCreativeChangeSet } from '@/api/creativeChangeSetApi'
 import { REVISION_CONFLICT_CODE } from '@/constants/changeSet'
+import { getErrorCode, getErrorMessage } from '@/lib/errors'
 import { IMAGE_PROMPT_MAX_LENGTH } from '@/constants/generation'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import GeneratedMediaPreview from './GeneratedMediaPreview'
@@ -59,9 +60,9 @@ export default function TaskImageResultActions({
     setBusy(true); setError('')
     try {
       await operation()
-    } catch (failure: any) {
-      setError(failure?.message || String(failure))
-      if (failure?.code === REVISION_CONFLICT_CODE) setConflicted(true)
+    } catch (failure: unknown) {
+      setError(getErrorMessage(failure))
+      if (getErrorCode(failure) === REVISION_CONFLICT_CODE) setConflicted(true)
     } finally {
       action.current = false
       setBusy(false)

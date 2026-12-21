@@ -4,9 +4,12 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.prompt.PromptAutoApplyOutcome;
 import com.manga.agent.prompt.PromptDraftContext;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftSnapshot;
+import com.manga.agent.prompt.PromptDraftStepReader;
+import com.manga.agent.changeset.ChangeSetResponseCode;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.ProjectStyleAnchorRequest;
@@ -29,6 +32,8 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
@@ -39,8 +44,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -98,7 +108,8 @@ class WorldVisualBibleServiceTests {
         when(mediaStorage.previewGeneratedMedia(anyString())).thenAnswer(inv -> "signed://" + inv.getArgument(0));
 
         WorldVisualBibleService service = new WorldVisualBibleService(
-                projectService, revisions, projectRepository, assetRepository, stepRepository, mediaStorage, bibleCodec, codec);
+                projectService, revisions, projectRepository, assetRepository,
+                new PromptDraftStepReader(stepRepository, codec), mediaStorage, bibleCodec, codec);
 
         // 1. 手动保存圣经并读取
         WorldVisualBible manual = new WorldVisualBible(
@@ -157,6 +168,51 @@ class WorldVisualBibleServiceTests {
                 .filteredOn(item -> item.displayName().equals("村落与稻田"))
                 .singleElement()
                 .satisfies(item -> assertThat(item.parentAssetId()).isNull());
+    }
+
+    @Test
+    void separatesDataParseErrorsFromDatabaseAndBusinessExceptions() {
+        ChangeSetCodec codec = new ChangeSetCodec(new ObjectMapper(), Validation.buildDefaultValidatorFactory().getValidator());
+        WorldVisualBibleCodec bibleCodec = new WorldVisualBibleCodec(codec);
+        ProjectService projectService = mock(ProjectService.class);
+        ProjectRevisionService revisions = mock(ProjectRevisionService.class);
+        ProjectRepository projectRepository = mock(ProjectRepository.class);
+        ProjectAssetRepository assetRepository = mock(ProjectAssetRepository.class);
+        CreativeStepRepository stepRepository = mock(CreativeStepRepository.class);
+        MediaStorageService mediaStorage = mock(MediaStorageService.class);
+        WorldVisualBibleService service = new WorldVisualBibleService(
+                projectService, revisions, projectRepository, assetRepository,
+                new PromptDraftStepReader(stepRepository, codec), mediaStorage, bibleCodec, codec);
+
+        PromptDraftContext context = PromptDraftContext.builder()
+                .field(PromptDraftRequest.Field.WORLD_VISUAL_BIBLE)
+                .autoApply(Boolean.TRUE)
+                .references(List.of())
+                .anchorVisuals(List.of())
+                .shotAssets(List.of())
+                .build();
+        String snapshotJson = codec.write(PromptDraftSnapshot.generate("fp-wb-err", context));
+        String validPayloadJson = codec.write(new WorldBibleDraftPayload(
+                "统一 2D 墨线渲染", "主色盘", "村落建筑", "山河植被", "禁止风格混搭", List.of()));
+
+        // 1. 数据解析异常：在加锁写库之前拦截并返回明确未落库结果，不触发任何 DB 操作
+        PromptAutoApplyOutcome corruptedOutcome = service.applyDraftWithOutcome(PROJECT_ID, USER_ID, snapshotJson, "{corrupted-json");
+        assertThat(corruptedOutcome.persisted()).isFalse();
+        assertThat(corruptedOutcome.message()).contains("格式无效");
+        assertThat(service.applyDraftIfApplicable(PROJECT_ID, USER_ID, snapshotJson, "{corrupted-json")).isFalse();
+        verify(revisions, never()).lock(anyLong(), anyLong());
+
+        // 2. 数据库异常：必须原样上抛以触发事务完整回滚，绝不可吞掉返回 false
+        doThrow(new DataAccessResourceFailureException("db write timeout"))
+                .when(projectRepository).updateWorldVisualBible(anyLong(), anyLong(), any(), anyString());
+        assertThatThrownBy(() -> service.applyDraftIfApplicable(PROJECT_ID, USER_ID, snapshotJson, validPayloadJson))
+                .isInstanceOf(DataAccessResourceFailureException.class);
+
+        // 3. 写库前业务异常（如项目已删除无法加锁）：必须上抛，不静默掩盖
+        doThrow(new BusinessException(ChangeSetResponseCode.NOT_FOUND, HttpStatus.NOT_FOUND))
+                .when(revisions).lock(PROJECT_ID, USER_ID);
+        assertThatThrownBy(() -> service.applyDraftIfApplicable(PROJECT_ID, USER_ID, snapshotJson, validPayloadJson))
+                .isInstanceOf(BusinessException.class);
     }
 
     /** 初始化项目、资产、图片项和产物测试表及场景夹具。 */

@@ -10,6 +10,7 @@ import {
   type PromptLanguage,
 } from '@/api/promptDraftApi'
 import { Button } from '@/components/ui/button'
+import { getErrorMessage, getErrorStatus } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { MentionInput } from './MentionTextarea'
 import type { VideoMentionOption } from './videoPromptHelpers'
@@ -269,13 +270,13 @@ export default function PromptDraftControl({
           setCandidate({ value: draft.value, valueZh: nextZh, runId: pending.runId })
           setNotice(`已恢复上次生成的${current.label}建议`)
         }
-      } catch (failure: any) {
+      } catch (failure: unknown) {
         if (controller.signal.aborted) return
-        const status = failure?.status ?? 0
+        const status = getErrorStatus(failure) ?? 0
         if (status === 400 || status === 403 || status === 404) {
           clearPendingPromptDraft(resolvedResumeKey, pending.runId)
         } else {
-          setError(failure instanceof Error ? failure.message : DRAFT_FAILED_MESSAGE)
+          setError(getErrorMessage(failure, DRAFT_FAILED_MESSAGE))
         }
       } finally {
         if (activeRequest.current === controller) {

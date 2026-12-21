@@ -3,6 +3,7 @@ import { Box, ChevronDown, ChevronUp, Compass, Image as ImageIcon, LoaderCircle,
 import { listChapterAssets } from '@/api/projectAssetApi'
 import { getPromptDraft, PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
+import { getErrorStatus } from '@/lib/errors'
 import { CHAPTER_ASSET_CATEGORY } from '@/constants/project'
 import ChapterAssetImage from './ChapterAssetImage'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
@@ -150,9 +151,9 @@ export function useChapterAssetCatalog(
             } else if (CREATIVE_TERMINAL_STATUSES.has(draft.status)) {
               clearPendingPromptDraft(entry.key, entry.runId)
             }
-          } catch (failure: any) {
+          } catch (failure: unknown) {
             if (disposed) return
-            const status = failure?.status ?? 0
+            const status = getErrorStatus(failure) ?? 0
             if (status === 400 || status === 403 || status === 404) {
               clearPendingPromptDraft(entry.key, entry.runId)
             }

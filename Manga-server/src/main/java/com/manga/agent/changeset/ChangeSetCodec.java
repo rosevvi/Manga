@@ -71,13 +71,13 @@ public class ChangeSetCodec {
     /** 将已知聚合或 DTO 转为不可变持久化 JSON。 */
     public String write(Object value) {
         try { return mapper.writeValueAsString(value); }
-        catch (JsonProcessingException exception) { throw new IllegalStateException(ChangeSetResponseCode.CORRUPTED.message(), exception); }
+        catch (JsonProcessingException exception) { throw new ChangeSetCorruptedException(ChangeSetResponseCode.CORRUPTED.message(), exception); }
     }
 
     /** 恢复可信数据库中的类型化结果，损坏时阻止审批写入。 */
     public <T> T read(String value, Class<T> type) {
         try { return mapper.readValue(value, type); }
-        catch (JsonProcessingException exception) { throw new IllegalStateException(ChangeSetResponseCode.CORRUPTED.message(), exception); }
+        catch (JsonProcessingException exception) { throw new ChangeSetCorruptedException(ChangeSetResponseCode.CORRUPTED.message(), exception); }
     }
 
     /** 返回前端可预览的结构化内容。 */
@@ -89,7 +89,7 @@ public class ChangeSetCodec {
             return mapper.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
                     DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readValue(value);
         } catch (JsonProcessingException exception) {
-            throw new IllegalStateException(ChangeSetResponseCode.CORRUPTED.message(), exception);
+            throw new ChangeSetCorruptedException(ChangeSetResponseCode.CORRUPTED.message(), exception);
         }
     }
 }

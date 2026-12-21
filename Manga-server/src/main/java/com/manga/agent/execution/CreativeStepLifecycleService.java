@@ -27,10 +27,12 @@ import com.manga.repository.CreativeStepRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Objects;
+import java.util.function.Supplier;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
 import com.manga.agent.collaboration.DynamicAgentBlueprintFactory;
 
@@ -150,10 +152,48 @@ public class CreativeStepLifecycleService {
     /** 使用围栏原子完成 Step，然后触发 Run 聚合。 */
     @Transactional
     public boolean complete(ClaimedCreativeStep claimed, String outputJson) {
+        return completeInternal(claimed, outputJson, false, null);
+    }
+
+    /**
+     * 在 Run 锁与执行权围栏校验通过后，在同一事务内执行自动持久化回调并完成步骤。
+     * 若回调写库后最终执行权校验失败，抛出租约丢失异常以回滚整笔事务，保持业务写入与步骤完成原子一致。
+     *
+     * @param claimed 当前领取的步骤快照
+     * @param outputAfterFence 通过前置围栏后执行的自动落库与输出序列化回调
+     * @return 是否成功提交完成状态
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public boolean completeWithFence(ClaimedCreativeStep claimed, Supplier<String> outputAfterFence) {
+        return completeInternal(claimed, null, true, outputAfterFence);
+    }
+
+    /** 在 Run 锁保护下校验步骤归属，再落盘输出、记录完成事件并聚合 Run 状态。 */
+    private boolean completeInternal(
+            ClaimedCreativeStep claimed,
+            String presetOutputJson,
+            boolean preCheckStep,
+            Supplier<String> outputSupplier) {
         runRepository.lockByRunId(claimed.runId());
+        String outputJson = presetOutputJson;
+        if (preCheckStep) {
+            LocalDateTime now = LocalDateTime.now();
+            CreativeStep current = stepRepository.findByStepId(claimed.stepId()).orElse(null);
+            if (Objects.isNull(current) || !isOwnedRunning(current, claimed, now)) {
+                acknowledgeCancellation(claimed);
+                return false;
+            }
+            outputJson = outputSupplier.get();
+        }
         boolean completed = stepRepository.completeOwned(claimed.stepId(), claimed.ownerInstanceId(),
                 claimed.ownerEpoch(), outputJson, LocalDateTime.now(), SystemActor.STEP_EXECUTION.code());
         if (!completed) {
+            if (preCheckStep) {
+                // outputSupplier 已在当前事务内写入业务数据，必须通过异常触发事务回滚。
+                throw new AgentRuntimeException(
+                        CreativeErrorCode.OWNER_LEASE_LOST,
+                        CreativeRuntimeMessages.AGENT_STEP_OWNER_LEASE_LOST);
+            }
             acknowledgeCancellation(claimed);
             return false;
         }
@@ -169,6 +209,15 @@ public class CreativeStepLifecycleService {
         publisher.publishEvent(new CreativeStepSettled(claimed.runId()));
         aggregationService.aggregate(claimed.runId());
         return true;
+    }
+
+    /** 校验数据库中的步骤记录是否仍处于 RUNNING 且归属当前有效执行权。 */
+    private static boolean isOwnedRunning(CreativeStep current, ClaimedCreativeStep claimed, LocalDateTime now) {
+        return current.getStatus() == CreativeStepStatus.RUNNING
+                && Objects.equals(current.getOwnerInstanceId(), claimed.ownerInstanceId())
+                && current.getOwnerEpoch() == claimed.ownerEpoch()
+                && Objects.nonNull(current.getLeaseUntil())
+                && current.getLeaseUntil().isAfter(now);
     }
 
     /** 结构化结果的事件审计，不改变消息投影。 */

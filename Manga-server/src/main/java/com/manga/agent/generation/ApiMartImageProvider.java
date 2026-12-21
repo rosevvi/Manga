@@ -16,8 +16,8 @@ import com.manga.repository.ProjectRepository;
 import com.manga.service.MediaStorageService;
 import com.manga.service.ProjectAssetService;
 import com.manga.service.storage.GeneratedMediaFormat;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -37,58 +37,24 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * APIMart 异步生图协议适配器：
- * - 提交至 {@code POST /v1/images/generations}，支持文生图与最多 16 张参考图（通过 {@code /v1/uploads/images} 自动转公网 URL 后写入 {@code image_urls}）；
- * - 通过 {@code GET /v1/tasks/{task_id}?language=zh} 轮询异步进度；
- * - 成图后有界下载并归一化为 PNG 落盘。
+ * APIMart 异步生图协议适配器，负责参考图上传、异步提交、状态轮询与结果转存。
  */
 @Component
 @Slf4j
+@RequiredArgsConstructor
 public class ApiMartImageProvider implements GenerationProvider {
 
-    /** GPT-Image 系列模型名称前缀（使用小写分辨率档位）。 */
     private static final String GPT_IMAGE_MODEL_PREFIX = "gpt-image";
 
-    /** 图片配置校验与凭据解析服务。 */
     private final ImageGenerationConfigService imageConfigs;
-    /** 出站 HTTP 有界客户端工厂。 */
     private final ExternalHttpClientFactory clients;
-    /** 媒体生成治理参数。 */
     private final GenerationProperties properties;
-    /** 冻结提案与配置快照编解码器。 */
     private final ChangeSetCodec codec;
-    /** 资产参考图元数据查询服务。 */
     private final ProjectAssetService assets;
-    /** 站内媒体读写服务。 */
     private final MediaStorageService storage;
-    /** APIMart 官方参考素材上传客户端。 */
     private final ApiMartMediaUploadClient uploadClient;
-    /** 可选项目仓储，用于为镜头独立生图注入项目统一画风防漂移约束。 */
-    private ProjectRepository projectRepository;
-
-    /** 注入 APIMart 异步图片提交、轮询、下载与参考图上传所需依赖。 */
-    public ApiMartImageProvider(
-            ImageGenerationConfigService imageConfigs,
-            ExternalHttpClientFactory clients,
-            GenerationProperties properties,
-            ChangeSetCodec codec,
-            ProjectAssetService assets,
-            MediaStorageService storage,
-            ApiMartMediaUploadClient uploadClient) {
-        this.imageConfigs = imageConfigs;
-        this.clients = clients;
-        this.properties = properties;
-        this.codec = codec;
-        this.assets = assets;
-        this.storage = storage;
-        this.uploadClient = uploadClient;
-    }
-
-    /** 注入项目仓储以在独立镜头生图时兜底锁定项目画风。 */
-    @Autowired(required = false)
-    void setProjectRepository(ProjectRepository projectRepository) {
-        this.projectRepository = projectRepository;
-    }
+    private final ProjectRepository projectRepository;
+    private final GenerationCancellationChecker cancellationChecker;
 
     /** 注册 APIMart 图片路由。 */
     @Override
@@ -108,36 +74,42 @@ public class ApiMartImageProvider implements GenerationProvider {
         return GeneratedMediaFormat.PNG;
     }
 
-    /** 提交异步生图任务；若关联参考图，先上传至 APIMart 获取公网地址后随 image_urls 提交。 */
+    /** 提交异步生图任务；参考图上传间隙与正式提交前均实时复核取消状态。 */
     @Override
     public GenerationSubmission submit(GenerationJob job) {
-        ResolvedAiProviderConfig config = resolve(job);
-        ImageGenerationChange input = codec.read(job.getRequestJson(), ImageGenerationChange.class);
-        if (input.provider() != key() || !Objects.equals(input.model(), config.defaultModel())) {
-            throw new GenerationException(GenerationError.AUTHENTICATION);
-        }
-        ImageGenerationSize size = ImageGenerationSize.require(key(), input.width(), input.height());
-        String effectivePrompt = resolveEffectivePrompt(job, input.prompt());
-        List<String> referenceUrls = resolveAndUploadReferences(job, config);
+        try {
+            checkNotCancelledBeforeSubmit(job);
+            ResolvedAiProviderConfig config = resolve(job);
+            ImageGenerationChange input = codec.read(job.getRequestJson(), ImageGenerationChange.class);
+            if (input.provider() != key() || !Objects.equals(input.model(), config.defaultModel())) {
+                throw new GenerationException(GenerationError.AUTHENTICATION);
+            }
+            ImageGenerationSize size = ImageGenerationSize.require(key(), input.width(), input.height());
+            String effectivePrompt = resolveEffectivePrompt(job, input.prompt());
+            List<String> referenceUrls = resolveAndUploadReferences(job, config);
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", input.model());
-        body.put("prompt", effectivePrompt);
-        body.put("size", size.apiMartRatio());
-        body.put("resolution", resolveResolutionTier(input.model()));
-        body.put("n", ApiMartConstants.DEFAULT_IMAGE_COUNT);
-        if (!referenceUrls.isEmpty()) {
-            body.put("image_urls", referenceUrls);
-        }
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", input.model());
+            body.put("prompt", effectivePrompt);
+            body.put("size", size.apiMartRatio());
+            body.put("resolution", resolveResolutionTier(input.model()));
+            body.put("n", ApiMartConstants.DEFAULT_IMAGE_COUNT);
+            if (!referenceUrls.isEmpty()) {
+                body.put("image_urls", referenceUrls);
+            }
 
-        JsonNode response = exchange(
-                apiClient(config).post().uri(ApiMartConstants.IMAGE_CREATE_PATH)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .bodyValue(body),
-                job.getJobId(),
-                true);
-        String taskId = ApiMartTaskParser.extractSubmittedTaskId(response, "图片");
-        return new GenerationSubmission(taskId, new GenerationSnapshot(GenerationJobStatus.SUBMITTED, null, null, null));
+            checkNotCancelledBeforeSubmit(job);
+            JsonNode response = exchange(
+                    apiClient(config).post().uri(ApiMartConstants.IMAGE_CREATE_PATH)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .bodyValue(body),
+                    job.getJobId(),
+                    true);
+            String taskId = ApiMartTaskParser.extractSubmittedTaskId(response, "图片");
+            return new GenerationSubmission(taskId, new GenerationSnapshot(GenerationJobStatus.SUBMITTED, null, null, null));
+        } catch (GenerationSubmissionAbortedException aborted) {
+            return new GenerationSubmission(null, new GenerationSnapshot(GenerationJobStatus.CANCELLED, null, null, null));
+        }
     }
 
     /** 轮询 APIMart 统一任务接口获取异步生图进度与成图地址。 */
@@ -221,11 +193,28 @@ public class ApiMartImageProvider implements GenerationProvider {
         Map<String, String> uploadedCache = new LinkedHashMap<>();
         List<String> urls = new ArrayList<>(references.size());
         for (GenerationMediaObject reference : references) {
+            checkNotCancelledBeforeSubmit(job);
             String dedupKey = reference.getObjectName() != null ? reference.getObjectName() : String.valueOf(reference.getId());
-            String publicUrl = uploadedCache.computeIfAbsent(dedupKey, ignored -> uploadSingleReference(uploader, reference, job.getJobId()));
+            String publicUrl = uploadedCache.computeIfAbsent(dedupKey, ignored -> {
+                checkNotCancelledBeforeSubmit(job);
+                return uploadSingleReference(uploader, reference, job.getJobId());
+            });
             urls.add(publicUrl);
         }
         return List.copyOf(urls);
+    }
+
+    /** 检查当前图片生成作业是否已被取消，避免在上传参考图间隙或取消后继续提交计费请求。 */
+    private void checkNotCancelledBeforeSubmit(GenerationJob job) {
+        if (job == null) {
+            return;
+        }
+        boolean cancelled = Boolean.TRUE.equals(job.getCancelRequested())
+                || (cancellationChecker != null && cancellationChecker.isCancellationRequested(job));
+        if (cancelled) {
+            log.info("APIMart image generation aborted before upstream submission jobId={}", job.getJobId());
+            throw new GenerationSubmissionAbortedException();
+        }
     }
 
     /** 读取单张站内参考图字节并上传至 APIMart 文件服务。 */

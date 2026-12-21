@@ -19,16 +19,19 @@ import com.manga.agent.collaboration.CreativeStepResultService;
 import com.manga.agent.collaboration.CreativeRunBudgetService;
 import com.manga.agent.collaboration.CreativeReviewGate;
 import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeResourceType;
 import com.manga.agent.domain.CreativeStepInput;
 import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.domain.CreativeToolStatus;
+import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.profile.AgentProfileContracts;
 import com.manga.agent.prompt.AssetConceptPersistenceService;
+import com.manga.agent.prompt.PromptAutoApplyOutcome;
 import com.manga.agent.prompt.PromptAssetContext;
 import com.manga.agent.prompt.PromptDraftContext;
 import com.manga.agent.prompt.PromptDraftRequest;
@@ -36,9 +39,18 @@ import com.manga.agent.prompt.PromptDraftSnapshot;
 import com.manga.agent.prompt.PromptLanguage;
 import com.manga.agent.prompt.PromptTranslationContext;
 import com.manga.agent.prompt.PromptTranslationPersistenceService;
+import com.manga.agent.application.CreativeEventService;
+import com.manga.agent.application.CreativeRunAggregationService;
+import com.manga.agent.domain.CreativeStepStatus;
+import com.manga.agent.event.ToolActivitySummaries;
+import com.manga.agent.state.AgentStateSessionService;
 import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.dto.ProjectAssetContracts;
+import com.manga.entity.CreativeStep;
+import com.manga.repository.CreativeRunRepository;
+import com.manga.repository.CreativeStepRepository;
+import com.manga.service.WorldVisualBibleService;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
@@ -59,9 +71,15 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
@@ -283,7 +301,7 @@ class AgentCreativeStepExecutorTests {
     }
 
     @Test
-    void shouldAutoApplyAssetConceptOnlyAfterCompleteFenceSucceeds() throws Exception {
+    void shouldAutoApplyAssetConceptInsideCompleteFenceAndRecordPersistedFlag() throws Exception {
         AgentBlueprintCodec blueprintCodec = mock(AgentBlueprintCodec.class);
         MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
         CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
@@ -309,7 +327,14 @@ class AgentCreativeStepExecutorTests {
                 snapshot, CreativeOperationType.ENHANCE_ASSET_CONCEPT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
         when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
         when(lifecycle.canContinue(claim)).thenReturn(true);
-        when(lifecycle.complete(eq(claim), any())).thenReturn(true);
+        when(assetConceptPersistence.applyWithOutcome(eq(21L), eq(11L), eq(snapshot), any()))
+                .thenReturn(PromptAutoApplyOutcome.applied());
+        AtomicReference<String> capturedOutput = new AtomicReference<>();
+        when(lifecycle.completeWithFence(eq(claim), any())).thenAnswer(invocation -> {
+            Supplier<String> supplier = invocation.getArgument(1);
+            capturedOutput.set(supplier.get());
+            return true;
+        });
         when(invoker.invoke(eq(blueprint), any(), any())).thenReturn(Flux.just(
                 new TextBlockDeltaEvent("reply", "body",
                         "{\"overview\":\"沉寂河底的古镜\",\"materialDescription\":\"掌心大小灰青古铜圆镜，镜缘蚀刻云雷铭文\"}")).cast(AgentEvent.class));
@@ -324,9 +349,143 @@ class AgentCreativeStepExecutorTests {
 
         executor.execute(claim);
 
-        var order = inOrder(lifecycle, assetConceptPersistence);
-        order.verify(lifecycle).complete(eq(claim), any());
-        order.verify(assetConceptPersistence).applyIfApplicable(eq(21L), eq(11L), eq(snapshot), any());
+        verify(lifecycle).completeWithFence(eq(claim), any());
+        verify(lifecycle, never()).complete(eq(claim), any());
+        verify(assetConceptPersistence).applyWithOutcome(eq(21L), eq(11L), eq(snapshot), any());
+        AgentStepResult parsed = objectMapper.readValue(capturedOutput.get(), AgentStepResult.class);
+        assertThat(parsed.persisted()).isTrue();
+        assertThat(parsed.persistError()).isNull();
+    }
+
+    @Test
+    void shouldAutoApplyWorldVisualBibleInsideCompleteFenceAndExposePersistFailureReason() throws Exception {
+        AgentBlueprintCodec blueprintCodec = mock(AgentBlueprintCodec.class);
+        MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
+        CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
+        TaskScheduler scheduler = mock(TaskScheduler.class);
+        WorldVisualBibleService worldVisualBibleService = mock(WorldVisualBibleService.class);
+        doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleAtFixedRate(
+                any(Runnable.class), any(Instant.class), eq(STEP_LEASE.dividedBy(3)));
+        AgentBlueprint blueprint = new AgentBlueprint(new AgentKernelKey("kernel-1"), AgentProfileKey.ASSET_CONCEPT_DESIGNER,
+                1L, null, "世界美术圣经", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
+                AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
+        ChangeSetCodec codec = new ChangeSetCodec(objectMapper, mock(Validator.class));
+        String snapshot = codec.write(PromptDraftSnapshot.generate(
+                "fp-world-bible-auto",
+                PromptDraftContext.builder()
+                        .field(PromptDraftRequest.Field.WORLD_VISUAL_BIBLE)
+                        .autoApply(Boolean.TRUE)
+                        .build()));
+        ClaimedCreativeStep claim = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
+                snapshot, CreativeOperationType.GENERATE_WORLD_BIBLE, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
+        when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
+        when(lifecycle.canContinue(claim)).thenReturn(true);
+        when(worldVisualBibleService.applyDraftWithOutcome(eq(21L), eq(11L), eq(snapshot), any()))
+                .thenReturn(PromptAutoApplyOutcome.notPersisted("AI 返回的世界美术圣经内容为空，未自动保存，请重试。"));
+        AtomicReference<String> capturedOutput = new AtomicReference<>();
+        when(lifecycle.completeWithFence(eq(claim), any())).thenAnswer(invocation -> {
+            Supplier<String> supplier = invocation.getArgument(1);
+            capturedOutput.set(supplier.get());
+            return true;
+        });
+        when(invoker.invoke(eq(blueprint), any(), any())).thenReturn(Flux.just(
+                new TextBlockDeltaEvent("reply", "body",
+                        "{\"renderingMedium\":\"冷峻水墨厚涂风格\",\"colorScript\":\"灰青与冷白为主\"}")).cast(AgentEvent.class));
+
+        AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
+                blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
+                mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
+                codec, mock(ChangeSetApprovalService.class),
+                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
+                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
+                mock(PromptTranslationPersistenceService.class), mock(AssetConceptPersistenceService.class), worldVisualBibleService);
+
+        executor.execute(claim);
+
+        verify(lifecycle).completeWithFence(eq(claim), any());
+        verify(worldVisualBibleService).applyDraftWithOutcome(eq(21L), eq(11L), eq(snapshot), any());
+        AgentStepResult parsed = objectMapper.readValue(capturedOutput.get(), AgentStepResult.class);
+        assertThat(parsed.persisted()).isFalse();
+        assertThat(parsed.persistError()).contains("未自动保存");
+    }
+
+    @Test
+    void completeWithFenceShouldSkipPersistenceCallbackWhenStepAlreadyCancelled() {
+        CreativeStepRepository stepRepository = mock(CreativeStepRepository.class);
+        CreativeRunRepository runRepository = mock(CreativeRunRepository.class);
+        CreativeStepLifecycleService realLifecycle = new CreativeStepLifecycleService(
+                stepRepository,
+                runRepository,
+                mock(CreativeEventService.class),
+                mock(CreativeRunAggregationService.class),
+                properties(),
+                mock(AgentStateSessionService.class),
+                mock(ApplicationEventPublisher.class),
+                mock(AgentBlueprintCodec.class),
+                mock(ToolActivitySummaries.class),
+                mock(CreativeProgressMetrics.class));
+        ClaimedCreativeStep claim = claimed("{}");
+        CreativeStep cancelledStep = CreativeStep.builder()
+                .stepId(claim.stepId())
+                .status(CreativeStepStatus.CANCEL_REQUESTED)
+                .ownerInstanceId(claim.ownerInstanceId())
+                .ownerEpoch(claim.ownerEpoch())
+                .leaseUntil(LocalDateTime.now().plusMinutes(2))
+                .build();
+        when(stepRepository.findByStepId(claim.stepId())).thenReturn(Optional.of(cancelledStep));
+        when(stepRepository.cancelOwned(eq(claim.stepId()), eq(claim.ownerInstanceId()), eq(claim.ownerEpoch()), any(), any()))
+                .thenReturn(true);
+
+        AtomicBoolean persisted = new AtomicBoolean(false);
+        boolean completed = realLifecycle.completeWithFence(claim, () -> {
+            persisted.set(true);
+            return "{\"content\":\"ignored\",\"persisted\":true}";
+        });
+
+        assertThat(completed).isFalse();
+        assertThat(persisted.get()).isFalse();
+        verify(stepRepository, never()).completeOwned(any(), any(), eq(claim.ownerEpoch()), any(), any(), any());
+    }
+
+    @Test
+    void completeWithFenceShouldThrowOwnerLeaseLostToRollbackWhenFinalFenceFails() {
+        CreativeStepRepository stepRepository = mock(CreativeStepRepository.class);
+        CreativeRunRepository runRepository = mock(CreativeRunRepository.class);
+        CreativeEventService eventService = mock(CreativeEventService.class);
+        CreativeStepLifecycleService realLifecycle = new CreativeStepLifecycleService(
+                stepRepository,
+                runRepository,
+                eventService,
+                mock(CreativeRunAggregationService.class),
+                properties(),
+                mock(AgentStateSessionService.class),
+                mock(ApplicationEventPublisher.class),
+                mock(AgentBlueprintCodec.class),
+                mock(ToolActivitySummaries.class),
+                mock(CreativeProgressMetrics.class));
+        ClaimedCreativeStep claim = claimed("{}");
+        CreativeStep activeStep = CreativeStep.builder()
+                .stepId(claim.stepId())
+                .status(CreativeStepStatus.RUNNING)
+                .ownerInstanceId(claim.ownerInstanceId())
+                .ownerEpoch(claim.ownerEpoch())
+                .leaseUntil(LocalDateTime.now().plusMinutes(2))
+                .build();
+        when(stepRepository.findByStepId(claim.stepId())).thenReturn(Optional.of(activeStep));
+        when(stepRepository.completeOwned(eq(claim.stepId()), eq(claim.ownerInstanceId()), eq(claim.ownerEpoch()), any(), any(), any()))
+                .thenReturn(false);
+
+        AtomicBoolean persisted = new AtomicBoolean(false);
+        assertThatThrownBy(() -> realLifecycle.completeWithFence(claim, () -> {
+            persisted.set(true);
+            return "{\"content\":\"saved\",\"persisted\":true}";
+        }))
+                .isInstanceOf(AgentRuntimeException.class)
+                .satisfies(ex -> assertThat(((AgentRuntimeException) ex).errorCode())
+                        .isEqualTo(CreativeErrorCode.OWNER_LEASE_LOST));
+        assertThat(persisted.get()).isTrue();
+        verify(eventService, never()).append(any(), any(), any(), any(), any(), any());
+        verify(stepRepository, never()).cancelOwned(any(), any(), eq(claim.ownerEpoch()), any(), any());
     }
 
     /** 构造测试用且指纹稳定的最小 Blueprint。 */

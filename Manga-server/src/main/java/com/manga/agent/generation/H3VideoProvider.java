@@ -31,23 +31,30 @@ abstract class H3VideoProvider extends AsyncVideoProvider {
         return MiniMaxEndpoint.rootBaseUrl(address);
     }
 
+    /** 组装并上传参考素材后提交 H3 视频生成请求，在素材处理间隙及正式提交前实时检查取消状态。 */
     @Override
     public GenerationSubmission submit(GenerationJob job) {
-        var config = resolve(job);
-        var input = codec.read(job.getRequestJson(), VideoGenerationChange.class);
-        if (!Objects.equals(input.model(), config.defaultModel())) {
-            throw new GenerationException(GenerationError.AUTHENTICATION);
+        try {
+            checkNotCancelledBeforeSubmit(job);
+            var config = resolve(job);
+            var input = codec.read(job.getRequestJson(), VideoGenerationChange.class);
+            if (!Objects.equals(input.model(), config.defaultModel())) {
+                throw new GenerationException(GenerationError.AUTHENTICATION);
+            }
+            WebClient gateway = client(config);
+            var body = requestBody(job, input, mediaResolver(gateway, job));
+            checkNotCancelledBeforeSubmit(job);
+            JsonNode result = exchange(gateway.post().uri(CREATE_PATH).contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(body), job.getJobId(), true, JsonNode.class);
+            String id = result.path("task_id").asText("");
+            if (!VIDEO_ID.matcher(id).matches()) {
+                throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN,
+                        GenerationErrorFormatter.fromProviderPayload("未收到视频任务标识", null, result.path("error")));
+            }
+            return new GenerationSubmission(id, new GenerationSnapshot(GenerationJobStatus.SUBMITTED, null, null, null));
+        } catch (GenerationSubmissionAbortedException aborted) {
+            return cancelledBeforeSubmit();
         }
-        WebClient gateway = client(config);
-        var body = requestBody(job, input, mediaResolver(gateway, job));
-        JsonNode result = exchange(gateway.post().uri(CREATE_PATH).contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(body), job.getJobId(), true, JsonNode.class);
-        String id = result.path("task_id").asText("");
-        if (!VIDEO_ID.matcher(id).matches()) {
-            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN,
-                    GenerationErrorFormatter.fromProviderPayload("未收到视频任务标识", null, result.path("error")));
-        }
-        return new GenerationSubmission(id, new GenerationSnapshot(GenerationJobStatus.SUBMITTED, null, null, null));
     }
 
     @FunctionalInterface
@@ -63,14 +70,14 @@ abstract class H3VideoProvider extends AsyncVideoProvider {
         content.add(Map.of("type", "text", "text", prompt));
         VideoGenerationMode mode = input.resolvedMode();
         if (mode == VideoGenerationMode.KEYFRAME) {
-            addMedia(content, "first_frame", input.firstFrameImage(), false, media);
-            addMedia(content, "last_frame", input.lastFrameImage(), false, media);
+            addMedia(job, content, "first_frame", input.firstFrameImage(), false, media);
+            addMedia(job, content, "last_frame", input.lastFrameImage(), false, media);
         } else if (mode == VideoGenerationMode.REFERENCE) {
             for (String image : Objects.requireNonNullElse(input.referenceImages(), List.<String>of())) {
-                addMedia(content, "reference_image", image, false, media);
+                addMedia(job, content, "reference_image", image, false, media);
             }
             for (String audio : Objects.requireNonNullElse(input.referenceAudios(), List.<String>of())) {
-                addMedia(content, "reference_audio", audio, true, media);
+                addMedia(job, content, "reference_audio", audio, true, media);
             }
         }
         VideoOutputSettings output = input.output();
@@ -87,9 +94,11 @@ abstract class H3VideoProvider extends AsyncVideoProvider {
         return body;
     }
 
-    private void addMedia(List<Map<String, Object>> content, String role, String ref, boolean audio,
+    /** 解析单个参考素材并写入 H3 内容数组，上传或读取前实时检查取消状态。 */
+    private void addMedia(GenerationJob job, List<Map<String, Object>> content, String role, String ref, boolean audio,
             MediaResolver media) {
         if (ref == null || ref.isBlank()) return;
+        checkNotCancelledBeforeSubmit(job);
         String url = media.resolve(ref, audio);
         String type = audio ? "audio_url" : "image_url";
         content.add(Map.of("type", type, "role", role, type, Map.of("url", url)));

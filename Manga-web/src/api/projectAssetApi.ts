@@ -1,5 +1,10 @@
 import { authorizedRequest } from './authorizedApi'
 import { projectEndpoint, projectScriptChapterEndpoint } from '../constants/project'
+import type {
+  AssetVisualSavePayload,
+  AssetVisualSaveResult,
+  ProjectAssetListItem,
+} from '@/types/project'
 import type { ProjectReferenceVisualOption } from '@/types/worldVisualBible'
 
 const assetsPath = (projectId: string | number): string => `${projectEndpoint(projectId)}/assets`
@@ -8,8 +13,11 @@ const chapterAssetsPath = (projectId: string | number, chapterId: string | numbe
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) })
 
 /** 访问项目目录，与按章节读取图片的接口分开。 */
-export function listProjectAssets(token: string, projectId: string | number) {
-  return authorizedRequest(token, assetsPath(projectId))
+export function listProjectAssets(
+  token: string,
+  projectId: string | number,
+): Promise<ProjectAssetListItem[]> {
+  return authorizedRequest<ProjectAssetListItem[]>(token, assetsPath(projectId))
 }
 
 /** 查询项目内全部已生成产物的资产图片项，供跨资产参考图选择器按锚点与母场景分组展示。 */
@@ -71,10 +79,10 @@ export function saveAssetVisual(
   projectId: string | number,
   assetId: string | number,
   visualId: string | number | null | undefined,
-  visual: Record<string, unknown>,
-) {
+  visual: AssetVisualSavePayload | Record<string, unknown>,
+): Promise<AssetVisualSaveResult> {
   const path = `${assetsPath(projectId)}/${assetId}/visuals`
-  return authorizedRequest(
+  return authorizedRequest<AssetVisualSaveResult>(
     token,
     visualId ? `${path}/${visualId}` : path,
     json(visualId ? 'PUT' : 'POST', visual),

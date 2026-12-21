@@ -51,44 +51,51 @@ public class ApiMartVideoProvider extends AsyncVideoProvider {
         return ApiMartEndpoint.rootBaseUrl(address);
     }
 
-    /** 解析并上传参考素材后提交异步视频生成任务，返回 task_id 作为轮询句柄。 */
+    /** 解析并上传参考素材后提交异步视频生成任务，上传间隙与正式提交前均实时复核取消状态。 */
     @Override
     public GenerationSubmission submit(GenerationJob job) {
-        ResolvedAiProviderConfig config = resolve(job);
-        VideoGenerationChange input = codec.read(job.getRequestJson(), VideoGenerationChange.class);
-        if (!input.model().equals(config.defaultModel())) {
-            throw new GenerationException(GenerationError.AUTHENTICATION);
+        try {
+            checkNotCancelledBeforeSubmit(job);
+            ResolvedAiProviderConfig config = resolve(job);
+            VideoGenerationChange input = codec.read(job.getRequestJson(), VideoGenerationChange.class);
+            if (!input.model().equals(config.defaultModel())) {
+                throw new GenerationException(GenerationError.AUTHENTICATION);
+            }
+
+            VideoGenerationMode mode = input.resolvedMode();
+            WebClient uploader = mode == VideoGenerationMode.TEXT ? null : uploadClient.createUploadClient(config);
+            Map<String, String> resolvedCache = new LinkedHashMap<>();
+
+            String firstFrameUrl = null;
+            String lastFrameUrl = null;
+            List<String> referenceImageUrls = List.of();
+            List<String> referenceAudioUrls = List.of();
+            if (mode == VideoGenerationMode.KEYFRAME) {
+                firstFrameUrl = resolveAndCache(uploader, job, input.firstFrameImage(), false, resolvedCache);
+                lastFrameUrl = resolveAndCache(uploader, job, input.lastFrameImage(), false, resolvedCache);
+            } else if (mode == VideoGenerationMode.REFERENCE) {
+                referenceImageUrls = resolveAndCacheList(uploader, job, input.referenceImages(), false, resolvedCache);
+                referenceAudioUrls = resolveAndCacheList(uploader, job, input.referenceAudios(), true, resolvedCache);
+            }
+
+            checkNotCancelledBeforeSubmit(job);
+            String compiledPrompt = compileVideoPrompt(job, input.prompt());
+            Map<String, Object> body = ApiMartVideoPayloadBuilder.build(
+                    input, compiledPrompt, firstFrameUrl, lastFrameUrl, referenceImageUrls, referenceAudioUrls);
+
+            checkNotCancelledBeforeSubmit(job);
+            JsonNode response = exchange(
+                    client(config).post().uri(ApiMartConstants.VIDEO_CREATE_PATH)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .bodyValue(body),
+                    job.getJobId(),
+                    true,
+                    JsonNode.class);
+            String taskId = ApiMartTaskParser.extractSubmittedTaskId(response, "视频");
+            return new GenerationSubmission(taskId, new GenerationSnapshot(GenerationJobStatus.SUBMITTED, null, null, null));
+        } catch (GenerationSubmissionAbortedException aborted) {
+            return cancelledBeforeSubmit();
         }
-
-        VideoGenerationMode mode = input.resolvedMode();
-        WebClient uploader = mode == VideoGenerationMode.TEXT ? null : uploadClient.createUploadClient(config);
-        Map<String, String> resolvedCache = new LinkedHashMap<>();
-
-        String firstFrameUrl = null;
-        String lastFrameUrl = null;
-        List<String> referenceImageUrls = List.of();
-        List<String> referenceAudioUrls = List.of();
-        if (mode == VideoGenerationMode.KEYFRAME) {
-            firstFrameUrl = resolveAndCache(uploader, job, input.firstFrameImage(), false, resolvedCache);
-            lastFrameUrl = resolveAndCache(uploader, job, input.lastFrameImage(), false, resolvedCache);
-        } else if (mode == VideoGenerationMode.REFERENCE) {
-            referenceImageUrls = resolveAndCacheList(uploader, job, input.referenceImages(), false, resolvedCache);
-            referenceAudioUrls = resolveAndCacheList(uploader, job, input.referenceAudios(), true, resolvedCache);
-        }
-
-        String compiledPrompt = compileVideoPrompt(job, input.prompt());
-        Map<String, Object> body = ApiMartVideoPayloadBuilder.build(
-                input, compiledPrompt, firstFrameUrl, lastFrameUrl, referenceImageUrls, referenceAudioUrls);
-
-        JsonNode response = exchange(
-                client(config).post().uri(ApiMartConstants.VIDEO_CREATE_PATH)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .bodyValue(body),
-                job.getJobId(),
-                true,
-                JsonNode.class);
-        String taskId = ApiMartTaskParser.extractSubmittedTaskId(response, "视频");
-        return new GenerationSubmission(taskId, new GenerationSnapshot(GenerationJobStatus.SUBMITTED, null, null, null));
     }
 
     /** 轮询 APIMart 统一任务状态接口，返回进度或成片下载地址。 */
@@ -108,7 +115,7 @@ public class ApiMartVideoProvider extends AsyncVideoProvider {
         return ApiMartTaskParser.parseTaskSnapshot(response, job.getStatus(), true, "视频");
     }
 
-    /** 对同一视频提交中的重复参考素材去重，避免重复上传。 */
+    /** 对同一视频提交中的重复参考素材去重，每次实际上传前先复核取消状态。 */
     private String resolveAndCache(
             WebClient uploader,
             GenerationJob job,
@@ -118,9 +125,12 @@ public class ApiMartVideoProvider extends AsyncVideoProvider {
         if (reference == null || reference.isBlank()) {
             return null;
         }
+        checkNotCancelledBeforeSubmit(job);
         String key = (audio ? "audio:" : "image:") + reference.trim();
-        return cache.computeIfAbsent(key, ignored ->
-                uploadClient.resolveVideoReferenceUrl(uploader, job, reference, audio, mediaStorage));
+        return cache.computeIfAbsent(key, ignored -> {
+            checkNotCancelledBeforeSubmit(job);
+            return uploadClient.resolveVideoReferenceUrl(uploader, job, reference, audio, mediaStorage);
+        });
     }
 
     /** 按原始顺序解析一组参考图片或参考音频引用。 */

@@ -7,6 +7,7 @@ import {
   streamCreativeRunEvents,
 } from '../api/creativeRunApi'
 import { CREATIVE_TERMINAL_STATUSES } from '../constants/changeSet'
+import { getErrorMessage } from '@/lib/errors'
 import { createSequenceBuffer, loadTimelineSince } from './creativeTimeline'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 
@@ -133,8 +134,8 @@ export default function useCreativeRunActivity(
             replayAgain = true
           }
         } while (replayAgain && !stopped)
-      } catch (failure: any) {
-        if (!stopped) setError(failure?.message || String(failure))
+      } catch (failure: unknown) {
+        if (!stopped) setError(getErrorMessage(failure))
       } finally {
         replayPending = false
         cancelSnapshotPollIfSettled()
@@ -184,8 +185,8 @@ export default function useCreativeRunActivity(
           ])
           if (!stopped) setError('')
         } while (snapshotAgain && !stopped)
-      } catch (failure: any) {
-        if (!stopped) setError(failure?.message || String(failure))
+      } catch (failure: unknown) {
+        if (!stopped) setError(getErrorMessage(failure))
       } finally {
         snapshotPending = false
         const caughtUp = latestGraph ? sequence.cursor >= (latestGraph.throughSequence || 0) : false
@@ -222,8 +223,8 @@ export default function useCreativeRunActivity(
           },
           controller.signal,
         )
-      } catch (failure: any) {
-        if (!stopped && !controller.signal.aborted) setError(failure?.message || String(failure))
+      } catch (failure: unknown) {
+        if (!stopped && !controller.signal.aborted) setError(getErrorMessage(failure))
       } finally {
         flushStream()
       }

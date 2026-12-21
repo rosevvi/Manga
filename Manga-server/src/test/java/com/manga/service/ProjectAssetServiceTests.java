@@ -247,15 +247,22 @@ class ProjectAssetServiceTests {
         ProjectRevisionService revisions = mock(ProjectRevisionService.class);
         ImageGenerationConfigService imageConfigs = mock(ImageGenerationConfigService.class);
 
+        ProjectService projectService = mock(ProjectService.class);
+        MediaStorageService mediaStorage = mock(MediaStorageService.class);
+        GenerationMediaObjectRepository mediaObjects = mock(GenerationMediaObjectRepository.class);
+        AssetVisualReferenceResolver referenceResolver = new AssetVisualReferenceResolver(repository, mediaStorage, mediaObjects);
+        AssetVisualGenerationSettingsBuilder settingsBuilder = new AssetVisualGenerationSettingsBuilder(
+                repository, projectService, imageConfigs, referenceResolver);
         ProjectAssetService target = new ProjectAssetService(
                 repository,
-                mock(ProjectService.class),
+                projectService,
                 revisions,
-                imageConfigs,
-                mock(MediaStorageService.class),
-                mock(GenerationMediaObjectRepository.class),
+                mediaStorage,
                 mock(StoryboardShotRepository.class),
-                mock(StoryboardShotService.class));
+                mock(StoryboardShotService.class),
+                null,
+                referenceResolver,
+                settingsBuilder);
 
         ProxyFactory proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);

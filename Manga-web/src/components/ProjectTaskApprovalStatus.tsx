@@ -5,6 +5,7 @@ import { APPROVAL_POLL_MS, CREATIVE_TERMINAL_STATUSES } from '@/constants/change
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { openCreativeTask, RUN_STATUS_LABEL } from './creativeTaskEvents'
 import { Button } from '@/components/ui/button'
+import { getErrorMessage, getErrorStatus } from '@/lib/errors'
 
 const STATUS_RETRY_LIMIT = 3
 
@@ -44,10 +45,11 @@ export default function ProjectTaskApprovalStatus({
         } else if (next.status === 'COMPLETED') {
           notifyCreativeProjectChanged(projectId)
         }
-      } catch (failure: any) {
+      } catch (failure: unknown) {
         if (!active) return
-        setError(failure?.message || String(failure))
-        const recoverable = failure instanceof TypeError || failure?.status === 429 || failure?.status >= 500
+        setError(getErrorMessage(failure))
+        const status = getErrorStatus(failure) ?? 0
+        const recoverable = failure instanceof TypeError || status === 429 || status >= 500
         if (recoverable && ++failures <= STATUS_RETRY_LIMIT) {
           timer = window.setTimeout(check, APPROVAL_POLL_MS)
         }

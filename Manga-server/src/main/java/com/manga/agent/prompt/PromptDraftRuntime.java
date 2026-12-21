@@ -1,7 +1,5 @@
 package com.manga.agent.prompt;
 
-import com.fasterxml.jackson.core.io.JsonEOFException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.generation.VideoGenerationMode;
@@ -9,26 +7,19 @@ import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.prompt.PromptDraftRequest.Field;
 import com.manga.agent.prompt.PromptDraftRequest.ShotDraft;
 import com.manga.agent.prompt.PromptDraftRequest.VideoReferenceHint;
-import com.manga.common.constant.WorldVisualBibleConstants;
 import com.manga.common.enums.AssetReferenceRole;
 import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetKind;
-import com.manga.dto.ProjectAssetContracts;
-import com.manga.dto.WorldBibleDraftPayload;
-import com.manga.dto.WorldBibleSceneTopologyPatch;
 import com.manga.dto.WorldVisualBible;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
- * 将已验证的创作上下文或翻译请求编译为提示词设计师指令，并严格校验模型输出的结构化单字段结果。
+ * 将已验证的创作上下文或翻译请求编译为提示词设计师指令，输出解析与校验委托给 {@link PromptDraftOutputParser}。
  */
-@Slf4j
 public final class PromptDraftRuntime {
 
     /** 镜头静态生图纯英文提示词生成规则。 */
@@ -127,7 +118,7 @@ public final class PromptDraftRuntime {
     }
 
     /**
-     * 校验模型返回的结构化 JSON 对象，提取主文本与可选译文，失败时记录可按步骤关联的诊断信息。
+     * 校验模型返回的结构化 JSON 对象，提取主文本与可选译文，委托给 {@link PromptDraftOutputParser} 执行。
      *
      * @param storedJson 快照 JSON
      * @param modelOutput 模型原始输出文本
@@ -136,53 +127,7 @@ public final class PromptDraftRuntime {
      * @return 清洗并校验通过后的双语或单语输出结果
      */
     public static PromptDraftOutput parseOutput(String storedJson, String modelOutput, ChangeSetCodec codec, String stepId) {
-        PromptDraftSnapshot snapshot = codec.read(storedJson, PromptDraftSnapshot.class);
-        Field field = resolveField(snapshot);
-        PromptDraftMode mode = PromptDraftMode.resolve(snapshot.mode());
-        boolean allowsEmpty = mode == PromptDraftMode.GENERATE && field.isAllowsEmpty();
-        boolean expectsBilingual = mode == PromptDraftMode.GENERATE && field.getDefaultLanguage().isEnglish();
-        int responseChars = modelOutput == null ? 0 : modelOutput.length();
-        if (!StringUtils.hasText(modelOutput)) {
-            throw invalidOutput(stepId, field, mode, "EMPTY_RESPONSE", responseChars, null, null);
-        }
-        String candidate = stripCodeFence(modelOutput.strip());
-        JsonNode json = parseStructuredJsonObject(candidate, codec, stepId, field, mode, responseChars);
-        if (json == null || !json.isObject()) {
-            throw invalidOutput(stepId, field, mode, "EXPECTED_JSON_OBJECT", responseChars, null, null);
-        }
-        if (mode == PromptDraftMode.GENERATE && field == Field.ASSET_PROFILE) {
-            return parseAssetProfileOutput(Objects.requireNonNull(snapshot.context()), json, codec, stepId, responseChars);
-        }
-        if (mode == PromptDraftMode.GENERATE && field == Field.WORLD_VISUAL_BIBLE) {
-            return parseWorldVisualBibleOutput(json, codec, stepId, responseChars);
-        }
-        JsonNode valueNode = json.path(PromptDraftConstants.JSON_VALUE_FIELD);
-        if (!valueNode.isTextual()) {
-            throw invalidOutput(stepId, field, mode, "INVALID_VALUE_FIELD", responseChars, null, null);
-        }
-        String primary = valueNode.textValue().strip();
-        int valueChars = primary.length();
-        if (valueChars > field.getMaxLength()) {
-            throw invalidLength(stepId, field, mode, "INVALID_VALUE_LENGTH", responseChars, valueChars, null, valueChars);
-        }
-        if (!allowsEmpty && primary.isEmpty()) {
-            throw invalidOutput(stepId, field, mode, "INVALID_VALUE_LENGTH", responseChars, valueChars, null);
-        }
-        if (json.size() == 1) {
-            return new PromptDraftOutput(primary, null);
-        }
-        JsonNode zhNode = json.path(PromptDraftConstants.JSON_ZH_FIELD);
-        if (!expectsBilingual || json.size() != 2 || zhNode.isMissingNode()) {
-            throw invalidOutput(stepId, field, mode, "UNEXPECTED_JSON_FIELDS", responseChars, valueChars, null);
-        }
-        if (!zhNode.isTextual()) {
-            throw invalidOutput(stepId, field, mode, "INVALID_ZH_FIELD", responseChars, valueChars, null);
-        }
-        String zh = zhNode.textValue().strip();
-        if (zh.length() > field.getMaxLength()) {
-            throw invalidLength(stepId, field, mode, "INVALID_ZH_LENGTH", responseChars, valueChars, zh.length(), zh.length());
-        }
-        return new PromptDraftOutput(primary, zh.isEmpty() ? null : zh);
+        return PromptDraftOutputParser.parse(storedJson, modelOutput, codec, stepId);
     }
 
     /** 构造起草模式（GENERATE）的完整指令，双语英文提示词字段要求单次同时产出纯英文原稿与配套中文译文。 */
@@ -604,235 +549,6 @@ public final class PromptDraftRuntime {
         };
     }
 
-    /** 校验并规范化《世界美术圣经》及场景空间拓扑结构化 JSON，平滑裁剪轻微超长段落并过滤非法拓扑条目。 */
-    private static PromptDraftOutput parseWorldVisualBibleOutput(
-            JsonNode json,
-            ChangeSetCodec codec,
-            String stepId,
-            int responseChars) {
-        JsonNode root = unwrapAssetProfileNode(json, codec);
-        String renderingMedium = readWorldBibleSection(root, WorldVisualBibleConstants.KEY_RENDERING_MEDIUM, stepId, responseChars);
-        String colorScript = readWorldBibleSection(root, WorldVisualBibleConstants.KEY_COLOR_SCRIPT, stepId, responseChars);
-        String architectureMaterials = readWorldBibleSection(root, WorldVisualBibleConstants.KEY_ARCHITECTURE_MATERIALS, stepId, responseChars);
-        String natureLandscape = readWorldBibleSection(root, WorldVisualBibleConstants.KEY_NATURE_LANDSCAPE, stepId, responseChars);
-        String avoidRules = readWorldBibleSection(root, WorldVisualBibleConstants.KEY_AVOID_RULES, stepId, responseChars);
-        if (!StringUtils.hasText(renderingMedium)
-                && !StringUtils.hasText(colorScript)
-                && !StringUtils.hasText(architectureMaterials)
-                && !StringUtils.hasText(natureLandscape)) {
-            throw invalidOutput(stepId, Field.WORLD_VISUAL_BIBLE, PromptDraftMode.GENERATE,
-                    "EMPTY_WORLD_VISUAL_BIBLE", responseChars, 0, null);
-        }
-        List<WorldBibleSceneTopologyPatch> topology = parseSceneTopologyArray(root.get(WorldVisualBibleConstants.KEY_SCENE_TOPOLOGY));
-        WorldBibleDraftPayload payload = new WorldBibleDraftPayload(
-                renderingMedium,
-                colorScript,
-                architectureMaterials,
-                natureLandscape,
-                avoidRules,
-                topology);
-        String serialized = codec.write(payload);
-        if (serialized.length() > Field.WORLD_VISUAL_BIBLE.getMaxLength()) {
-            throw invalidLength(stepId, Field.WORLD_VISUAL_BIBLE, PromptDraftMode.GENERATE,
-                    "INVALID_VALUE_LENGTH", responseChars, serialized.length(), null, serialized.length());
-        }
-        return new PromptDraftOutput(serialized, null);
-    }
-
-    /** 读取《世界美术圣经》单个文本维度并按安全上限平滑裁剪。 */
-    private static String readWorldBibleSection(JsonNode root, String key, String stepId, int responseChars) {
-        JsonNode node = root.get(key);
-        if (node == null || node.isNull()) {
-            return "";
-        }
-        if (!node.isTextual()) {
-            throw invalidOutput(stepId, Field.WORLD_VISUAL_BIBLE, PromptDraftMode.GENERATE,
-                    "INVALID_WORLD_BIBLE_FIELD_" + key, responseChars, null, null);
-        }
-        return clampAssetField(node.textValue(), WorldVisualBibleConstants.SECTION_MAX_LENGTH);
-    }
-
-    /** 容错解析《世界美术圣经》中的场景空间拓扑数组，忽略空名或结构不合法项。 */
-    private static List<WorldBibleSceneTopologyPatch> parseSceneTopologyArray(JsonNode arrayNode) {
-        if (arrayNode == null || !arrayNode.isArray()) {
-            return List.of();
-        }
-        List<WorldBibleSceneTopologyPatch> result = new ArrayList<>();
-        for (JsonNode item : arrayNode) {
-            if (item == null || !item.isObject()) {
-                continue;
-            }
-            String sceneName = textFieldOrEmpty(item, "sceneName");
-            if (!StringUtils.hasText(sceneName)) {
-                continue;
-            }
-            String parentSceneName = textFieldOrEmpty(item, "parentSceneName");
-            String spatialRelation = clampAssetField(
-                    textFieldOrEmpty(item, "spatialRelation"),
-                    WorldVisualBibleConstants.SPATIAL_RELATION_MAX_LENGTH);
-            result.add(new WorldBibleSceneTopologyPatch(
-                    sceneName,
-                    StringUtils.hasText(parentSceneName) ? parentSceneName : null,
-                    StringUtils.hasText(spatialRelation) ? spatialRelation : null));
-        }
-        return List.copyOf(result);
-    }
-
-    /** 读取 JSON 对象中的字符串字段并去除首尾空白。 */
-    private static String textFieldOrEmpty(JsonNode node, String field) {
-        JsonNode value = node.get(field);
-        return value != null && value.isTextual() ? value.textValue().strip() : "";
-    }
-
-    /** 校验并规范化美术概念设计师返回的扁平 JSON，保留原资产名、按类别过滤字段并对轻微超长字段做平滑句界截断。 */
-    private static PromptDraftOutput parseAssetProfileOutput(
-            PromptDraftContext context,
-            JsonNode json,
-            ChangeSetCodec codec,
-            String stepId,
-            int responseChars) {
-        if (context.asset() == null || context.asset().kind() == null || context.asset().fields() == null) {
-            throw invalidOutput(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE, "MISSING_ASSET_CONTEXT", responseChars, null, null);
-        }
-        JsonNode profileNode = unwrapAssetProfileNode(json, codec);
-        ProjectAssetKind kind = context.asset().kind();
-        ProjectAssetContracts.Fields baseline = context.asset().fields();
-        if (!hasRecognizedAssetField(profileNode, kind)) {
-            throw invalidOutput(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE, "UNEXPECTED_ASSET_PROFILE_FIELDS", responseChars, null, null);
-        }
-        String displayName = StringUtils.hasText(baseline.displayName()) ? baseline.displayName().strip() : "";
-        String overview = readAssetProfileField(profileNode, "overview", baseline.overview(), 2000, stepId, responseChars);
-        String roleLabel = kind == ProjectAssetKind.CHARACTER
-                ? readAssetProfileField(profileNode, "roleLabel", baseline.roleLabel(), 40, stepId, responseChars) : "";
-        String identityDescription = kind == ProjectAssetKind.CHARACTER
-                ? readAssetProfileField(profileNode, "identityDescription", baseline.identityDescription(), 300, stepId, responseChars) : "";
-        String ageGroup = kind == ProjectAssetKind.CHARACTER
-                ? readAssetProfileField(profileNode, "ageGroup", baseline.ageGroup(), 40, stepId, responseChars) : "";
-        String appearanceDescription = kind == ProjectAssetKind.CHARACTER
-                ? readAssetProfileField(profileNode, "appearanceDescription", baseline.appearanceDescription(), 800, stepId, responseChars) : "";
-        String costumeDescription = kind == ProjectAssetKind.CHARACTER
-                ? readAssetProfileField(profileNode, "costumeDescription", baseline.costumeDescription(), 800, stepId, responseChars) : "";
-        String locationDescription = kind == ProjectAssetKind.SCENE
-                ? readAssetProfileField(profileNode, "locationDescription", baseline.locationDescription(), 300, stepId, responseChars) : "";
-        String environmentDescription = kind == ProjectAssetKind.SCENE
-                ? readAssetProfileField(profileNode, "environmentDescription", baseline.environmentDescription(), 800, stepId, responseChars) : "";
-        String lightingDescription = kind == ProjectAssetKind.SCENE
-                ? readAssetProfileField(profileNode, "lightingDescription", baseline.lightingDescription(), 300, stepId, responseChars) : "";
-        String materialDescription = kind == ProjectAssetKind.PROP
-                ? readAssetProfileField(profileNode, "materialDescription", baseline.materialDescription(), 300, stepId, responseChars) : "";
-        boolean hasContent = switch (kind) {
-            case CHARACTER -> StringUtils.hasText(overview) || StringUtils.hasText(appearanceDescription) || StringUtils.hasText(costumeDescription);
-            case SCENE -> StringUtils.hasText(overview) || StringUtils.hasText(environmentDescription)
-                    || StringUtils.hasText(locationDescription) || StringUtils.hasText(lightingDescription);
-            case PROP -> StringUtils.hasText(overview) || StringUtils.hasText(materialDescription);
-        };
-        if (!hasContent) {
-            throw invalidOutput(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE, "EMPTY_ASSET_PROFILE", responseChars, 0, null);
-        }
-        ProjectAssetContracts.Fields enriched = new ProjectAssetContracts.Fields(
-                displayName,
-                overview,
-                roleLabel,
-                identityDescription,
-                ageGroup,
-                appearanceDescription,
-                costumeDescription,
-                locationDescription,
-                environmentDescription,
-                lightingDescription,
-                materialDescription,
-                baseline.parentAssetId(),
-                baseline.spatialRelation());
-        String serialized = codec.write(enriched);
-        if (serialized.length() > Field.ASSET_PROFILE.getMaxLength()) {
-            throw invalidLength(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE,
-                    "INVALID_VALUE_LENGTH", responseChars, serialized.length(), null, serialized.length());
-        }
-        return new PromptDraftOutput(serialized, null);
-    }
-
-    /** 容错解包模型偶发将资产 JSON 包裹在 {"value": ...} 中的情况。 */
-    private static JsonNode unwrapAssetProfileNode(JsonNode json, ChangeSetCodec codec) {
-        if (json.size() == 1 && json.has(PromptDraftConstants.JSON_VALUE_FIELD)) {
-            JsonNode wrapped = json.get(PromptDraftConstants.JSON_VALUE_FIELD);
-            if (wrapped.isObject()) {
-                return wrapped;
-            }
-            if (wrapped.isTextual()) {
-                String inner = stripCodeFence(wrapped.textValue().strip());
-                if (inner.startsWith("{")) {
-                    try {
-                        JsonNode parsed = codec.singleTree(inner);
-                        if (parsed != null && parsed.isObject()) {
-                            return parsed;
-                        }
-                    } catch (IllegalStateException ignored) {
-                        // 交由后续字段校验统一报错
-                    }
-                }
-            }
-        }
-        return json;
-    }
-
-    /** 确认返回的 JSON 至少包含一个当前资产类别合法的设定键，避免接受完全无关的 JSON 对象。 */
-    private static boolean hasRecognizedAssetField(JsonNode node, ProjectAssetKind kind) {
-        if (node.has("overview")) {
-            return true;
-        }
-        return switch (kind) {
-            case CHARACTER -> node.has("roleLabel") || node.has("identityDescription") || node.has("ageGroup")
-                    || node.has("appearanceDescription") || node.has("costumeDescription");
-            case SCENE -> node.has("locationDescription") || node.has("environmentDescription") || node.has("lightingDescription");
-            case PROP -> node.has("materialDescription");
-        };
-    }
-
-    /** 读取单个资产设定字段，缺失或留空时回退既有值，超长时按自然句界平滑裁剪至数据库上限。 */
-    private static String readAssetProfileField(
-            JsonNode node,
-            String key,
-            String fallback,
-            int maxChars,
-            String stepId,
-            int responseChars) {
-        JsonNode valueNode = node.get(key);
-        if (valueNode == null || valueNode.isNull()) {
-            return clampAssetField(fallback, maxChars);
-        }
-        if (!valueNode.isTextual()) {
-            throw invalidOutput(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE,
-                    "INVALID_ASSET_FIELD_" + key, responseChars, null, null);
-        }
-        String text = valueNode.textValue().strip();
-        if (text.isEmpty()) {
-            return clampAssetField(fallback, maxChars);
-        }
-        return clampAssetField(text, maxChars);
-    }
-
-    /** 将轻微超长的字段按最近的句末标点平滑截断至列上限，避免因多出十余字丢弃整份概念设计。 */
-    private static String clampAssetField(String raw, int maxChars) {
-        if (!StringUtils.hasText(raw)) {
-            return "";
-        }
-        String trimmed = raw.strip();
-        if (trimmed.length() <= maxChars) {
-            return trimmed;
-        }
-        String cut = trimmed.substring(0, maxChars);
-        int minBoundary = (int) (maxChars * 0.7);
-        int lastSentence = -1;
-        for (int i = cut.length() - 1; i >= minBoundary; i--) {
-            char ch = cut.charAt(i);
-            if (ch == '。' || ch == '！' || ch == '？' || ch == '；' || ch == '.' || ch == '!' || ch == '?' || ch == ';') {
-                lastSentence = i;
-                break;
-            }
-        }
-        return lastSentence >= minBoundary ? cut.substring(0, lastSentence + 1).strip() : cut.strip();
-    }
-
     /** 结合当前视频目标时长、画幅与已挂载参考素材动态拼装视觉演出导演指令。 */
     private static String buildShotStagingRule(PromptDraftContext context) {
         ShotDraft shot = context.shot();
@@ -923,198 +639,7 @@ public final class PromptDraftRuntime {
         return VisualPromptTemplate.forKind(kind);
     }
 
-    /** 从快照中解析目标字段枚举，同时兼容起草模式与互译模式。 */
-    private static Field resolveField(PromptDraftSnapshot snapshot) {
-        PromptDraftMode mode = PromptDraftMode.resolve(snapshot.mode());
-        if (mode == PromptDraftMode.TRANSLATE && snapshot.translation() != null) {
-            return snapshot.translation().field();
-        }
-        if (snapshot.context() != null) {
-            return snapshot.context().field();
-        }
-        throw invalid();
-    }
-
-    /** 剥离模型偶发附带的 Markdown 代码块围栏。 */
-    private static String stripCodeFence(String candidate) {
-        int firstLine = candidate.indexOf('\n');
-        int markerLength = PromptDraftConstants.CODE_FENCE_MARKER.length();
-        if (candidate.startsWith(PromptDraftConstants.CODE_FENCE_MARKER)
-                && candidate.endsWith(PromptDraftConstants.CODE_FENCE_MARKER)
-                && firstLine > 0
-                && firstLine < candidate.length() - markerLength) {
-            return candidate.substring(firstLine + 1, candidate.length() - markerLength).strip();
-        }
-        return candidate;
-    }
-
-    /**
-     * 优先严格解析单个 JSON 对象；仅在模型偶发于 JSON 前后附带说明文字、代码块围栏或字符串内出现未转义换行时做安全提取修复，
-     * 仍严格拒绝截断 JSON（INCOMPLETE_JSON）与多对象拼贴。
-     */
-    private static JsonNode parseStructuredJsonObject(
-            String candidate,
-            ChangeSetCodec codec,
-            String stepId,
-            Field field,
-            PromptDraftMode mode,
-            int responseChars) {
-        IllegalStateException firstFailure;
-        try {
-            return codec.singleTree(candidate);
-        } catch (IllegalStateException failure) {
-            firstFailure = failure;
-        }
-        if (firstFailure.getCause() instanceof JsonEOFException) {
-            throw invalidOutput(stepId, field, mode, "INCOMPLETE_JSON", responseChars, null, null);
-        }
-        String extracted = extractEmbeddedJsonObject(candidate);
-        if (extracted != null) {
-            try {
-                return codec.singleTree(extracted);
-            } catch (IllegalStateException secondFailure) {
-                if (secondFailure.getCause() instanceof JsonEOFException) {
-                    throw invalidOutput(stepId, field, mode, "INCOMPLETE_JSON", responseChars, null, null);
-                }
-                String escaped = escapeUnescapedControlCharsInStrings(extracted);
-                if (!escaped.equals(extracted)) {
-                    try {
-                        return codec.singleTree(escaped);
-                    } catch (IllegalStateException ignored) {
-                        // 交由统一错误路径拒绝
-                    }
-                }
-            }
-        }
-        String escapedCandidate = escapeUnescapedControlCharsInStrings(candidate);
-        if (!escapedCandidate.equals(candidate)) {
-            try {
-                return codec.singleTree(escapedCandidate);
-            } catch (IllegalStateException ignored) {
-                // 交由统一错误路径拒绝
-            }
-        }
-        throw invalidOutput(stepId, field, mode, "MALFORMED_JSON", responseChars, null, null);
-    }
-
-    /** 从带有前后缀说明或内嵌代码块的模型回复中提取唯一的平衡 JSON 对象；存在多个顶层对象时返回 null 拒绝。 */
-    private static String extractEmbeddedJsonObject(String raw) {
-        if (!StringUtils.hasText(raw)) {
-            return null;
-        }
-        String target = raw;
-        int fenceStart = raw.indexOf(PromptDraftConstants.CODE_FENCE_MARKER);
-        if (fenceStart >= 0) {
-            int fenceNewline = raw.indexOf('\n', fenceStart + PromptDraftConstants.CODE_FENCE_MARKER.length());
-            int fenceEnd = fenceNewline > 0 ? raw.indexOf(PromptDraftConstants.CODE_FENCE_MARKER, fenceNewline + 1) : -1;
-            if (fenceNewline > 0 && fenceEnd > fenceNewline) {
-                target = raw.substring(fenceNewline + 1, fenceEnd).strip();
-            }
-        }
-        int start = target.indexOf('{');
-        if (start < 0) {
-            return null;
-        }
-        boolean inString = false;
-        boolean escaping = false;
-        int depth = 0;
-        int end = -1;
-        for (int i = start; i < target.length(); i++) {
-            char ch = target.charAt(i);
-            if (escaping) {
-                escaping = false;
-                continue;
-            }
-            if (inString) {
-                if (ch == '\\') {
-                    escaping = true;
-                } else if (ch == '"') {
-                    inString = false;
-                }
-                continue;
-            }
-            if (ch == '"') {
-                inString = true;
-            } else if (ch == '{') {
-                depth++;
-            } else if (ch == '}') {
-                depth--;
-                if (depth == 0) {
-                    end = i;
-                    break;
-                }
-            }
-        }
-        if (end < 0) {
-            return null;
-        }
-        // 若闭合后还出现第二个 JSON 对象起始符，则拒绝猜测，维持单对象严格契约。
-        if (target.indexOf('{', end + 1) >= 0) {
-            return null;
-        }
-        return target.substring(start, end + 1).strip();
-    }
-
-    /** 将 JSON 字符串字面量内偶发未转义的原始换行/制表符转义为合法 JSON 序列，不改写结构字符。 */
-    private static String escapeUnescapedControlCharsInStrings(String json) {
-        StringBuilder out = new StringBuilder(json.length() + 16);
-        boolean inString = false;
-        boolean escaping = false;
-        for (int i = 0; i < json.length(); i++) {
-            char ch = json.charAt(i);
-            if (escaping) {
-                out.append(ch);
-                escaping = false;
-                continue;
-            }
-            if (inString) {
-                if (ch == '\\') {
-                    out.append(ch);
-                    escaping = true;
-                } else if (ch == '"') {
-                    out.append(ch);
-                    inString = false;
-                } else if (ch == '\n') {
-                    out.append("\\n");
-                } else if (ch == '\r') {
-                    out.append("\\r");
-                } else if (ch == '\t') {
-                    out.append("\\t");
-                } else {
-                    out.append(ch);
-                }
-            } else {
-                if (ch == '"') {
-                    inString = true;
-                }
-                out.append(ch);
-            }
-        }
-        return out.toString();
-    }
-
-    /** 只记录校验分支和长度，模型正文与解析异常内容不进入日志。 */
-    private static AgentRuntimeException invalidOutput(String stepId, Field field, PromptDraftMode mode,
-            String reason, int responseChars, Integer valueChars, Integer zhChars) {
-        log.warn("Prompt draft output rejected stepId={} field={} mode={} reason={} responseChars={} "
-                        + "valueChars={} zhChars={} maxFieldChars={}",
-                stepId, field, mode, reason, responseChars, valueChars, zhChars, field.getMaxLength());
-        return invalid();
-    }
-
-    /** 记录超长拒绝日志并返回带明确字数信息的友好提示，便于用户重试或精简引导词。 */
-    private static AgentRuntimeException invalidLength(String stepId, Field field, PromptDraftMode mode,
-            String reason, int responseChars, Integer valueChars, Integer zhChars, int actualChars) {
-        log.warn("Prompt draft output rejected stepId={} field={} mode={} reason={} responseChars={} "
-                        + "valueChars={} zhChars={} maxFieldChars={}",
-                stepId, field, mode, reason, responseChars, valueChars, zhChars, field.getMaxLength());
-        return new AgentRuntimeException(
-                CreativeErrorCode.STEP_RESULT_REQUIRED,
-                "AI 生成的内容超出字段长度上限（当前 %d 字，上限 %d 字），请重新生成或适当精简引导要求"
-                        .formatted(actualChars, field.getMaxLength()));
-    }
-
-    /** 构造模型结果不符合字段协议时的统一运行时异常。 */
+    /** 构造模型上下文不符合字段协议时的统一运行时异常。 */
     private static AgentRuntimeException invalid() {
         return new AgentRuntimeException(CreativeErrorCode.STEP_RESULT_REQUIRED, PromptDraftConstants.INVALID_RESULT_MESSAGE);
     }

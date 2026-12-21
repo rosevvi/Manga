@@ -35,24 +35,30 @@ public class AgnesVideoProvider extends AsyncVideoProvider {
     @Override
     public GenerationProviderKey key() { return GenerationProviderKey.AGNES; }
 
-    /** 提交已审批的参数（含文生/首尾帧/多模态参考），只记录 video_id 作为轮询标识。 */
+    /** 提交已审批的参数（含文生/首尾帧/多模态参考），解析参考素材间隙及正式提交前实时检查取消状态。 */
     @Override
     public GenerationSubmission submit(GenerationJob job) {
-        ResolvedAiProviderConfig config = resolve(job);
-        var input = codec.read(job.getRequestJson(), VideoGenerationChange.class);
-        if (!input.model().equals(config.defaultModel())) throw new GenerationException(GenerationError.AUTHENTICATION);
-        VideoRequest request = buildVideoRequest(job, input, job.getUserId());
-        VideoResponse response = exchange(client(config).post().uri(CREATE_PATH)
-                .contentType(MediaType.APPLICATION_JSON).bodyValue(request), job.getJobId(), true, VideoResponse.class);
-        if (response.videoId() == null || !VIDEO_ID.matcher(response.videoId()).matches()) {
-            log.warn("Agnes video submit invalid videoId jobId={} videoIdPresent={} videoIdLength={} status={}",
-                    job.getJobId(), response.videoId() != null,
-                    response.videoId() == null ? 0 : response.videoId().length(), safeStatus(response.status()));
-            String detail = GenerationErrorFormatter.fromProviderPayload("供应商未返回有效的 video_id",
-                    response.message(), response.error());
-            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN, detail);
+        try {
+            checkNotCancelledBeforeSubmit(job);
+            ResolvedAiProviderConfig config = resolve(job);
+            var input = codec.read(job.getRequestJson(), VideoGenerationChange.class);
+            if (!input.model().equals(config.defaultModel())) throw new GenerationException(GenerationError.AUTHENTICATION);
+            VideoRequest request = buildVideoRequest(job, input, job.getUserId());
+            checkNotCancelledBeforeSubmit(job);
+            VideoResponse response = exchange(client(config).post().uri(CREATE_PATH)
+                    .contentType(MediaType.APPLICATION_JSON).bodyValue(request), job.getJobId(), true, VideoResponse.class);
+            if (response.videoId() == null || !VIDEO_ID.matcher(response.videoId()).matches()) {
+                log.warn("Agnes video submit invalid videoId jobId={} videoIdPresent={} videoIdLength={} status={}",
+                        job.getJobId(), response.videoId() != null,
+                        response.videoId() == null ? 0 : response.videoId().length(), safeStatus(response.status()));
+                String detail = GenerationErrorFormatter.fromProviderPayload("供应商未返回有效的 video_id",
+                        response.message(), response.error());
+                throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN, detail);
+            }
+            return new GenerationSubmission(response.videoId(), snapshot(response, job.getStatus()));
+        } catch (GenerationSubmissionAbortedException aborted) {
+            return cancelledBeforeSubmit();
         }
-        return new GenerationSubmission(response.videoId(), snapshot(response, job.getStatus()));
     }
 
     /** 用冻结模型及供应商视频 ID 读取事实，忽略供应商内部进度字段。 */
@@ -103,11 +109,11 @@ public class AgnesVideoProvider extends AsyncVideoProvider {
         List<String> images = null;
         List<String> audios = null;
         if (mode == VideoGenerationMode.KEYFRAME) {
-            firstFrame = resolveMediaInput(input.firstFrameImage(), userId, false, remainingLocalBytes);
-            lastFrame = resolveMediaInput(input.lastFrameImage(), userId, false, remainingLocalBytes);
+            firstFrame = resolveMediaInput(job, input.firstFrameImage(), userId, false, remainingLocalBytes);
+            lastFrame = resolveMediaInput(job, input.lastFrameImage(), userId, false, remainingLocalBytes);
         } else if (mode == VideoGenerationMode.REFERENCE) {
-            images = resolveMediaList(input.referenceImages(), userId, false, remainingLocalBytes);
-            audios = resolveMediaList(input.referenceAudios(), userId, true, remainingLocalBytes);
+            images = resolveMediaList(job, input.referenceImages(), userId, false, remainingLocalBytes);
+            audios = resolveMediaList(job, input.referenceAudios(), userId, true, remainingLocalBytes);
         }
         String compiledPrompt = compileVideoPrompt(job, input.prompt());
         return new VideoRequest(

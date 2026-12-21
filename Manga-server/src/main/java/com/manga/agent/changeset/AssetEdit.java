@@ -69,7 +69,7 @@ public record AssetEdit(
     ) {
         private static final Fields EMPTY = new Fields("", "", "", "", "", "", "", "", "", "", "");
 
-        /** 转换为领域服务使用的完整资料。 */
+        /** 转换为领域服务使用的完整资料，保留既有场景母子拓扑信息。 */
         public Fields merge(Fields current) {
             Fields source = current == null ? EMPTY : current;
             return new Fields(value(displayName, source.displayName()), value(overview, source.overview()),
@@ -77,7 +77,8 @@ public record AssetEdit(
                     value(ageGroup, source.ageGroup()), value(appearanceDescription, source.appearanceDescription()),
                     value(costumeDescription, source.costumeDescription()), value(locationDescription, source.locationDescription()),
                     value(environmentDescription, source.environmentDescription()), value(lightingDescription, source.lightingDescription()),
-                    value(materialDescription, source.materialDescription()));
+                    value(materialDescription, source.materialDescription()),
+                    source.parentAssetId(), source.spatialRelation());
         }
 
         private static String value(String replacement, String current) {

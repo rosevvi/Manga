@@ -12,6 +12,7 @@ import MediaLoadingPlaceholder from './MediaLoadingPlaceholder'
 import TaskImageResultActions from './TaskImageResultActions'
 import { CREATIVE_PROJECT_CHANGED, notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { CHANGE_SET_KIND, REVISION_CONFLICT_CODE } from '@/constants/changeSet'
+import { getErrorCode, getErrorMessage } from '@/lib/errors'
 import {
   GENERATION_PAGE_SIZE,
   GENERATION_POLL_MS,
@@ -255,10 +256,10 @@ function GenerationResultItem({
       await adoptGeneratedArtifact(accessToken, job.jobId, adoption.target.projectRevision)
       notifyCreativeProjectChanged(job.projectId)
       if (mounted.current) { setAdoption(null); onChanged() }
-    } catch (failure: any) {
+    } catch (failure: unknown) {
       if (mounted.current) {
-        setError(failure?.message || String(failure))
-        if (failure?.code === REVISION_CONFLICT_CODE) setAdoptionConflict(true)
+        setError(getErrorMessage(failure))
+        if (getErrorCode(failure) === REVISION_CONFLICT_CODE) setAdoptionConflict(true)
       }
     } finally {
       if (mounted.current) setBusy(false)

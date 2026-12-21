@@ -36,6 +36,7 @@ import com.manga.repository.CreativeStepRepository;
 import com.manga.repository.ProjectAssetRepository;
 import com.manga.repository.StoryboardShotRepository;
 import com.manga.service.ProjectRevisionService;
+import com.manga.service.WorldVisualBibleCodec;
 import jakarta.validation.Validation;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
@@ -90,7 +91,16 @@ class PromptDraftServiceTests {
     private final PromptTranslationPersistenceService translationPersistence =
             new PromptTranslationPersistenceService(assets, shots, codec);
     private final PromptDraftService service = new PromptDraftService(
-            revisions, assets, shots, runs, steps, codec, admissionProvider, translationPersistence);
+            revisions,
+            runs,
+            steps,
+            codec,
+            admissionProvider,
+            translationPersistence,
+            new WorldVisualBibleCodec(codec),
+            new AssetPromptContextBuilder(revisions, assets),
+            new StoryboardPromptContextBuilder(revisions, assets, shots),
+            new WorldBiblePromptContextBuilder(assets, null, null));
 
     @Test
     void startEnrichesPresetArtStyleProjectMetadataAndAutoPrimaryAnchor() {

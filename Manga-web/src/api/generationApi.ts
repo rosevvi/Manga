@@ -1,4 +1,5 @@
 import { authorizedRequest } from './authorizedApi'
+import type { ImageGenerationModelOption } from '@/types/project'
 
 /** 作业 API 的客户端根路径。 */
 const ENDPOINT = '/generation-jobs'
@@ -46,8 +47,8 @@ export function listVideoGenerationOptions(accessToken: string) {
 }
 
 /** 返回用户启用的图片模型。 */
-export function listImageGenerationOptions(accessToken: string) {
-  return authorizedRequest(accessToken, `${ENDPOINT}/options`)
+export function listImageGenerationOptions(token: string): Promise<ImageGenerationModelOption[]> {
+  return authorizedRequest<ImageGenerationModelOption[]>(token, `${ENDPOINT}/options`)
 }
 
 /** 从服务端恢复当前页，支持限定 Run，不依赖本地临时进度。 */

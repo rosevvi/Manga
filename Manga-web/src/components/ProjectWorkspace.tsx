@@ -22,6 +22,7 @@ import { REVISION_CONFLICT_CODE } from '@/constants/changeSet'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { PROJECT_LIMITS } from '@/constants/project'
 import { queryClient, queryKeys } from '@/lib/queryClient'
+import { getErrorCode, getErrorMessage } from '@/lib/errors'
 import { toast } from '@/stores/toastStore'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -202,9 +203,9 @@ export default function ProjectWorkspace({
     setBusy(true); setError('')
     try {
       await action()
-    } catch (failure: any) {
-      if (failure?.code === REVISION_CONFLICT_CODE) setConflict(true)
-      const message = failure?.message || String(failure)
+    } catch (failure: unknown) {
+      if (getErrorCode(failure) === REVISION_CONFLICT_CODE) setConflict(true)
+      const message = getErrorMessage(failure)
       setError(message)
       toast.error(message)
     } finally {
@@ -237,11 +238,11 @@ export default function ProjectWorkspace({
     await loadWorkspace(true)
   })
 
-  const importFull = (event: ChangeEvent<HTMLInputElement>) => {
+  const importFull = (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file) return
-    void execute(async () => {
+    if (!file) return Promise.resolve()
+    return execute(async () => {
       await importProjectScript(accessToken, projectId, file, file.name.toLowerCase().endsWith('.md') ? 'MARKDOWN' : 'TXT')
       if (!dirty) setShowImport(false)
       toast.success('剧本导入任务已提交')

@@ -192,7 +192,8 @@ public class AssetEditApprovalService {
     private Fields fields(ProjectAsset asset) {
         return new Fields(asset.getDisplayName(), asset.getOverview(), asset.getRoleLabel(), asset.getIdentityDescription(),
                 asset.getAgeGroup(), asset.getAppearanceDescription(), asset.getCostumeDescription(), asset.getLocationDescription(),
-                asset.getEnvironmentDescription(), asset.getLightingDescription(), asset.getMaterialDescription());
+                asset.getEnvironmentDescription(), asset.getLightingDescription(), asset.getMaterialDescription(),
+                asset.getParentAssetId(), asset.getSpatialRelation());
     }
 
     private static BusinessException notFound() {

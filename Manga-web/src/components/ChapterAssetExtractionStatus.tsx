@@ -7,6 +7,7 @@ import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { CHAPTER_EXTRACTION_STARTED, openCreativeTask, RUN_STATUS_LABEL } from './creativeTaskEvents'
 import { queryClient, queryKeys } from '@/lib/queryClient'
+import { getErrorCode, getErrorMessage, getErrorStatus } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 
 const STATUS_POLL_INTERVAL_MS = 3000
@@ -121,15 +122,16 @@ export default function ChapterAssetExtractionStatus({
         } else {
           setChildProgress(null)
         }
-      } catch (failure: any) {
+      } catch (failure: unknown) {
         if (!active) return
-        const transient = failure instanceof TypeError || failure?.status === 429 || failure?.status >= 500
+        const status = getErrorStatus(failure) ?? 0
+        const transient = failure instanceof TypeError || status === 429 || status >= 500
         if (transient && failedReads < STATUS_RETRY_LIMIT) {
           failedReads += 1
           setError('暂时无法读取识别状态，正在重试。')
           timer = window.setTimeout(() => { void check(true) }, STATUS_RETRY_INTERVAL_MS)
         } else {
-          setError(failure?.message || String(failure))
+          setError(getErrorMessage(failure))
         }
       } finally {
         if (active) setLoading(false)
@@ -156,12 +158,12 @@ export default function ChapterAssetExtractionStatus({
       queryClient.setQueryData(queryKeys.projects.chapterExtraction(projectId, chapterId), run)
       setAttempt(run)
       setReload((value) => value + 1)
-    } catch (failure: any) {
-      if (failure?.code === 'ACTIVE_RUN_CONFLICT') {
+    } catch (failure: unknown) {
+      if (getErrorCode(failure) === 'ACTIVE_RUN_CONFLICT') {
         sawActive.current = true
         setReload((value) => value + 1)
       }
-      else setError(failure?.message || String(failure))
+      else setError(getErrorMessage(failure))
     } finally {
       setStarting(false)
     }

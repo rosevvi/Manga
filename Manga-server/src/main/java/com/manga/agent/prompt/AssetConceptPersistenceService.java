@@ -1,13 +1,10 @@
 package com.manga.agent.prompt;
 
 import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.agent.domain.CreativeStepInput;
-import com.manga.agent.execution.AgentStepResult;
+import com.manga.agent.changeset.ChangeSetCorruptedException;
 import com.manga.agent.prompt.PromptDraftRequest.Field;
 import com.manga.dto.ProjectAssetContracts;
-import com.manga.entity.CreativeStep;
 import com.manga.entity.ProjectAsset;
-import com.manga.repository.CreativeStepRepository;
 import com.manga.repository.ProjectAssetRepository;
 import com.manga.service.ProjectAssetService;
 import com.manga.service.ProjectRevisionService;
@@ -19,60 +16,89 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.Objects;
+import java.util.Optional;
 
 /**
- * 负责将章节资产提取触发的自动美术概念深化结果（{@code autoApply=true}）在步骤完成后安全写回 {@code manga_project_asset}：
- * 在项目锁内比对当前资产档案是否仍与冻结基线一致，确保幂等写入且绝不覆盖用户并发进行的手动精修。
+ * 负责将自动触发的美术概念深化结果按基线比对安全写回项目资产表，避免覆盖并发人工修改。
  */
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class AssetConceptPersistenceService {
 
-    /** 项目版本锁服务。 */
     private final ProjectRevisionService revisions;
-    /** 项目资产仓储。 */
     private final ProjectAssetRepository assets;
-    /** 创作步骤仓储（用于同步等待线程按 runId 幂等兜底落库，消除与步骤执行线程的微秒级竞态）。 */
-    private final CreativeStepRepository steps;
-    /** 项目资产编辑服务。 */
+    private final PromptDraftStepReader stepReader;
     private final ProjectAssetService assetService;
-    /** JSON 编解码器。 */
     private final ChangeSetCodec codec;
 
     /**
-     * 按已完成草稿任务标识执行幂等自动落库（供同步等待方在返回前确保结果已落盘，与步骤执行器互斥去重）。
+     * 按已完成草稿任务标识执行幂等自动落库。
      *
      * @param projectId 所属项目主键
      * @param userId 发起用户主键
      * @param runId 已完成的提示词草稿 Run 标识
      * @return 是否实际执行了写入
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public boolean applyRunIfApplicable(long projectId, long userId, String runId) {
-        if (!StringUtils.hasText(runId)) {
+        Optional<CompletedPromptDraftStep> completed = stepReader.readCompletedRoot(runId);
+        if (completed.isEmpty()) {
             return false;
         }
-        CreativeStep root = steps.findByRunId(runId).stream()
-                .filter(step -> step.getParentStepId() == null)
-                .findFirst()
-                .orElse(null);
-        if (root == null || !StringUtils.hasText(root.getInputJson()) || !StringUtils.hasText(root.getOutputJson())) {
-            return false;
-        }
-        try {
-            CreativeStepInput input = codec.read(root.getInputJson(), CreativeStepInput.class);
-            AgentStepResult output = codec.read(root.getOutputJson(), AgentStepResult.class);
-            return applyIfApplicable(projectId, userId, input.instruction(), output.content());
-        } catch (RuntimeException exception) {
-            log.warn("Auto-apply asset concept by runId skipped projectId={} runId={} reason={}",
-                    projectId, runId, exception.getMessage());
-            return false;
-        }
+        CompletedPromptDraftStep step = completed.orElseThrow();
+        return applyWithOutcome(projectId, userId, step.snapshotJson(), step.outputContent()).persisted();
     }
 
     /**
-     * 当单轮 {@code ASSET_PROFILE} 任务由章节提取自动触发并完成时，自动将深化后的视觉档案写回业务表。
+     * 当单轮 {@code ASSET_PROFILE} 任务携带 {@code autoApply=true} 完成时，安全将深化后的视觉档案写回业务表，
+     * 并返回明确持久化结果。JSON 解析与资格校验均在写库前完成；数据库异常及写库期业务异常直接抛出以保证事务回滚。
+     *
+     * @param projectId 所属项目主键
+     * @param userId 发起用户主键
+     * @param snapshotJson 持久化快照 JSON
+     * @param enrichedJson 经校验的 {@link ProjectAssetContracts.Fields} JSON
+     * @return 明确标注是否落库及未落库原因的结果对象
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public PromptAutoApplyOutcome applyWithOutcome(Long projectId, Long userId, String snapshotJson, String enrichedJson) {
+        if (projectId == null || userId == null || !StringUtils.hasText(snapshotJson) || !StringUtils.hasText(enrichedJson)) {
+            return PromptAutoApplyOutcome.notPersisted("资产概念任务缺少有效上下文或输出，未自动保存。");
+        }
+        PromptDraftSnapshot snapshot;
+        try {
+            snapshot = codec.read(snapshotJson, PromptDraftSnapshot.class);
+        } catch (ChangeSetCorruptedException exception) {
+            log.warn("Auto-apply asset concept skipped due to invalid snapshot JSON projectId={} reason={}",
+                    projectId, exception.getMessage());
+            return PromptAutoApplyOutcome.notPersisted("资产概念任务上下文格式异常，未自动保存。");
+        }
+        if (PromptDraftMode.resolve(snapshot.mode()) != PromptDraftMode.GENERATE) {
+            return PromptAutoApplyOutcome.notPersisted("当前任务不是资产概念深化模式，未自动保存。");
+        }
+        PromptDraftContext context = snapshot.context();
+        if (context == null
+                || context.field() != Field.ASSET_PROFILE
+                || !Boolean.TRUE.equals(context.autoApply())
+                || context.targetAssetId() == null
+                || context.asset() == null
+                || context.asset().fields() == null) {
+            return PromptAutoApplyOutcome.notPersisted("当前任务未开启自动保存或缺少目标资产信息，未写入资产表。");
+        }
+        ProjectAssetContracts.Fields enriched;
+        try {
+            enriched = codec.read(enrichedJson, ProjectAssetContracts.Fields.class);
+        } catch (ChangeSetCorruptedException exception) {
+            log.warn("Auto-apply asset concept skipped due to invalid payload JSON projectId={} assetId={} reason={}",
+                    projectId, context.targetAssetId(), exception.getMessage());
+            return PromptAutoApplyOutcome.notPersisted("AI 返回的资产设定格式无效，未自动保存，请重试。");
+        }
+        return applyIfUnmodifiedWithOutcome(projectId, userId, context.targetAssetId(), context.asset().fields(), enriched);
+    }
+
+    /**
+     * 当单轮 {@code ASSET_PROFILE} 任务由章节提取自动触发并完成时，自动将深化后的视觉档案写回业务表；
+     * 数据解析失败在写库前安全返回 {@code false}，数据库异常或持久化业务异常直接抛出以保证事务回滚。
      *
      * @param projectId 所属项目主键
      * @param userId 发起用户主键
@@ -80,32 +106,46 @@ public class AssetConceptPersistenceService {
      * @param enrichedJson 经校验的 {@link ProjectAssetContracts.Fields} JSON
      * @return 是否实际执行了写入
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public boolean applyIfApplicable(Long projectId, Long userId, String snapshotJson, String enrichedJson) {
-        if (projectId == null || userId == null || !StringUtils.hasText(snapshotJson) || !StringUtils.hasText(enrichedJson)) {
-            return false;
+        return applyWithOutcome(projectId, userId, snapshotJson, enrichedJson).persisted();
+    }
+
+    /**
+     * 在项目锁内核对资产当前字段是否仍等于提取基线；未变更时写入深化结果，已变更或已删除时返回明确未落库原因。
+     *
+     * @param projectId 所属项目主键
+     * @param userId 发起用户主键
+     * @param assetId 目标资产主键
+     * @param baseline 深化前冻结的资产字段基线
+     * @param enriched 深化后的资产字段
+     * @return 自动落库结果
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public PromptAutoApplyOutcome applyIfUnmodifiedWithOutcome(
+            long projectId,
+            long userId,
+            long assetId,
+            ProjectAssetContracts.Fields baseline,
+            ProjectAssetContracts.Fields enriched) {
+        if (baseline == null || enriched == null || !StringUtils.hasText(enriched.displayName())) {
+            return PromptAutoApplyOutcome.notPersisted("AI 返回的资产设定缺少有效名称，未自动保存。");
         }
-        try {
-            PromptDraftSnapshot snapshot = codec.read(snapshotJson, PromptDraftSnapshot.class);
-            if (PromptDraftMode.resolve(snapshot.mode()) != PromptDraftMode.GENERATE) {
-                return false;
-            }
-            PromptDraftContext context = snapshot.context();
-            if (context == null
-                    || context.field() != Field.ASSET_PROFILE
-                    || !Boolean.TRUE.equals(context.autoApply())
-                    || context.targetAssetId() == null
-                    || context.asset() == null
-                    || context.asset().fields() == null) {
-                return false;
-            }
-            ProjectAssetContracts.Fields enriched = codec.read(enrichedJson, ProjectAssetContracts.Fields.class);
-            return applyIfUnmodified(projectId, userId, context.targetAssetId(), context.asset().fields(), enriched);
-        } catch (RuntimeException exception) {
-            log.warn("Auto-apply asset concept skipped due to unexpected error projectId={} reason={}",
-                    projectId, exception.getMessage());
-            return false;
+        revisions.lock(projectId, userId);
+        ProjectAsset current = assets.findAsset(projectId, assetId).orElse(null);
+        if (current == null) {
+            return PromptAutoApplyOutcome.notPersisted("目标资产已不存在，未自动保存。");
         }
+        if (!matchesBaseline(current, baseline)) {
+            log.debug("Skip auto-apply asset concept because asset already updated projectId={} assetId={} name={}",
+                    projectId, assetId, current.getDisplayName());
+            return PromptAutoApplyOutcome.notPersisted("资产资料在生成期间已被修改，为避免覆盖你的更改未自动保存，请刷新后核对。");
+        }
+        ProjectAssetContracts.Fields merged = preserveExistingTopology(current, enriched);
+        assetService.edit(projectId, assetId, userId, merged);
+        log.info("Auto-applied enriched asset concept projectId={} assetId={} name={}",
+                projectId, assetId, current.getDisplayName());
+        return PromptAutoApplyOutcome.applied();
     }
 
     /**
@@ -118,31 +158,14 @@ public class AssetConceptPersistenceService {
      * @param enriched 深化后的资产字段
      * @return 是否实际落库写入
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public boolean applyIfUnmodified(
             long projectId,
             long userId,
             long assetId,
             ProjectAssetContracts.Fields baseline,
             ProjectAssetContracts.Fields enriched) {
-        if (baseline == null || enriched == null || !StringUtils.hasText(enriched.displayName())) {
-            return false;
-        }
-        revisions.lock(projectId, userId);
-        ProjectAsset current = assets.findAsset(projectId, assetId).orElse(null);
-        if (current == null) {
-            return false;
-        }
-        if (!matchesBaseline(current, baseline)) {
-            log.debug("Skip auto-apply asset concept because asset already updated projectId={} assetId={} name={}",
-                    projectId, assetId, current.getDisplayName());
-            return false;
-        }
-        ProjectAssetContracts.Fields merged = preserveExistingTopology(current, enriched);
-        assetService.edit(projectId, assetId, userId, merged);
-        log.info("Auto-applied enriched asset concept projectId={} assetId={} name={}",
-                projectId, assetId, current.getDisplayName());
-        return true;
+        return applyIfUnmodifiedWithOutcome(projectId, userId, assetId, baseline, enriched).persisted();
     }
 
     /** 保留数据库中已维护的场景母子归属与空间方位，防止概念深化覆盖拓扑设定。 */

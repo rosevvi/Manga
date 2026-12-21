@@ -1,6 +1,7 @@
 package com.manga.service;
 
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.changeset.ChangeSetCorruptedException;
 import com.manga.dto.WorldVisualBible;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,7 +36,7 @@ public class WorldVisualBibleCodec {
             }
             WorldVisualBible normalized = parsed.normalized();
             return normalized.isEmpty() ? null : normalized;
-        } catch (RuntimeException exception) {
+        } catch (ChangeSetCorruptedException exception) {
             log.warn("Failed to parse persisted world visual bible JSON reason={}", exception.getMessage());
             return null;
         }

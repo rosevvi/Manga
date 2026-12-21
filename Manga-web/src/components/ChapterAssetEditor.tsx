@@ -5,6 +5,7 @@ import {
   PROMPT_DRAFT_FIELD,
   PROMPT_USER_INSTRUCTION_MAX_LENGTH,
 } from '@/api/promptDraftApi'
+import { getErrorMessage, isAbortError } from '@/lib/errors'
 import { toast } from '@/stores/toastStore'
 import { SCENE_SPATIAL_RELATION_MAX_LENGTH } from '@/types/worldVisualBible'
 import {
@@ -128,9 +129,9 @@ export default function ChapterAssetEditor({
       })
       setEnhancedNotice(true)
       toast.success('已生成优化后的视觉概念设定，确认后请点击「保存资料」。', '美术概念设计师')
-    } catch (failure: any) {
-      if (controller.signal.aborted || failure?.name === 'AbortError') return
-      const message = failure instanceof Error ? failure.message : String(failure)
+    } catch (failure: unknown) {
+      if (isAbortError(failure, controller.signal)) return
+      const message = getErrorMessage(failure)
       setError(message)
       toast.error(message, 'AI 优化设定失败')
     } finally {

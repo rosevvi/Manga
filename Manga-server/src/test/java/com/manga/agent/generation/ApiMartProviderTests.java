@@ -210,7 +210,7 @@ class ApiMartProviderTests {
                 .build();
 
         ApiMartImageProvider imageProvider = new ApiMartImageProvider(
-                imageConfigs, clients, generationProperties, codec, projectAssets, mediaStorage, uploadClient);
+                imageConfigs, clients, generationProperties, codec, projectAssets, mediaStorage, uploadClient, null, null);
 
         GenerationSubmission submitted = imageProvider.submit(job);
         assertThat(submitted.providerJobId()).isEqualTo("task_img_001");

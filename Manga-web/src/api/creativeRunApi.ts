@@ -1,6 +1,7 @@
 import { authorizedRequest } from './authorizedApi'
 import { streamSseJson } from './sseClient'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_TRIGGER } from '../constants/creative'
+import type { ManualCreativeRunReceipt } from '@/types/project'
 
 /** Creative Run 的稳定后端路径。 */
 export const CREATIVE_RUN_ENDPOINT = '/creative-runs'
@@ -58,8 +59,11 @@ export function createConversationRun(accessToken: string, request: Conversation
 }
 
 /** 创建页面手动触发的 Creative Run。 */
-export function createManualRun(accessToken: string, request: Record<string, unknown>) {
-  return authorizedRequest(accessToken, CREATIVE_RUN_ENDPOINT, {
+export function createManualRun(
+  accessToken: string,
+  request: Record<string, unknown>,
+): Promise<ManualCreativeRunReceipt> {
+  return authorizedRequest<ManualCreativeRunReceipt>(accessToken, CREATIVE_RUN_ENDPOINT, {
     method: 'POST',
     body: JSON.stringify({
       ...request,

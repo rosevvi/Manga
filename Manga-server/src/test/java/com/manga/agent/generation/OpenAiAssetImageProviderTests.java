@@ -9,6 +9,8 @@ import com.manga.entity.GenerationMediaObject;
 import com.manga.entity.ProjectAsset;
 import com.manga.repository.GenerationMediaObjectRepository;
 import com.manga.repository.ProjectAssetRepository;
+import com.manga.service.AssetVisualGenerationSettingsBuilder;
+import com.manga.service.AssetVisualReferenceResolver;
 import com.manga.service.MediaStorageService;
 import com.manga.service.ProjectAssetService;
 import com.manga.service.storage.GeneratedMediaFormat;
@@ -44,7 +46,10 @@ class OpenAiAssetImageProviderTests {
         var objects = mock(GenerationMediaObjectRepository.class);
         var properties = mock(GenerationProperties.class);
         var configs = new ImageGenerationConfigService(null, null);
-        var assets = new ProjectAssetService(repository, null, null, configs, storage, objects, null, null);
+        var referenceResolver = new AssetVisualReferenceResolver(repository, storage, objects);
+        var settingsBuilder = new AssetVisualGenerationSettingsBuilder(repository, null, configs, referenceResolver);
+        var assets = new ProjectAssetService(
+                repository, null, null, storage, null, null, null, referenceResolver, settingsBuilder);
         var provider = new OpenAiImageProvider(configs, null, properties, null, null, assets, storage);
 
         var target = new AssetVisual();

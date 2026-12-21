@@ -4,7 +4,13 @@ import { BookOpen, Compass, FileText, LoaderCircle, Plus, Sparkles } from 'lucid
 import { createManualRun } from '@/api/creativeRunApi'
 import { generatePromptDraft, PROMPT_DRAFT_FIELD, PROMPT_LANGUAGE, type PromptLanguage } from '@/api/promptDraftApi'
 import { getWorldVisualBible } from '@/api/worldVisualBibleApi'
+import { getErrorMessage, isAbortError } from '@/lib/errors'
 import { toast } from '@/stores/toastStore'
+import type {
+  ImageGenerationModelOption,
+  ProjectSummary,
+  ScriptWorkspaceChapter,
+} from '@/types/project'
 import { countFilledWorldBibleSections, type WorldVisualBibleResponse } from '@/types/worldVisualBible'
 import {
   createProjectAsset,
@@ -40,8 +46,8 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 interface ScriptChapterWorkspaceProps {
-  chapter: any
-  project: any
+  chapter: ScriptWorkspaceChapter
+  project?: ProjectSummary | null
   projectId: number | string
   accessToken: string
   sourcePanel?: ReactNode
@@ -77,7 +83,7 @@ export default function ScriptChapterWorkspace({
   } | null>(null)
   const [enhancingAssetIds, setEnhancingAssetIds] = useState<Set<number>>(() => new Set())
   const enhanceControllersRef = useRef<Map<number, AbortController>>(new Map())
-  const [modelOptions, setModelOptions] = useState<any[]>([])
+  const [modelOptions, setModelOptions] = useState<ImageGenerationModelOption[]>([])
   const [modelError, setModelError] = useState('')
   const [worldBible, setWorldBible] = useState<WorldVisualBibleResponse | null>(null)
   const [worldBibleOpen, setWorldBibleOpen] = useState(false)
@@ -130,7 +136,8 @@ export default function ScriptChapterWorkspace({
 
   const coverUrl = project?.coverPreviewUrl || project?.coverUrl
   const synopsis = chapter.synopsis?.trim()
-  const updated = Date.parse(chapter.updatedAt)
+  const updated = chapter.updatedAt ? Date.parse(chapter.updatedAt) : Number.NaN
+  const detailOpen = Boolean(detail)
 
   useEffect(() => () => {
     for (const controller of enhanceControllersRef.current.values()) {
@@ -160,15 +167,18 @@ export default function ScriptChapterWorkspace({
       if (result.status !== 'COMPLETED' || !result.value) {
         throw new Error(result.errorMessage || '美术概念设计师未能生成有效设定，请重试。')
       }
-      // 留出极短窗口等待后端步骤完成回调落库事务提交，再刷新章节资产列表
-      await new Promise((resolve) => window.setTimeout(resolve, 300))
-      if (controller.signal.aborted) return
       await refresh()
+      if (result.persisted !== true) {
+        toast.warning(
+          result.persistError || `「${targetAsset.name}」设定已生成但未能自动覆盖保存，请刷新后核对。`,
+          '美术概念设计师',
+        )
+        return
+      }
       toast.success(`「${targetAsset.name}」美术设定已优化并自动保存`, '美术概念设计师')
-    } catch (failure: any) {
-      if (controller.signal.aborted || failure?.name === 'AbortError') return
-      const message = failure instanceof Error ? failure.message : String(failure)
-      toast.error(message, 'AI 优化设定失败')
+    } catch (failure: unknown) {
+      if (isAbortError(failure, controller.signal)) return
+      toast.error(getErrorMessage(failure), 'AI 优化设定失败')
     } finally {
       if (enhanceControllersRef.current.get(targetAsset.id) === controller) {
         enhanceControllersRef.current.delete(targetAsset.id)
@@ -183,7 +193,7 @@ export default function ScriptChapterWorkspace({
   }
 
   useEffect(() => {
-    if (!detail) return undefined
+    if (!detailOpen) return undefined
     let active = true
     listImageGenerationOptions(accessToken)
       .then((result) => {
@@ -192,11 +202,11 @@ export default function ScriptChapterWorkspace({
           setModelError('')
         }
       })
-      .catch((failure: Error) => {
-        if (active) setModelError(failure.message)
+      .catch((failure: unknown) => {
+        if (active) setModelError(getErrorMessage(failure))
       })
     return () => { active = false }
-  }, [accessToken, detail])
+  }, [accessToken, detailOpen])
 
   const chooseAsset = (value: string, assetId: number) => {
     select(value, assetId)
@@ -250,10 +260,10 @@ export default function ScriptChapterWorkspace({
     const all = await listProjectAssets(accessToken, projectId)
     return all
       .filter(
-        (item: any) => item.assetKind === editor.category.kind
+        (item) => item.assetKind === editor.category.kind
           && !assets[editor.category.value].some((linked) => linked.id === item.id),
       )
-      .map((item: any) => ({ value: item.id, label: item.displayName }))
+      .map((item) => ({ value: item.id, label: item.displayName }))
   }
 
   const startGeneration = (visualId: number, promptLanguage: PromptLanguage = PROMPT_LANGUAGE.EN) =>
@@ -288,7 +298,7 @@ export default function ScriptChapterWorkspace({
             <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] pb-3">
               <div className="min-w-0 space-y-0.5">
                 <h2 className="truncate text-lg font-semibold text-zinc-50">{chapter.title}</h2>
-                {Number.isFinite(updated) && (
+                {Number.isFinite(updated) && chapter.updatedAt && (
                   <time dateTime={chapter.updatedAt} className="block text-[11px] text-zinc-500">
                     更新于 {new Date(updated).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
                   </time>
@@ -412,7 +422,7 @@ export default function ScriptChapterWorkspace({
                 size="sm"
                 className="hover:bg-red-500/12 hover:text-red-300"
                 onClick={() => {
-                  void linkAsset(asset.id, false).catch((failure: Error) => setError(failure.message))
+                  void linkAsset(asset.id, false).catch((failure: unknown) => setError(getErrorMessage(failure)))
                 }}
               >
                 移出本章

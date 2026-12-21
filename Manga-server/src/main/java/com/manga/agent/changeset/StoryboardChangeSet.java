@@ -15,6 +15,7 @@ import static com.manga.common.constant.ValidationConstants.SHOT_CAMERA_MOVEMENT
 import static com.manga.common.constant.ValidationConstants.SHOT_CONTENT_MAX_LENGTH;
 import static com.manga.common.constant.ValidationConstants.SHOT_DIALOGUE_MAX_LENGTH;
 import static com.manga.common.constant.ValidationConstants.SHOT_DURATION_MAX_SECONDS;
+import static com.manga.common.constant.ValidationConstants.SHOT_NOTES_MAX_LENGTH;
 import static com.manga.common.constant.ValidationConstants.SHOT_SOUND_EFFECT_MAX_LENGTH;
 import static com.manga.common.constant.ValidationConstants.SHOT_TYPE_MAX_LENGTH;
 
@@ -33,6 +34,6 @@ public record StoryboardChangeSet(
             /** 画面描述。 */ @Size(max = SHOT_CONTENT_MAX_LENGTH) String content,
             /** 对白。 */ @Size(max = SHOT_DIALOGUE_MAX_LENGTH) String dialogue,
             /** 音效。 */ @Size(max = SHOT_SOUND_EFFECT_MAX_LENGTH) String soundEffect,
-            /** 制作备注。 */ @Size(max = 2000) String notes
+            /** 制作备注与导演演出方案。 */ @Size(max = SHOT_NOTES_MAX_LENGTH) String notes
     ) { }
 }

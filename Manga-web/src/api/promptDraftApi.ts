@@ -1,5 +1,6 @@
 import { authorizedRequest } from './authorizedApi'
 import { projectEndpoint } from '../constants/project'
+import { getErrorStatus } from '@/lib/errors'
 import { CREATIVE_TERMINAL_STATUSES } from '../constants/changeSet'
 
 /** Fields accepted by the prompt draft endpoint. */
@@ -34,6 +35,10 @@ export interface PromptDraftResult {
   status: string
   value?: string | null
   valueZh?: string | null
+  /** 携带 autoApply=true 的草稿任务是否已由后端完成持久化落库。 */
+  persisted?: boolean | null
+  /** 自动落库未生效或被跳过时的明确原因说明。 */
+  persistError?: string | null
   errorMessage?: string | null
 }
 
@@ -97,9 +102,9 @@ export async function pollPromptDraft(
     try {
       draft = await getPromptDraft(accessToken, projectId, runId, signal)
       failures = 0
-    } catch (failure: any) {
-      const temporary =
-        failure instanceof TypeError || failure?.status === 429 || (failure?.status ?? 0) >= 500
+    } catch (failure: unknown) {
+      const status = getErrorStatus(failure) ?? 0
+      const temporary = failure instanceof TypeError || status === 429 || status >= 500
       if (signal.aborted || !temporary || ++failures > DRAFT_READ_RETRY_LIMIT) throw failure
     }
   }

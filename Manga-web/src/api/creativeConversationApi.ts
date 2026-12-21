@@ -1,4 +1,5 @@
 import { authorizedRequest } from './authorizedApi'
+import type { AgentConversationHistory } from '@/types/agentProfile'
 
 /** 连续对话和消息投影的稳定后端路径。 */
 export const CREATIVE_CONVERSATION_ENDPOINT = '/creative-conversations'
@@ -20,10 +21,10 @@ export function getCreativeConversationHistory(
   accessToken: string,
   conversationId: string,
   beforeId?: string | number | null,
-) {
+): Promise<AgentConversationHistory> {
   const query = new URLSearchParams()
   if (beforeId) query.set('beforeId', String(beforeId))
-  return authorizedRequest(
+  return authorizedRequest<AgentConversationHistory>(
     accessToken,
     `${CREATIVE_CONVERSATION_ENDPOINT}/${encodeURIComponent(conversationId)}/messages?${query}`,
   )

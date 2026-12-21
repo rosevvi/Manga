@@ -1,4 +1,5 @@
 import { CREATIVE_TOOL_LABEL } from './creative'
+import type { JsonSchemaObject, JsonSchemaProperty } from '@/types/agentProfile'
 
 /** 配置状态与固定角色族对应后端协议，专业 Agent 标识由数据库返回。 */
 export const AGENT_VERSION_STATUS = Object.freeze({ DRAFT: 'DRAFT', PUBLISHED: 'PUBLISHED' } as const)
@@ -118,14 +119,14 @@ export function capabilityDisplayName(code?: string | null): string {
 }
 
 /** 解析 JSON Schema 顶层属性，生成供能力详情页展示的参数契约行。 */
-export function extractSchemaParameters(inputSchema: Record<string, any> | null | undefined): SchemaParameterRow[] {
+export function extractSchemaParameters(inputSchema: JsonSchemaObject | null | undefined): SchemaParameterRow[] {
   const properties = inputSchema?.properties
   if (!properties || typeof properties !== 'object' || Array.isArray(properties)) return []
   const requiredSet = new Set<string>(
     Array.isArray(inputSchema?.required) ? inputSchema.required.map(String) : [],
   )
   return Object.entries(properties).map(([name, raw]) => {
-    const spec = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {}
+    const spec: JsonSchemaProperty = raw && typeof raw === 'object' ? raw : {}
     const type = formatSchemaType(spec)
     const constraints: string[] = []
     if (Array.isArray(spec.enum) && spec.enum.length > 0) {
@@ -165,7 +166,7 @@ export function extractSchemaParameters(inputSchema: Record<string, any> | null 
   })
 }
 
-function formatSchemaType(spec: Record<string, any>): string {
+function formatSchemaType(spec: JsonSchemaProperty): string {
   if (Array.isArray(spec.type)) return spec.type.join(' | ')
   if (spec.type === 'array') {
     const itemType = spec.items && typeof spec.items === 'object' ? formatSchemaType(spec.items) : 'any'

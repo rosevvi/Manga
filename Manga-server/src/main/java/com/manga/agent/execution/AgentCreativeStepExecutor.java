@@ -15,6 +15,7 @@ import com.manga.agent.blueprint.AgentBlueprintCodec;
 import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.changeset.ChangeSetApprovalService;
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.changeset.ChangeSetCorruptedException;
 import com.manga.agent.changeset.ChangeSetConstants;
 import com.manga.agent.config.CreativeExecutionProperties;
 import com.manga.agent.config.CreativeJournalProperties;
@@ -29,8 +30,13 @@ import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.prompt.AssetConceptPersistenceService;
+import com.manga.agent.prompt.PromptAutoApplyOutcome;
+import com.manga.agent.prompt.PromptDraftContext;
+import com.manga.agent.prompt.PromptDraftMode;
 import com.manga.agent.prompt.PromptDraftOutput;
+import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftRuntime;
+import com.manga.agent.prompt.PromptDraftSnapshot;
 import com.manga.agent.prompt.PromptTranslationPersistenceService;
 import com.manga.service.WorldVisualBibleService;
 import com.manga.common.constant.AsyncConstants;
@@ -276,16 +282,59 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             return;
         }
         PromptDraftOutput output = PromptDraftRuntime.parseOutput(snapshot, content.toString(), changeSetCodec, step.stepId());
+        PromptDraftRequest.Field autoApplyField = resolveAutoApplyField(snapshot);
+        if (autoApplyField != null) {
+            lifecycleService.completeWithFence(step,
+                    () -> persistAutoApplyAndSerialize(step, snapshot, autoApplyField, output));
+            return;
+        }
         boolean completed = lifecycleService.complete(step, write(new AgentStepResult(output.value(), output.valueZh())));
         if (completed) {
             translationPersistence.backfillIfApplicable(step.projectId(), snapshot, output.value());
-            if (assetConceptPersistence != null) {
-                assetConceptPersistence.applyIfApplicable(step.projectId(), step.userId(), snapshot, output.value());
-            }
-            if (worldVisualBibleService != null) {
-                worldVisualBibleService.applyDraftIfApplicable(step.projectId(), step.userId(), snapshot, output.value());
-            }
         }
+    }
+
+    /** 识别当前单轮草稿任务是否需要在围栏事务内同步自动落库，返回目标字段类型或空。 */
+    private PromptDraftRequest.Field resolveAutoApplyField(String snapshotJson) {
+        if (!StringUtils.hasText(snapshotJson)) {
+            return null;
+        }
+        try {
+            PromptDraftSnapshot parsed = changeSetCodec.read(snapshotJson, PromptDraftSnapshot.class);
+            if (PromptDraftMode.resolve(parsed.mode()) != PromptDraftMode.GENERATE) {
+                return null;
+            }
+            PromptDraftContext context = parsed.context();
+            if (context == null || !Boolean.TRUE.equals(context.autoApply())) {
+                return null;
+            }
+            PromptDraftRequest.Field field = context.field();
+            if (field == PromptDraftRequest.Field.WORLD_VISUAL_BIBLE || field == PromptDraftRequest.Field.ASSET_PROFILE) {
+                return field;
+            }
+            return null;
+        } catch (ChangeSetCorruptedException exception) {
+            return null;
+        }
+    }
+
+    /** 在围栏事务内执行自动落库并将明确持久化结果写入最终 Step 输出。 */
+    private String persistAutoApplyAndSerialize(
+            ClaimedCreativeStep step,
+            String snapshot,
+            PromptDraftRequest.Field field,
+            PromptDraftOutput output) {
+        PromptAutoApplyOutcome outcome;
+        if (field == PromptDraftRequest.Field.WORLD_VISUAL_BIBLE) {
+            outcome = worldVisualBibleService == null
+                    ? PromptAutoApplyOutcome.notPersisted("世界美术圣经持久化服务不可用，未自动保存。")
+                    : worldVisualBibleService.applyDraftWithOutcome(step.projectId(), step.userId(), snapshot, output.value());
+        } else {
+            outcome = assetConceptPersistence == null
+                    ? PromptAutoApplyOutcome.notPersisted("资产概念持久化服务不可用，未自动保存。")
+                    : assetConceptPersistence.applyWithOutcome(step.projectId(), step.userId(), snapshot, output.value());
+        }
+        return write(new AgentStepResult(output.value(), output.valueZh(), outcome.persisted(), outcome.message()));
     }
 
     /** 单轮草稿实时流式写入思考过程（REASONING），原始 JSON 正文仅在内存中收集并经校验后进入最终结果。 */
