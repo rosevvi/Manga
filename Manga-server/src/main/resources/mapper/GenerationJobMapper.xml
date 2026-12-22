@@ -27,6 +27,23 @@
                reconciled_at, reconciliation_note, created_at, updated_at, created_by, updated_by
         FROM manga_generation_job WHERE job_id = #{jobId}
     </select>
+    <select id="findSummariesByIds" resultType="com.manga.entity.GenerationJob">
+        SELECT id, job_id, project_id, shot_id, provider, config_id, status, progress,
+               cancel_requested, error_code, error_message, submitted_at, finished_at
+        FROM manga_generation_job
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+    <select id="findByProjectAndJobId" resultType="com.manga.entity.GenerationJob">
+        SELECT id, job_id, run_id, step_id, change_set_id, user_id, project_id, shot_id, target_visual_id,
+               provider, config_id, config_snapshot_json, request_json, status, progress,
+               cancel_requested, error_code, error_message, submitted_at, finished_at
+        FROM manga_generation_job
+        WHERE project_id = #{projectId}
+          AND job_id = #{jobId}
+    </select>
     <select id="findLatestStoryboardVideos" resultMap="storyboardVideoArtifact">
         SELECT video.shot_id, video.job_id, video.url
         FROM (

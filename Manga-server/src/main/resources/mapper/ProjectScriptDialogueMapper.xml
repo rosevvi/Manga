@@ -26,6 +26,14 @@
         ORDER BY s.sort_order, d.sort_order, d.id
     </select>
 
+    <select id="findBySceneId" resultMap="dialogueResultMap">
+        SELECT id, scene_id, speaker, text, dialogue_type, sort_order,
+               created_at, updated_at, created_by, updated_by
+        FROM manga_project_script_dialogue
+        WHERE scene_id = #{sceneId}
+        ORDER BY sort_order, id
+    </select>
+
     <delete id="deleteByChapterId">
         DELETE FROM manga_project_script_dialogue
         WHERE scene_id IN (

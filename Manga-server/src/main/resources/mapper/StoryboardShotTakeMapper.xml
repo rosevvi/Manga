@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StoryboardShotTakeMapper">
+
+    <resultMap id="storyboardShotTakeResultMap" type="com.manga.entity.StoryboardShotTake">
+        <id property="id" column="id"/>
+        <result property="projectId" column="project_id"/>
+        <result property="shotId" column="shot_id"/>
+        <result property="takeNo" column="take_no"/>
+        <result property="experimentGroup" column="experiment_group"/>
+        <result property="driveMode" column="drive_mode" javaType="com.manga.common.enums.ShotDriveMode"/>
+        <result property="generationJobId" column="generation_job_id"/>
+        <result property="artifactId" column="artifact_id"/>
+        <result property="mediaUrl" column="media_url"/>
+        <result property="providerKey" column="provider_key"/>
+        <result property="modelName" column="model_name"/>
+        <result property="generationSeconds" column="generation_seconds"/>
+        <result property="trimStartMs" column="trim_start_ms"/>
+        <result property="trimEndMs" column="trim_end_ms"/>
+        <result property="promptDraft" column="prompt_draft"/>
+        <result property="submittedPrompt" column="submitted_prompt"/>
+        <result property="inputSnapshotJson" column="input_snapshot_json"/>
+        <result property="dependencyRefsJson" column="dependency_refs_json"/>
+        <result property="reviewStatus" column="review_status" javaType="com.manga.common.enums.ShotMediaReviewStatus"/>
+        <result property="evaluationJson" column="evaluation_json"/>
+        <result property="stale" column="stale"/>
+        <result property="staleReason" column="stale_reason"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="updatedBy" column="updated_by"/>
+    </resultMap>
+
+    <sql id="baseColumns">
+        id, project_id, shot_id, take_no, experiment_group, drive_mode, generation_job_id, artifact_id,
+        media_url, provider_key, model_name, generation_seconds, trim_start_ms, trim_end_ms,
+        prompt_draft, submitted_prompt, input_snapshot_json, dependency_refs_json, review_status,
+        evaluation_json, stale, stale_reason, created_at, updated_at, created_by, updated_by
+    </sql>
+
+    <select id="findByShotIds" resultMap="storyboardShotTakeResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_shot_take
+        WHERE project_id = #{projectId}
+          AND shot_id IN
+        <foreach collection="shotIds" item="shotId" open="(" separator="," close=")">
+            #{shotId}
+        </foreach>
+        ORDER BY shot_id, take_no DESC, id DESC
+    </select>
+
+    <select id="findActiveDependencies" resultMap="storyboardShotTakeResultMap">
+        SELECT id, project_id, shot_id, dependency_refs_json, stale
+        FROM manga_storyboard_shot_take
+        WHERE project_id = #{projectId}
+          AND stale = 0
+          AND dependency_refs_json IS NOT NULL
+        <if test="shotIds != null and shotIds.size() > 0">
+          AND shot_id IN
+          <foreach collection="shotIds" item="shotId" open="(" separator="," close=")">
+              #{shotId}
+          </foreach>
+        </if>
+    </select>
+
+    <select id="findByProjectAndId" resultMap="storyboardShotTakeResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_shot_take
+        WHERE project_id = #{projectId}
+          AND id = #{takeId}
+    </select>
+
+    <select id="findNextTakeNo" resultType="int">
+        SELECT COALESCE(MAX(take_no), 0) + 1
+        FROM manga_storyboard_shot_take
+        WHERE shot_id = #{shotId}
+    </select>
+
+    <update id="updateTakeReviewAndTrim">
+        UPDATE manga_storyboard_shot_take
+        SET trim_start_ms = #{trimStartMs},
+            trim_end_ms = #{trimEndMs},
+            experiment_group = #{experimentGroup},
+            review_status = #{reviewStatus},
+            evaluation_json = #{evaluationJson},
+            <if test="clearStale">
+            stale = 0,
+            stale_reason = NULL,
+            </if>
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{takeId}
+    </update>
+
+    <update id="bindArtifactByJobId">
+        UPDATE manga_storyboard_shot_take
+        SET artifact_id = #{artifactId},
+            media_url = #{mediaUrl},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE generation_job_id = #{generationJobId}
+    </update>
+
+    <update id="markStaleByIds">
+        UPDATE manga_storyboard_shot_take
+        SET stale = 1,
+            stale_reason = #{staleReason},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id IN
+        <foreach collection="takeIds" item="takeId" open="(" separator="," close=")">
+            #{takeId}
+        </foreach>
+    </update>
+</mapper>

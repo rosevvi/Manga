@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StoryboardSceneMapper">
+
+    <resultMap id="storyboardSceneResultMap" type="com.manga.entity.StoryboardScene">
+        <id property="id" column="id"/>
+        <result property="projectId" column="project_id"/>
+        <result property="chapterId" column="chapter_id"/>
+        <result property="scriptSceneId" column="script_scene_id"/>
+        <result property="sceneAssetId" column="scene_asset_id"/>
+        <result property="sortOrder" column="sort_order"/>
+        <result property="sceneCode" column="scene_code"/>
+        <result property="title" column="title"/>
+        <result property="realityMode" column="reality_mode" javaType="com.manga.common.enums.NarrativeRealityMode"/>
+        <result property="coreConflict" column="core_conflict"/>
+        <result property="perspective" column="perspective"/>
+        <result property="emotionalArc" column="emotional_arc"/>
+        <result property="lightingDirection" column="lighting_direction"/>
+        <result property="spatialAxis" column="spatial_axis"/>
+        <result property="directingNotesJson" column="directing_notes_json"/>
+        <result property="contentVersion" column="content_version"/>
+        <result property="semanticHash" column="semantic_hash"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="updatedBy" column="updated_by"/>
+    </resultMap>
+
+    <sql id="baseColumns">
+        id, project_id, chapter_id, script_scene_id, scene_asset_id, sort_order, scene_code, title,
+        reality_mode, core_conflict, perspective, emotional_arc, lighting_direction, spatial_axis,
+        directing_notes_json, content_version, semantic_hash, created_at, updated_at, created_by, updated_by
+    </sql>
+
+    <select id="findByProject" resultMap="storyboardSceneResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_scene
+        WHERE project_id = #{projectId}
+        <if test="chapterId != null">AND chapter_id = #{chapterId}</if>
+        ORDER BY sort_order, id
+    </select>
+
+    <select id="findByProjectAndId" resultMap="storyboardSceneResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_scene
+        WHERE project_id = #{projectId}
+          AND id = #{sceneId}
+    </select>
+
+    <select id="findNextSortOrder" resultType="int">
+        SELECT COALESCE(MAX(sort_order), 0) + 1
+        FROM manga_storyboard_scene
+        WHERE project_id = #{projectId}
+        <if test="chapterId != null">AND chapter_id = #{chapterId}</if>
+    </select>
+
+    <update id="updateInProject">
+        UPDATE manga_storyboard_scene
+        SET chapter_id = #{scene.chapterId},
+            script_scene_id = #{scene.scriptSceneId},
+            scene_asset_id = #{scene.sceneAssetId},
+            sort_order = #{scene.sortOrder},
+            scene_code = #{scene.sceneCode},
+            title = #{scene.title},
+            reality_mode = #{scene.realityMode},
+            core_conflict = #{scene.coreConflict},
+            perspective = #{scene.perspective},
+            emotional_arc = #{scene.emotionalArc},
+            lighting_direction = #{scene.lightingDirection},
+            spatial_axis = #{scene.spatialAxis},
+            directing_notes_json = #{scene.directingNotesJson},
+            content_version = #{scene.contentVersion},
+            semantic_hash = #{scene.semanticHash},
+            updated_by = #{scene.updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{scene.id}
+    </update>
+
+    <delete id="deleteInProject">
+        DELETE FROM manga_storyboard_scene
+        WHERE project_id = #{projectId}
+          AND id = #{sceneId}
+    </delete>
+</mapper>

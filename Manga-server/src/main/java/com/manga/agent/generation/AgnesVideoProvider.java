@@ -115,7 +115,7 @@ public class AgnesVideoProvider extends AsyncVideoProvider {
             images = resolveMediaList(job, input.referenceImages(), userId, false, remainingLocalBytes);
             audios = resolveMediaList(job, input.referenceAudios(), userId, true, remainingLocalBytes);
         }
-        String compiledPrompt = compileVideoPrompt(job, input.prompt());
+        String compiledPrompt = compileVideoPrompt(job, input.prompt(), mode);
         return new VideoRequest(
                 input.model(),
                 compiledPrompt,

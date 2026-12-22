@@ -51,6 +51,7 @@ import StoryboardDirectory from './StoryboardDirectory'
 import StoryboardAssetImage from './StoryboardAssetImage'
 import StoryboardChapterAssets from './StoryboardChapterAssets'
 import StoryboardMediaPreview, { StoryboardVideoThumbnail } from './StoryboardMediaPreview'
+import SceneDirectingWorkbench from './directing/SceneDirectingWorkbench'
 import ProjectStudioHeader from './ProjectStudioHeader'
 import PromptDraftControl, { type BilingualDisplayState } from './PromptDraftControl'
 import ModularVisualPromptEditor from './ModularVisualPromptEditor'
@@ -199,6 +200,7 @@ export default function StoryboardModule({
     () => (stage === 'GENERATION' ? 'media' : 'content'),
   )
   const [sidePanel, setSidePanel] = useState<'video' | 'assets'>(STORYBOARD_SIDE_PANEL.VIDEO)
+  const [workbenchMode, setWorkbenchMode] = useState<'directing' | 'classic'>('directing')
   const [railStatus, setRailStatus] = useState<string>(ALL)
   const [videoSettings, setVideoSettings] = useState<{ seconds: number; aspectRatio: string }>(DEFAULT_VIDEO_SETTINGS)
   const [videoMedia, setVideoMedia] = useState<VideoMediaSelection>(EMPTY_VIDEO_MEDIA_SELECTION)
@@ -881,6 +883,34 @@ export default function StoryboardModule({
           }
         }}
       >
+        <div
+          role="group"
+          aria-label="分镜工作台模式"
+          className="inline-flex rounded-lg border border-white/[0.1] bg-[#0c0c0e] p-0.5"
+        >
+          <button
+            type="button"
+            aria-pressed={workbenchMode === 'directing'}
+            onClick={() => setWorkbenchMode('directing')}
+            className={cn(
+              'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              workbenchMode === 'directing' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
+            )}
+          >
+            导演场次 V2
+          </button>
+          <button
+            type="button"
+            aria-pressed={workbenchMode === 'classic'}
+            onClick={() => setWorkbenchMode('classic')}
+            className={cn(
+              'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              workbenchMode === 'classic' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
+            )}
+          >
+            经典分镜
+          </button>
+        </div>
         <Button
           variant="secondary"
           size="sm"
@@ -917,6 +947,20 @@ export default function StoryboardModule({
         </div>
       )}
 
+      {workbenchMode === 'directing' ? (
+        <SceneDirectingWorkbench
+          accessToken={accessToken}
+          projectId={projectId}
+          chapterId={chapterId}
+          unassignedShots={shots
+            .filter((s) => !s.sceneId)
+            .map((s) => ({ id: s.id, shotNumber: s.shotNumber || '', title: s.title || '未命名镜头' }))}
+          onShotsChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.projects.storyboards(projectId) })
+          }}
+        />
+      ) : (
+        <>
       {/* 移动端三栏切换胶囊 */}
       <div
         role="group"
@@ -1344,6 +1388,8 @@ export default function StoryboardModule({
           </p>
         )}
       </section>
+        </>
+      )}
     </section>
   )
 }

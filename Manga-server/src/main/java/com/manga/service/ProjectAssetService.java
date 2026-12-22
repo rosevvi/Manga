@@ -30,6 +30,7 @@ import com.manga.repository.ProjectRepository;
 import com.manga.repository.StoryboardShotRepository;
 import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -63,6 +64,15 @@ public class ProjectAssetService {
     private final ProjectRepository projectRepository;
     private final AssetVisualReferenceResolver referenceResolver;
     private final AssetVisualGenerationSettingsBuilder generationSettingsBuilder;
+    /** 可选语义指纹与依赖标脏服务，仅在资产视觉设定或产物发生实质变化时通知下游。 */
+    private StoryboardSemanticFingerprint semanticFingerprint;
+    private StoryboardLineageService lineageService;
+
+    @Autowired(required = false)
+    void setStoryboardLineage(StoryboardSemanticFingerprint semanticFingerprint, StoryboardLineageService lineageService) {
+        this.semanticFingerprint = semanticFingerprint;
+        this.lineageService = lineageService;
+    }
 
     /** 查询项目级目录，供不同章节选择同一资产。 */
     @Transactional(readOnly = true)
@@ -164,13 +174,20 @@ public class ProjectAssetService {
         return new RecognitionResult(recognizedIds.size(), List.copyOf(newlyCreatedIds));
     }
 
-    /** 更新一份项目资产，所有引用它的章节看到相同资料。 */
+    /** 更新一份项目资产，所有引用它的章节看到相同资料；仅视觉描述实质变化时精准标脏下游，改名不触发返工。 */
     @Transactional
     public void edit(long projectId, long assetId, long userId, Fields fields) {
         revisions.lock(projectId, userId);
         ProjectAsset asset = requireAsset(projectId, assetId);
+        ProjectAsset before = snapshotVisualProfile(asset);
         applyFields(asset, fields, userId);
         repository.updateAsset(asset);
+        if (semanticFingerprint != null && lineageService != null
+                && semanticFingerprint.assetVisualProfileChanged(before, asset)) {
+            lineageService.markStaleOnAssetProfileChanged(projectId, assetId,
+                    "引用资产《" + asset.getDisplayName() + "》的视觉设定已更新，相关关键帧或视频待复核",
+                    CreativeActor.user(userId));
+        }
     }
 
     /** 挂接与移出均为幂等操作，范围由项目和章节共同约束。 */
@@ -338,12 +355,29 @@ public class ProjectAssetService {
         return referenceResolver.resolveReferenceMedia(projectId, ownerAsset, visual);
     }
 
-    /** 生成成功事务里替换当前指针。 */
+    /** 生成成功事务里替换当前指针，并精准标脏依赖该视觉设定图的下游关键帧与候选视频。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void publishCurrent(long projectId, long visualId, long artifactId, String actor) {
         AssetVisual visual = repository.lockVisual(visualId).orElseThrow(ProjectAssetService::notFound);
-        requireAsset(projectId, visual.getProjectAssetId());
+        ProjectAsset owner = requireAsset(projectId, visual.getProjectAssetId());
         repository.publishVisual(visualId, artifactId, actor);
+        if (lineageService != null) {
+            lineageService.markStaleOnAssetVisualPublished(projectId, visualId, artifactId,
+                    "引用资产图《" + owner.getDisplayName() + " · " + visual.getDisplayName() + "》已更新，相关画面待复核",
+                    actor);
+        }
+    }
+
+    /** 仅提取决定画面表现的视觉属性用于变更比对，刻意忽略名称等展示字段。 */
+    private static ProjectAsset snapshotVisualProfile(ProjectAsset source) {
+        ProjectAsset copy = new ProjectAsset();
+        copy.setAppearanceDescription(source.getAppearanceDescription());
+        copy.setCostumeDescription(source.getCostumeDescription());
+        copy.setEnvironmentDescription(source.getEnvironmentDescription());
+        copy.setLightingDescription(source.getLightingDescription());
+        copy.setMaterialDescription(source.getMaterialDescription());
+        copy.setPrimaryVisualId(source.getPrimaryVisualId());
+        return copy;
     }
 
     /** 新建并落库单个项目资产实体。 */

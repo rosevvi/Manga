@@ -99,10 +99,24 @@ abstract class AsyncVideoProvider implements GenerationProvider {
         return new GenerationSubmission(null, new GenerationSnapshot(GenerationJobStatus.CANCELLED, null, null, null));
     }
 
-    /** 剥离模块标签、编译 @ 引用标记，并按当前提交语言幂等注入项目统一画风专属词与防混搭排斥约束。 */
+    /** 剥离模块标签、编译 @ 引用标记；非首尾帧驱动时按当前提交语言幂等注入项目统一画风。 */
     protected String compileVideoPrompt(GenerationJob job, String rawPrompt) {
+        return compileVideoPrompt(job, rawPrompt, VideoGenerationMode.TEXT);
+    }
+
+    /**
+     * 按视频驱动模式编译最终提交提示词：
+     * <ul>
+     *   <li>{@code KEYFRAME}（首帧/首尾帧驱动）：首尾帧像素已锁定画风、外貌与布景，不再硬拼画风与排斥词以免稀释动作信号；</li>
+     *   <li>{@code REFERENCE} / {@code TEXT}：继续执行项目统一画风兜底锁定。</li>
+     * </ul>
+     */
+    protected String compileVideoPrompt(GenerationJob job, String rawPrompt, VideoGenerationMode mode) {
         String compiled = VisualPromptFormatter.toVideoProviderPrompt(rawPrompt);
         String base = compiled.isBlank() ? rawPrompt : compiled;
+        if (mode == VideoGenerationMode.KEYFRAME) {
+            return base;
+        }
         if (projectRepository == null || job == null || job.getProjectId() == null || job.getUserId() == null) {
             return base;
         }

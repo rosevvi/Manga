@@ -8,42 +8,74 @@
         <id property="id" column="id"/>
         <result property="projectId" column="project_id"/>
         <result property="chapterId" column="chapter_id"/>
+        <result property="sceneId" column="scene_id"/>
         <result property="sortOrder" column="sort_order"/>
         <result property="shotNumber" column="shot_number"/>
         <result property="title" column="title"/>
+        <result property="purpose" column="purpose"/>
+        <result property="realityMode" column="reality_mode" javaType="com.manga.common.enums.NarrativeRealityMode"/>
         <result property="sceneName" column="scene_name"/>
         <result property="shotType" column="shot_type"/>
         <result property="cameraMovement" column="camera_movement"/>
+        <result property="driveMode" column="drive_mode" javaType="com.manga.common.enums.ShotDriveMode"/>
+        <result property="motionDifficulty" column="motion_difficulty" javaType="com.manga.common.enums.MotionDifficulty"/>
         <result property="durationSeconds" column="duration_seconds"/>
+        <result property="editDurationMs" column="edit_duration_ms"/>
+        <result property="generationDurationMs" column="generation_duration_ms"/>
         <result property="content" column="content"/>
+        <result property="startState" column="start_state"/>
+        <result property="coreChange" column="core_change"/>
+        <result property="endState" column="end_state"/>
+        <result property="continuityStateJson" column="continuity_state_json"/>
         <result property="dialogue" column="dialogue"/>
         <result property="soundEffect" column="sound_effect"/>
         <result property="imageUrl" column="image_url"/>
         <result property="imageArtifactId" column="image_artifact_id"/>
+        <result property="adoptedFirstFrameId" column="adopted_first_frame_id"/>
+        <result property="adoptedLastFrameId" column="adopted_last_frame_id"/>
+        <result property="adoptedTakeId" column="adopted_take_id"/>
         <result property="notes" column="notes"/>
         <result property="videoPrompt" column="video_prompt"/>
         <result property="videoPromptZh" column="video_prompt_zh"/>
         <result property="status" column="status" javaType="com.manga.common.enums.StoryboardShotStatus"/>
+        <result property="contentVersion" column="content_version"/>
+        <result property="semanticHash" column="semantic_hash"/>
         <result property="createdAt" column="created_at"/>
         <result property="updatedAt" column="updated_at"/>
         <result property="createdBy" column="created_by"/>
         <result property="updatedBy" column="updated_by"/>
     </resultMap>
 
+    <sql id="shotColumns">
+        id, project_id, chapter_id, scene_id, sort_order, shot_number, title, purpose, reality_mode,
+        scene_name, shot_type, camera_movement, drive_mode, motion_difficulty, duration_seconds,
+        edit_duration_ms, generation_duration_ms, content, start_state, core_change, end_state,
+        continuity_state_json, dialogue, sound_effect, image_url, image_artifact_id,
+        adopted_first_frame_id, adopted_last_frame_id, adopted_take_id, notes, video_prompt,
+        video_prompt_zh, status, content_version, semantic_hash, created_at, updated_at, created_by, updated_by
+    </sql>
+
     <select id="findAllByProjectId" resultMap="storyboardShotResultMap">
-        SELECT id, project_id, chapter_id, sort_order, shot_number, title, scene_name, shot_type,
-               camera_movement, duration_seconds, content, dialogue, sound_effect, image_url, image_artifact_id, notes,
-               video_prompt, video_prompt_zh, status, created_at, updated_at, created_by, updated_by
+        SELECT <include refid="shotColumns"/>
         FROM manga_storyboard_shot
         WHERE project_id = #{projectId}
         <if test="chapterId != null">AND chapter_id = #{chapterId}</if>
         ORDER BY sort_order, id
     </select>
 
+    <select id="findByProjectAndSceneIds" resultMap="storyboardShotResultMap">
+        SELECT <include refid="shotColumns"/>
+        FROM manga_storyboard_shot
+        WHERE project_id = #{projectId}
+          AND scene_id IN
+        <foreach collection="sceneIds" item="sceneId" open="(" separator="," close=")">
+            #{sceneId}
+        </foreach>
+        ORDER BY scene_id, sort_order, id
+    </select>
+
     <select id="findByProjectAndId" resultMap="storyboardShotResultMap">
-        SELECT id, project_id, chapter_id, sort_order, shot_number, title, scene_name, shot_type,
-               camera_movement, duration_seconds, content, dialogue, sound_effect, image_url, image_artifact_id, notes,
-               video_prompt, video_prompt_zh, status, created_at, updated_at, created_by, updated_by
+        SELECT <include refid="shotColumns"/>
         FROM manga_storyboard_shot
         WHERE project_id = #{projectId}
           AND id = #{shotId}
@@ -61,6 +93,7 @@
         WHERE project_id = #{projectId} AND id = #{shotId}
         FOR UPDATE
     </select>
+
     <update id="updateInProject">
         UPDATE manga_storyboard_shot
         SET chapter_id = #{shot.chapterId},
@@ -83,6 +116,72 @@
         WHERE id = #{shot.id}
           AND project_id = #{projectId}
     </update>
+
+    <update id="updateDirectingInProject">
+        UPDATE manga_storyboard_shot
+        SET scene_id = #{shot.sceneId},
+            purpose = #{shot.purpose},
+            reality_mode = #{shot.realityMode},
+            shot_type = #{shot.shotType},
+            camera_movement = #{shot.cameraMovement},
+            drive_mode = #{shot.driveMode},
+            motion_difficulty = #{shot.motionDifficulty},
+            duration_seconds = #{shot.durationSeconds},
+            edit_duration_ms = #{shot.editDurationMs},
+            generation_duration_ms = #{shot.generationDurationMs},
+            content = #{shot.content},
+            start_state = #{shot.startState},
+            core_change = #{shot.coreChange},
+            end_state = #{shot.endState},
+            continuity_state_json = #{shot.continuityStateJson},
+            sound_effect = #{shot.soundEffect},
+            notes = #{shot.notes},
+            content_version = #{shot.contentVersion},
+            semantic_hash = #{shot.semanticHash},
+            updated_by = #{shot.updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = #{shot.id}
+          AND project_id = #{projectId}
+    </update>
+
+    <update id="adoptFirstFrame">
+        UPDATE manga_storyboard_shot
+        SET adopted_first_frame_id = #{frameId},
+            image_artifact_id = CASE WHEN #{imageUrl} IS NOT NULL THEN #{artifactId} ELSE image_artifact_id END,
+            image_url = COALESCE(#{imageUrl}, image_url),
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{shotId}
+    </update>
+
+    <update id="adoptLastFrame">
+        UPDATE manga_storyboard_shot
+        SET adopted_last_frame_id = #{frameId},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{shotId}
+    </update>
+
+    <update id="adoptTake">
+        UPDATE manga_storyboard_shot
+        SET adopted_take_id = #{takeId},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{shotId}
+    </update>
+
+    <update id="clearSceneReference">
+        UPDATE manga_storyboard_shot
+        SET scene_id = NULL,
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND scene_id = #{sceneId}
+    </update>
+
     <update id="adoptImage">
         UPDATE manga_storyboard_shot SET image_url = #{url}, image_artifact_id = #{artifactId},
             updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP

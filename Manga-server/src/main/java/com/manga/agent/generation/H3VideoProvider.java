@@ -66,9 +66,9 @@ abstract class H3VideoProvider extends AsyncVideoProvider {
 
     private Map<String, Object> requestBody(GenerationJob job, VideoGenerationChange input, MediaResolver media) {
         var content = new ArrayList<Map<String, Object>>();
-        String prompt = compileVideoPrompt(job, input.prompt());
-        content.add(Map.of("type", "text", "text", prompt));
         VideoGenerationMode mode = input.resolvedMode();
+        String prompt = compileVideoPrompt(job, input.prompt(), mode);
+        content.add(Map.of("type", "text", "text", prompt));
         if (mode == VideoGenerationMode.KEYFRAME) {
             addMedia(job, content, "first_frame", input.firstFrameImage(), false, media);
             addMedia(job, content, "last_frame", input.lastFrameImage(), false, media);

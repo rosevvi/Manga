@@ -1,0 +1,552 @@
+package com.manga.service;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.generation.VideoGenerationConfigService;
+import com.manga.agent.prompt.StoryboardVideoPromptCompiler;
+import com.manga.common.enums.MotionDifficulty;
+import com.manga.common.enums.NarrativeRealityMode;
+import com.manga.common.enums.ShotDriveMode;
+import com.manga.common.enums.ShotFrameRole;
+import com.manga.common.enums.ShotMediaReviewStatus;
+import com.manga.common.enums.StoryboardShotStatus;
+import com.manga.dto.directing.StoryboardDirectingContracts.DialogueItemRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.SceneDialoguesSaveRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.SceneExperimentSummaryResponse;
+import com.manga.dto.directing.StoryboardDirectingContracts.SceneUpsertRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.SceneView;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotDirectingUpdateRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotFrameCreateRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotFrameReviewRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotFrameView;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotPromptCompileRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotPromptCompileResponse;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeCreateRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeUpdateRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
+import com.manga.dto.directing.StoryboardDirectingModels.CharacterShotState;
+import com.manga.dto.directing.StoryboardDirectingModels.SceneDirectingNotes;
+import com.manga.dto.directing.StoryboardDirectingModels.ShotContinuityState;
+import com.manga.dto.directing.StoryboardDirectingModels.ShotTakeEvaluation;
+import com.manga.dto.directing.StoryboardDirectingModels.ShotTrigger;
+import com.manga.entity.MangaProject;
+import com.manga.entity.StoryboardShot;
+import com.manga.mapper.AssetVisualMapper;
+import com.manga.mapper.AssetVisualReferenceMapper;
+import com.manga.mapper.CreativeArtifactMapper;
+import com.manga.mapper.GenerationJobMapper;
+import com.manga.mapper.ProjectAssetMapper;
+import com.manga.mapper.ProjectScriptDialogueMapper;
+import com.manga.mapper.ScriptChapterAssetRefMapper;
+import com.manga.mapper.StoryboardDialogueMapper;
+import com.manga.mapper.StoryboardSceneMapper;
+import com.manga.mapper.StoryboardShotFrameMapper;
+import com.manga.mapper.StoryboardShotMapper;
+import com.manga.mapper.StoryboardShotTakeMapper;
+import com.manga.repository.ProjectAssetRepository;
+import com.manga.repository.StoryboardDirectingRepository;
+import jakarta.validation.Validation;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 端到端验证 Flyway V36 迁移、导演场次与跨镜对白、精确语义标脏、首尾帧/候选视频独立裁切点、
+ * 连续性与防分镜过短漂移校验、分模式高信号编译以及 P0 对照实验聚合报表。
+ */
+class StoryboardDirectingPipelineTests {
+
+    private static final long USER_ID = 1L;
+    private static final long PROJECT_ID = 1L;
+    private static final long CHAPTER_ID = 1L;
+    private static final long SCRIPT_SCENE_ID = 1L;
+
+    @Test
+    void fullSingleSceneClosedLoopWithSelectiveStaleMarkingTrimPointsAndExperiments() throws Exception {
+        DataSource dataSource = createMigratedH2DataSource();
+        seedBaselineRows(dataSource);
+
+        SqlSessionFactory factory = createSqlSessionFactory(dataSource);
+        SqlSessionTemplate template = new SqlSessionTemplate(factory);
+
+        ChangeSetCodec codec = new ChangeSetCodec(
+                new ObjectMapper().findAndRegisterModules(),
+                Validation.buildDefaultValidatorFactory().getValidator());
+
+        StoryboardDirectingRepository directingRepo = new StoryboardDirectingRepository(
+                template.getMapper(StoryboardSceneMapper.class),
+                template.getMapper(StoryboardDialogueMapper.class),
+                template.getMapper(StoryboardShotMapper.class),
+                template.getMapper(StoryboardShotFrameMapper.class),
+                template.getMapper(StoryboardShotTakeMapper.class),
+                template.getMapper(GenerationJobMapper.class),
+                template.getMapper(CreativeArtifactMapper.class));
+        ProjectAssetRepository assetRepo = new ProjectAssetRepository(
+                template.getMapper(ProjectAssetMapper.class),
+                template.getMapper(ScriptChapterAssetRefMapper.class),
+                template.getMapper(AssetVisualMapper.class),
+                template.getMapper(AssetVisualReferenceMapper.class),
+                template.getMapper(CreativeArtifactMapper.class));
+
+        MangaProject project = MangaProject.builder()
+                .id(PROJECT_ID)
+                .ownerUserId(USER_ID)
+                .name("玄鉴仙族")
+                .artStyle("anime_cn")
+                .artStyleImagePrompt("Pure 2D Chinese ink xianxia anime.")
+                .build();
+        ProjectService projectService = mock(ProjectService.class);
+        when(projectService.requireAccessibleProject(PROJECT_ID, USER_ID)).thenReturn(project);
+        ProjectRevisionService revisionService = mock(ProjectRevisionService.class);
+        when(revisionService.lock(PROJECT_ID, USER_ID)).thenReturn(project);
+        MediaStorageService mediaStorage = mock(MediaStorageService.class);
+        when(mediaStorage.previewGeneratedMedia(anyString())).thenAnswer(inv -> "signed:" + inv.getArgument(0));
+        when(mediaStorage.previewUserImage(anyString(), org.mockito.ArgumentMatchers.anyLong()))
+                .thenAnswer(inv -> "user:" + inv.getArgument(0));
+        VideoGenerationConfigService videoConfigs = mock(VideoGenerationConfigService.class);
+        when(videoConfigs.options(USER_ID)).thenReturn(List.of());
+
+        StoryboardSemanticFingerprint fingerprint = new StoryboardSemanticFingerprint(codec);
+        StoryboardContinuityValidator validator = new StoryboardContinuityValidator();
+        StoryboardLineageService lineageService = new StoryboardLineageService(directingRepo, fingerprint, codec);
+        StoryboardMediaLifecycleService mediaService = new StoryboardMediaLifecycleService(
+                directingRepo, assetRepo, revisionService, mediaStorage, lineageService, codec);
+        StoryboardVideoPromptCompiler compiler = new StoryboardVideoPromptCompiler(videoConfigs);
+        StoryboardSceneService sceneService = new StoryboardSceneService(
+                directingRepo,
+                template.getMapper(ProjectScriptDialogueMapper.class),
+                projectService,
+                revisionService,
+                mediaStorage,
+                fingerprint,
+                validator,
+                lineageService,
+                mediaService,
+                compiler,
+                codec);
+
+        // 1. 允许同一剧本场景拆分为两个导演场次，且自动导入原剧本对白到独立对白轨
+        SceneView scene1 = sceneService.createScene(PROJECT_ID, USER_ID, "director", new SceneUpsertRequest(
+                CHAPTER_ID, SCRIPT_SCENE_ID, null, "云海对峙·威逼段", null,
+                NarrativeRealityMode.PHYSICAL,
+                "女修威逼李江群交出功法，李江群准备抵抗",
+                "第三人称，黄昏云海上方，两人凌空相隔十米",
+                "戒备 -> 命令 -> 威胁升级 -> 决定抵抗",
+                "黄昏斜阳从画右上方低角度打入",
+                "李江群居画左偏低，蒙面女修居画右偏高，机位保持轴线同侧",
+                new SceneDirectingNotes("忠实原文核心冲突", List.of("说到交出看伸手", "说到废去看握剑"),
+                        List.of("背后俯身", "无依据神魂虚影", "闪白转场"), List.of()),
+                true));
+        SceneView scene2 = sceneService.createScene(PROJECT_ID, USER_ID, "director", new SceneUpsertRequest(
+                CHAPTER_ID, SCRIPT_SCENE_ID, null, "云海对峙·拔剑段", null,
+                NarrativeRealityMode.PHYSICAL, "冲突升级为动手", null, null, null, null, null, false));
+        assertThat(scene1.scriptSceneId()).isEqualTo(SCRIPT_SCENE_ID);
+        assertThat(scene2.scriptSceneId()).isEqualTo(SCRIPT_SCENE_ID);
+        assertThat(scene1.dialogues()).hasSize(1);
+        Long dialogueId = scene1.dialogues().getFirst().id();
+
+        // 2. 插入镜头并配置 V2 导演契约（跨镜画外对白 + 持剑人物状态）
+        StoryboardShotMapper shotMapper = template.getMapper(StoryboardShotMapper.class);
+        StoryboardShot reactionShot = StoryboardShot.builder()
+                .projectId(PROJECT_ID).chapterId(CHAPTER_ID).sceneId(scene1.id())
+                .sortOrder(1).shotNumber("SHOT-001").title("男主握剑反应镜")
+                .durationSeconds(4).status(StoryboardShotStatus.DRAFT)
+                .createdBy("director").updatedBy("director").build();
+        shotMapper.insert(reactionShot);
+
+        var updatedShot = sceneService.updateShotDirecting(PROJECT_ID, reactionShot.getId(), USER_ID, "director",
+                new ShotDirectingUpdateRequest(
+                        scene1.id(),
+                        "让观众看出李江群听见威胁后决定抵抗",
+                        NarrativeRealityMode.PHYSICAL,
+                        "侧面中近景",
+                        "固定机位",
+                        ShotDriveMode.I2V,
+                        MotionDifficulty.L2,
+                        4, 2500, 4000,
+                        "李江群听见废去修为后右手由松到紧握住剑柄",
+                        "右手松握已出鞘长剑，剑尖斜垂，视线盯住画右上方",
+                        "听见“废去”后五指由松到紧扣住剑柄、右肩微沉",
+                        "稳稳握紧剑柄，剑尖仍朝下，目光锁死对手",
+                        new ShotContinuityState(
+                                List.of(new CharacterShotState(101L, "李江群", null, "悬停微侧身",
+                                        "面向画右上方", "画面中左", "偏低", "右手", 201L, "长剑",
+                                        "已出鞘，剑尖斜垂", "眉峰微压，始终闭口")),
+                                new ShotTrigger(dialogueId, 102L, "蒙面女修", "废去", 900, false),
+                                List.of("眼睛", "右手", "剑柄"),
+                                "T2.8 浅景深",
+                                List.of("男主始终闭口不说话", "本镜不提前抬剑"),
+                                List.of(),
+                                "承接上一镜女修伸手逼迫"),
+                        "高空微风与轻鸣剑音",
+                        null));
+        assertThat(updatedShot.validationIssues()).isEmpty();
+
+        // 3. 登记并审核采纳首帧（v1）
+        ShotFrameView firstFrameV1 = mediaService.createFrame(PROJECT_ID, reactionShot.getId(), USER_ID, "director",
+                new ShotFrameCreateRequest(ShotFrameRole.FIRST, null, null, "/uploads/images/first-v1.png",
+                        "首帧草稿", "首帧提交正文", Map.of("seed", 42), null, false));
+        ShotFrameView approvedV1 = mediaService.reviewFrame(PROJECT_ID, reactionShot.getId(), firstFrameV1.id(),
+                USER_ID, "director", new ShotFrameReviewRequest(ShotMediaReviewStatus.APPROVED, "站位持剑通过", false, true));
+        assertThat(approvedV1.reviewStatus()).isEqualTo(ShotMediaReviewStatus.APPROVED);
+        assertThat(approvedV1.adopted()).isTrue();
+        assertThat(approvedV1.stale()).isFalse();
+
+        // 4. 分模式编译动作视频提示词（I2V 不再强拼画风大作文，保留核心动作与闭口禁令）
+        ShotPromptCompileResponse compiledI2V = sceneService.compileShotPrompt(PROJECT_ID, reactionShot.getId(), USER_ID,
+                new ShotPromptCompileRequest("VIDEO", ShotDriveMode.I2V, 4, null, false, true, null));
+        assertThat(compiledI2V.styleInjectionApplied()).isFalse();
+        assertThat(compiledI2V.finalProviderPrompt())
+                .contains("固定机位", "废去", "五指由松到紧扣住剑柄", "全程保持闭口不说话")
+                .doesNotContain("Unified art style");
+
+        // 5. 创建两个候选视频 Take，各自保留独立剪辑点并记录 P0 实验评估
+        ShotTakeView takeA = mediaService.createTake(PROJECT_ID, reactionShot.getId(), USER_ID, "director",
+                new ShotTakeCreateRequest("A", ShotDriveMode.TEXT, null, null, "/uploads/generated/take-a.mp4",
+                        "APIMART", "seedance", 8, 0, 8000, "长文草稿", "长文提交", Map.of("seed", 1), null, false));
+        mediaService.updateTake(PROJECT_ID, reactionShot.getId(), takeA.id(), USER_ID, "director",
+                new ShotTakeUpdateRequest("A", 500, 6500, ShotMediaReviewStatus.REJECTED,
+                        new ShotTakeEvaluation(false, "看不清谁逼谁", "人物僵硬", 0, 2, 2200, "KEYFRAME", 180, 45000L, 60000L, "长文漂移"),
+                        false, false));
+
+        ShotTakeView takeD = mediaService.createTake(PROJECT_ID, reactionShot.getId(), USER_ID, "director",
+                new ShotTakeCreateRequest("D", ShotDriveMode.I2V, null, null, "/uploads/generated/take-d.mp4",
+                        "APIMART", "seedance", 4, 1200, 3700, compiledI2V.compiledDraft(), compiledI2V.finalProviderPrompt(),
+                        Map.of("seed", 2), null, true));
+        mediaService.updateTake(PROJECT_ID, reactionShot.getId(), takeD.id(), USER_ID, "director",
+                new ShotTakeUpdateRequest("D", 1200, 3700, ShotMediaReviewStatus.APPROVED,
+                        new ShotTakeEvaluation(true, "听见威胁后握紧剑准备抵抗", "节奏克制准确", 2, 2, null, null, 120, 32000L, 40000L, "首帧生效"),
+                        false, true));
+
+        // 切换验证：每个 Take 保持各自独立的 trimStartMs/trimEndMs
+        SceneView beforeTitleRename = sceneService.getScene(PROJECT_ID, scene1.id(), USER_ID);
+        List<ShotTakeView> takesBeforeRename = beforeTitleRename.shots().getFirst().takes();
+        assertThat(takesBeforeRename).anySatisfy(t -> {
+            assertThat(t.id()).isEqualTo(takeA.id());
+            assertThat(t.trimStartMs()).isEqualTo(500);
+            assertThat(t.trimEndMs()).isEqualTo(6500);
+        });
+        assertThat(takesBeforeRename).anySatisfy(t -> {
+            assertThat(t.id()).isEqualTo(takeD.id());
+            assertThat(t.trimStartMs()).isEqualTo(1200);
+            assertThat(t.trimEndMs()).isEqualTo(3700);
+            assertThat(t.adopted()).isTrue();
+        });
+
+        // 6. 修改场次展示标题（无关字段）-> 绝不触发返工标脏！
+        SceneView afterTitleRename = sceneService.updateScene(PROJECT_ID, scene1.id(), USER_ID, "director",
+                new SceneUpsertRequest(CHAPTER_ID, SCRIPT_SCENE_ID, null, "云海对峙·威逼段（重命名测试）", null,
+                        NarrativeRealityMode.PHYSICAL,
+                        scene1.coreConflict(), scene1.perspective(), scene1.emotionalArc(),
+                        scene1.lightingDirection(), scene1.spatialAxis(), scene1.directingNotes(), false));
+        assertThat(afterTitleRename.contentVersion()).isEqualTo(1);
+        assertThat(afterTitleRename.shots().getFirst().frames().getFirst().stale()).isFalse();
+        assertThat(afterTitleRename.shots().getFirst().takes()).allSatisfy(t -> assertThat(t.stale()).isFalse());
+
+        // 7. 修改场次主光源方向（实质语义变化）-> 精准标脏，但已采纳视频仍保持 adopted=true 且可继续播放！
+        SceneView afterLightingChange = sceneService.updateScene(PROJECT_ID, scene1.id(), USER_ID, "director",
+                new SceneUpsertRequest(CHAPTER_ID, SCRIPT_SCENE_ID, null, afterTitleRename.title(), null,
+                        NarrativeRealityMode.PHYSICAL,
+                        scene1.coreConflict(), scene1.perspective(), scene1.emotionalArc(),
+                        "深夜冷月光从画左上方斜射", scene1.spatialAxis(), scene1.directingNotes(), false));
+        assertThat(afterLightingChange.contentVersion()).isEqualTo(2);
+        assertThat(afterLightingChange.shots().getFirst().adoptedTakeId()).isEqualTo(takeD.id());
+        assertThat(afterLightingChange.shots().getFirst().takes())
+                .anySatisfy(t -> {
+                    assertThat(t.id()).isEqualTo(takeD.id());
+                    assertThat(t.adopted()).isTrue();
+                    assertThat(t.stale()).isTrue();
+                    assertThat(t.previewUrl()).isNotBlank();
+                    assertThat(t.staleReason()).contains("v2");
+                });
+
+        // 8. 验证 P0 对照实验聚合报表
+        SceneExperimentSummaryResponse summary = sceneService.summarizeExperiments(PROJECT_ID, scene1.id(), USER_ID);
+        assertThat(summary.groups()).hasSize(2);
+        assertThat(summary.groups()).anySatisfy(g -> {
+            assertThat(g.experimentGroup()).isEqualTo("A");
+            assertThat(g.silentReadableRate()).isEqualTo(0.0);
+            assertThat(g.actionCompletionRate()).isEqualTo(0.0);
+            assertThat(g.adoptionRate()).isEqualTo(0.0);
+        });
+        assertThat(summary.groups()).anySatisfy(g -> {
+            assertThat(g.experimentGroup()).isEqualTo("D");
+            assertThat(g.silentReadableRate()).isEqualTo(1.0);
+            assertThat(g.actionCompletionRate()).isEqualTo(1.0);
+            assertThat(g.adoptionRate()).isEqualTo(1.0);
+            assertThat(g.costPerAdoptedSecondCents()).isGreaterThan(0.0);
+        });
+
+        // 9. 验证修改对白文本精准标脏 + 连续短镜防碎片化故事漂移告警
+        sceneService.saveDialogues(PROJECT_ID, scene1.id(), USER_ID, "director", new SceneDialoguesSaveRequest(
+                List.of(new DialogueItemRequest(dialogueId, null, 102L, "蒙面女修", "DIALOGUE",
+                        "将功法交出，否则废去你修为！", "冷声命令", 0, 5200))));
+        assertThat(sceneService.getScene(PROJECT_ID, scene1.id(), USER_ID).dialogues().getFirst().contentVersion())
+                .isEqualTo(2);
+
+        List<StoryboardShot> fragmentedShots = List.of(
+                StoryboardShot.builder().id(11L).editDurationMs(1500).shotType("极特写").purpose("测试").build(),
+                StoryboardShot.builder().id(12L).editDurationMs(1400).shotType("近景").purpose("测试").build(),
+                StoryboardShot.builder().id(13L).editDurationMs(1600).shotType("中景").purpose("测试").build(),
+                StoryboardShot.builder().id(14L).editDurationMs(1500).shotType("中景").purpose("测试").build());
+        var issues = validator.validateScene(null, fragmentedShots, Map.of(
+                11L, new ShotContinuityState(List.of(), null, List.of("持剑手"), null, List.of(), List.of(), null)));
+        assertThat(issues).extracting("code")
+                .contains("MUST_SHOW_SHOT_TYPE_CONFLICT", "CONSECUTIVE_SHORT_SHOTS", "SCENE_OVER_FRAGMENTED");
+    }
+
+    private static DataSource createMigratedH2DataSource() throws Exception {
+        DriverManagerDataSource ds = new DriverManagerDataSource(
+                "jdbc:h2:mem:storyboard_v2_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE",
+                "sa", "");
+        try (Connection conn = ds.getConnection(); Statement stmt = conn.createStatement()) {
+            // 先创建 V1-V35 所需前置基表（与线上表结构一致），再直接执行真实的 V36 迁移脚本验证语法与约束。
+            stmt.execute("""
+                    CREATE TABLE manga_user (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        username VARCHAR(64) NOT NULL,
+                        display_name VARCHAR(64) NOT NULL,
+                        status VARCHAR(20) NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        created_by VARCHAR(64) NOT NULL,
+                        updated_by VARCHAR(64) NOT NULL
+                    );
+                    CREATE TABLE manga_project (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        owner_user_id BIGINT NOT NULL,
+                        name VARCHAR(120) NOT NULL,
+                        aspect_ratio VARCHAR(20) NOT NULL DEFAULT '16:9',
+                        visibility_scope VARCHAR(20) NOT NULL DEFAULT 'PRIVATE',
+                        status VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        created_by VARCHAR(64) NOT NULL,
+                        updated_by VARCHAR(64) NOT NULL
+                    );
+                    CREATE TABLE manga_project_script (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        project_id BIGINT NOT NULL,
+                        title VARCHAR(120) NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        created_by VARCHAR(64) NOT NULL,
+                        updated_by VARCHAR(64) NOT NULL
+                    );
+                    CREATE TABLE manga_project_script_chapter (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        script_id BIGINT NOT NULL,
+                        title VARCHAR(120) NOT NULL,
+                        raw_content CLOB NOT NULL,
+                        sort_order INT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        created_by VARCHAR(64) NOT NULL,
+                        updated_by VARCHAR(64) NOT NULL
+                    );
+                    CREATE TABLE manga_project_script_scene (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        chapter_id BIGINT NOT NULL,
+                        scene_number INT NOT NULL,
+                        location VARCHAR(120),
+                        time_description VARCHAR(120),
+                        sort_order INT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    );
+                    CREATE TABLE manga_project_script_dialogue (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        scene_id BIGINT NOT NULL,
+                        speaker VARCHAR(120),
+                        text VARCHAR(5000) NOT NULL,
+                        dialogue_type VARCHAR(20) NOT NULL DEFAULT 'DIALOGUE',
+                        sort_order INT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        created_by VARCHAR(64) DEFAULT 'test',
+                        updated_by VARCHAR(64) DEFAULT 'test'
+                    );
+                    CREATE TABLE manga_project_asset (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        project_id BIGINT NOT NULL,
+                        asset_kind VARCHAR(24) NOT NULL,
+                        display_name VARCHAR(120) NOT NULL,
+                        primary_visual_id BIGINT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        created_by VARCHAR(64) NOT NULL,
+                        updated_by VARCHAR(64) NOT NULL
+                    );
+                    CREATE TABLE manga_asset_visual (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        project_asset_id BIGINT NOT NULL,
+                        visual_kind VARCHAR(32) NOT NULL,
+                        display_name VARCHAR(120) NOT NULL,
+                        current_artifact_id BIGINT NULL,
+                        prompt TEXT NULL,
+                        prompt_zh TEXT NULL,
+                        negative_prompt TEXT NULL,
+                        negative_prompt_zh TEXT NULL,
+                        image_width INT NULL,
+                        image_height INT NULL,
+                        provider VARCHAR(32) NULL,
+                        model_config_id BIGINT NULL,
+                        model_name VARCHAR(160) NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        created_by VARCHAR(64) NOT NULL,
+                        updated_by VARCHAR(64) NOT NULL
+                    );
+                    CREATE TABLE manga_storyboard_shot (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        project_id BIGINT NOT NULL,
+                        chapter_id BIGINT NULL,
+                        sort_order INT NOT NULL,
+                        shot_number VARCHAR(20) NOT NULL,
+                        title VARCHAR(120) NOT NULL,
+                        scene_name VARCHAR(120) NULL,
+                        shot_type VARCHAR(32) NULL,
+                        camera_movement VARCHAR(64) NULL,
+                        duration_seconds INT NOT NULL DEFAULT 0,
+                        content VARCHAR(2000) NULL,
+                        dialogue VARCHAR(2000) NULL,
+                        sound_effect VARCHAR(500) NULL,
+                        image_url VARCHAR(1024) NULL,
+                        image_artifact_id BIGINT NULL,
+                        notes VARCHAR(2000) NULL,
+                        video_prompt TEXT NULL,
+                        video_prompt_zh TEXT NULL,
+                        status VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        created_by VARCHAR(64) NOT NULL,
+                        updated_by VARCHAR(64) NOT NULL
+                    );
+                    CREATE TABLE manga_generation_job (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        job_id VARCHAR(64) NOT NULL,
+                        project_id BIGINT NOT NULL,
+                        shot_id BIGINT NULL,
+                        provider VARCHAR(32) NOT NULL,
+                        config_id BIGINT NULL,
+                        status VARCHAR(32) NOT NULL,
+                        progress INT NULL,
+                        cancel_requested BOOLEAN DEFAULT FALSE,
+                        error_code VARCHAR(64) NULL,
+                        error_message VARCHAR(1000) NULL,
+                        submitted_at TIMESTAMP NULL,
+                        finished_at TIMESTAMP NULL
+                    );
+                    CREATE TABLE manga_creative_artifact (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        job_id VARCHAR(64) NOT NULL,
+                        project_id BIGINT NOT NULL,
+                        shot_id BIGINT NULL,
+                        url VARCHAR(1024) NOT NULL,
+                        media_type VARCHAR(64) NOT NULL,
+                        byte_size BIGINT NULL,
+                        sha256 VARCHAR(64) NULL,
+                        adopted_at TIMESTAMP NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    );
+                    """);
+            String v36Sql = new ClassPathResource("db/migration/V36__storyboard_v2_directing_and_candidates.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            for (String statement : v36Sql.split(";")) {
+                String trimmed = statement.strip();
+                if (!trimmed.isEmpty() && !trimmed.startsWith("--") || trimmed.contains("CREATE ") || trimmed.contains("ALTER ")) {
+                    String cleaned = trimmed.replaceAll("(?m)^--.*$", "").strip();
+                    if (!cleaned.isEmpty()) {
+                        stmt.execute(cleaned);
+                    }
+                }
+            }
+        }
+        return ds;
+    }
+
+    private static void seedBaselineRows(DataSource ds) throws Exception {
+        try (Connection conn = ds.getConnection(); Statement stmt = conn.createStatement()) {
+            stmt.execute("""
+                    INSERT INTO manga_user (id, username, display_name, status, created_by, updated_by)
+                    VALUES (1, 'director', 'Director', 'ACTIVE', 'test', 'test')
+                    """);
+            stmt.execute("""
+                    INSERT INTO manga_project (id, owner_user_id, name, aspect_ratio, visibility_scope, status, created_by, updated_by)
+                    VALUES (1, 1, '玄鉴仙族', '16:9', 'PRIVATE', 'DRAFT', 'test', 'test')
+                    """);
+            stmt.execute("""
+                    INSERT INTO manga_project_script (id, project_id, title, created_by, updated_by)
+                    VALUES (1, 1, '第一卷', 'test', 'test')
+                    """);
+            stmt.execute("""
+                    INSERT INTO manga_project_script_chapter (id, script_id, title, raw_content, sort_order, created_by, updated_by)
+                    VALUES (1, 1, '第一章', '云海对峙原文', 1, 'test', 'test')
+                    """);
+            stmt.execute("""
+                    INSERT INTO manga_project_script_scene (id, chapter_id, scene_number, location, time_description, sort_order)
+                    VALUES (1, 1, 1, '云海上方', '黄昏', 1)
+                    """);
+            stmt.execute("""
+                    INSERT INTO manga_project_script_dialogue (id, scene_id, speaker, text, dialogue_type, sort_order)
+                    VALUES (1, 1, '蒙面女修', '将《太阴吐纳练气诀》与《月华纪要秘旨》交出，我等可以只废去你修为。', 'DIALOGUE', 1)
+                    """);
+            stmt.execute("""
+                    INSERT INTO manga_project_asset (id, project_id, asset_kind, display_name, created_by, updated_by)
+                    VALUES (101, 1, 'CHARACTER', '李江群', 'test', 'test'),
+                           (102, 1, 'CHARACTER', '蒙面女修', 'test', 'test'),
+                           (201, 1, 'PROP', '长剑', 'test', 'test')
+                    """);
+        }
+    }
+
+    private static SqlSessionFactory createSqlSessionFactory(DataSource dataSource) throws Exception {
+        MybatisSqlSessionFactoryBean factory = new MybatisSqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        MybatisConfiguration config = new MybatisConfiguration();
+        config.setMapUnderscoreToCamelCase(true);
+        config.addMapper(StoryboardSceneMapper.class);
+        config.addMapper(StoryboardDialogueMapper.class);
+        config.addMapper(StoryboardShotMapper.class);
+        config.addMapper(StoryboardShotFrameMapper.class);
+        config.addMapper(StoryboardShotTakeMapper.class);
+        config.addMapper(GenerationJobMapper.class);
+        config.addMapper(CreativeArtifactMapper.class);
+        config.addMapper(ProjectAssetMapper.class);
+        config.addMapper(ScriptChapterAssetRefMapper.class);
+        config.addMapper(AssetVisualMapper.class);
+        config.addMapper(AssetVisualReferenceMapper.class);
+        config.addMapper(ProjectScriptDialogueMapper.class);
+        factory.setConfiguration(config);
+        factory.setMapperLocations(
+                new ClassPathResource("mapper/StoryboardSceneMapper.xml"),
+                new ClassPathResource("mapper/StoryboardDialogueMapper.xml"),
+                new ClassPathResource("mapper/StoryboardShotMapper.xml"),
+                new ClassPathResource("mapper/StoryboardShotFrameMapper.xml"),
+                new ClassPathResource("mapper/StoryboardShotTakeMapper.xml"),
+                new ClassPathResource("mapper/GenerationJobMapper.xml"),
+                new ClassPathResource("mapper/CreativeArtifactMapper.xml"),
+                new ClassPathResource("mapper/ProjectAssetMapper.xml"),
+                new ClassPathResource("mapper/AssetVisualMapper.xml"),
+                new ClassPathResource("mapper/AssetVisualReferenceMapper.xml"),
+                new ClassPathResource("mapper/ProjectScriptDialogueMapper.xml"));
+        return factory.getObject();
+    }
+}

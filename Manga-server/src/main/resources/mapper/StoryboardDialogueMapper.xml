@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StoryboardDialogueMapper">
+
+    <resultMap id="storyboardDialogueResultMap" type="com.manga.entity.StoryboardDialogue">
+        <id property="id" column="id"/>
+        <result property="projectId" column="project_id"/>
+        <result property="sceneId" column="scene_id"/>
+        <result property="scriptDialogueId" column="script_dialogue_id"/>
+        <result property="speakerAssetId" column="speaker_asset_id"/>
+        <result property="speakerName" column="speaker_name"/>
+        <result property="dialogueType" column="dialogue_type"/>
+        <result property="spokenText" column="spoken_text"/>
+        <result property="deliveryTone" column="delivery_tone"/>
+        <result property="startOffsetMs" column="start_offset_ms"/>
+        <result property="endOffsetMs" column="end_offset_ms"/>
+        <result property="sortOrder" column="sort_order"/>
+        <result property="contentVersion" column="content_version"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="updatedBy" column="updated_by"/>
+    </resultMap>
+
+    <sql id="baseColumns">
+        id, project_id, scene_id, script_dialogue_id, speaker_asset_id, speaker_name, dialogue_type,
+        spoken_text, delivery_tone, start_offset_ms, end_offset_ms, sort_order, content_version,
+        created_at, updated_at, created_by, updated_by
+    </sql>
+
+    <select id="findBySceneId" resultMap="storyboardDialogueResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_dialogue
+        WHERE project_id = #{projectId}
+          AND scene_id = #{sceneId}
+        ORDER BY sort_order, id
+    </select>
+
+    <select id="findBySceneIds" resultMap="storyboardDialogueResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_dialogue
+        WHERE project_id = #{projectId}
+          AND scene_id IN
+        <foreach collection="sceneIds" item="sceneId" open="(" separator="," close=")">
+            #{sceneId}
+        </foreach>
+        ORDER BY scene_id, sort_order, id
+    </select>
+
+    <update id="updateInProject">
+        UPDATE manga_storyboard_dialogue
+        SET script_dialogue_id = #{dialogue.scriptDialogueId},
+            speaker_asset_id = #{dialogue.speakerAssetId},
+            speaker_name = #{dialogue.speakerName},
+            dialogue_type = #{dialogue.dialogueType},
+            spoken_text = #{dialogue.spokenText},
+            delivery_tone = #{dialogue.deliveryTone},
+            start_offset_ms = #{dialogue.startOffsetMs},
+            end_offset_ms = #{dialogue.endOffsetMs},
+            sort_order = #{dialogue.sortOrder},
+            content_version = #{dialogue.contentVersion},
+            updated_by = #{dialogue.updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{dialogue.id}
+    </update>
+
+    <delete id="deleteMissingInScene">
+        DELETE FROM manga_storyboard_dialogue
+        WHERE project_id = #{projectId}
+          AND scene_id = #{sceneId}
+        <if test="keepIds != null and keepIds.size() > 0">
+          AND id NOT IN
+          <foreach collection="keepIds" item="keepId" open="(" separator="," close=")">
+              #{keepId}
+          </foreach>
+        </if>
+    </delete>
+</mapper>

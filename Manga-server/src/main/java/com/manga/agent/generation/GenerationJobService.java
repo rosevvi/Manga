@@ -35,8 +35,10 @@ import com.manga.repository.CreativeDispatchOutboxRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
 import com.manga.repository.GenerationJobRepository;
+import com.manga.repository.StoryboardDirectingRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -71,6 +73,13 @@ public class GenerationJobService {
     private final GenerationMediaObjectRepository media;
     private final GenerationCleanupProperties cleanupProperties;
     private final ProjectAssetService assets;
+    /** 可选分镜导演仓储，在媒体作业完成转存时自动同步关键帧与候选视频产物指针。 */
+    private StoryboardDirectingRepository storyboardDirecting;
+
+    @Autowired(required = false)
+    void setStoryboardDirecting(StoryboardDirectingRepository storyboardDirecting) {
+        this.storyboardDirecting = storyboardDirecting;
+    }
 
     /** 批准事务内创建单次提交意图；模型或连接配置变化要求重新生成预览。 */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -227,6 +236,9 @@ public class GenerationJobService {
                     .byteSize(bytes).sha256(digest).createdBy(actor()).updatedBy(actor()).build();
             jobs.createArtifact(artifact);
             if (job.getTargetVisualId() != null) assets.publishCurrent(job.getProjectId(), job.getTargetVisualId(), artifact.getId(), actor());
+            if (storyboardDirecting != null && job.getId() != null) {
+                storyboardDirecting.bindMaterializedArtifact(job.getId(), artifact.getId(), artifact.getUrl(), actor());
+            }
             media.publish(mediaObjectId, actor());
             terminal(job, GenerationJobStatus.SUCCEEDED, null);
         }

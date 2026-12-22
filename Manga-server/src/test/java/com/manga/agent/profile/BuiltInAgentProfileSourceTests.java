@@ -71,7 +71,7 @@ class BuiltInAgentProfileSourceTests {
         assertThat(staging.permissionPolicy()).isEqualTo(AgentPermissionPolicy.READ_ONLY);
         assertThat(staging.allowedCapabilities()).isEmpty();
         assertThat(staging.maxTurns()).isEqualTo(AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS);
-        assertThat(staging.systemPrompt()).contains("视觉演出导演", "静态死物", "活景致");
+        assertThat(staging.systemPrompt()).contains("视觉演出导演", "实景当下", "静音叙事", "构图必露元素");
 
         AgentProfile storyboard = source.require(AgentProfileKey.STORYBOARD_DIRECTOR);
         assertThat(storyboard.displayName()).isEqualTo("分镜导演");

@@ -79,7 +79,7 @@ public class ApiMartVideoProvider extends AsyncVideoProvider {
             }
 
             checkNotCancelledBeforeSubmit(job);
-            String compiledPrompt = compileVideoPrompt(job, input.prompt());
+            String compiledPrompt = compileVideoPrompt(job, input.prompt(), mode);
             Map<String, Object> body = ApiMartVideoPayloadBuilder.build(
                     input, compiledPrompt, firstFrameUrl, lastFrameUrl, referenceImageUrls, referenceAudioUrls);
 

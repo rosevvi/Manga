@@ -478,8 +478,8 @@ class PromptDraftRuntimeTests {
                 "Pure 2D Chinese ink xianxia anime.",
                 "3D CGI render, live-action photography",
                 "DIRECTOR STAGING BLUEPRINT PRIORITY",
-                "LENGTH & HIGH-SIGNAL BUDGET",
-                "2,500–5,500 characters",
+                "CONCISE HIGH-SIGNAL BUDGET",
+                "800–2,000 characters",
                 "15000 characters",
                 "[TARGET CLIP DURATION: 11 SECONDS]",
                 "穿镜入识海空间");

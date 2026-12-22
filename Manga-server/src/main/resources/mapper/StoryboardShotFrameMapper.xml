@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StoryboardShotFrameMapper">
+
+    <resultMap id="storyboardShotFrameResultMap" type="com.manga.entity.StoryboardShotFrame">
+        <id property="id" column="id"/>
+        <result property="projectId" column="project_id"/>
+        <result property="shotId" column="shot_id"/>
+        <result property="frameRole" column="frame_role" javaType="com.manga.common.enums.ShotFrameRole"/>
+        <result property="versionNo" column="version_no"/>
+        <result property="generationJobId" column="generation_job_id"/>
+        <result property="artifactId" column="artifact_id"/>
+        <result property="mediaUrl" column="media_url"/>
+        <result property="promptDraft" column="prompt_draft"/>
+        <result property="submittedPrompt" column="submitted_prompt"/>
+        <result property="inputSnapshotJson" column="input_snapshot_json"/>
+        <result property="dependencyRefsJson" column="dependency_refs_json"/>
+        <result property="reviewStatus" column="review_status" javaType="com.manga.common.enums.ShotMediaReviewStatus"/>
+        <result property="reviewNote" column="review_note"/>
+        <result property="stale" column="stale"/>
+        <result property="staleReason" column="stale_reason"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="updatedBy" column="updated_by"/>
+    </resultMap>
+
+    <sql id="baseColumns">
+        id, project_id, shot_id, frame_role, version_no, generation_job_id, artifact_id, media_url,
+        prompt_draft, submitted_prompt, input_snapshot_json, dependency_refs_json, review_status,
+        review_note, stale, stale_reason, created_at, updated_at, created_by, updated_by
+    </sql>
+
+    <select id="findByShotIds" resultMap="storyboardShotFrameResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_shot_frame
+        WHERE project_id = #{projectId}
+          AND shot_id IN
+        <foreach collection="shotIds" item="shotId" open="(" separator="," close=")">
+            #{shotId}
+        </foreach>
+        ORDER BY shot_id, frame_role, version_no DESC, id DESC
+    </select>
+
+    <select id="findActiveDependencies" resultMap="storyboardShotFrameResultMap">
+        SELECT id, project_id, shot_id, frame_role, dependency_refs_json, stale
+        FROM manga_storyboard_shot_frame
+        WHERE project_id = #{projectId}
+          AND stale = 0
+          AND dependency_refs_json IS NOT NULL
+        <if test="shotIds != null and shotIds.size() > 0">
+          AND shot_id IN
+          <foreach collection="shotIds" item="shotId" open="(" separator="," close=")">
+              #{shotId}
+          </foreach>
+        </if>
+    </select>
+
+    <select id="findByProjectAndId" resultMap="storyboardShotFrameResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_shot_frame
+        WHERE project_id = #{projectId}
+          AND id = #{frameId}
+    </select>
+
+    <select id="findNextVersionNo" resultType="int">
+        SELECT COALESCE(MAX(version_no), 0) + 1
+        FROM manga_storyboard_shot_frame
+        WHERE shot_id = #{shotId}
+          AND frame_role = #{frameRole}
+    </select>
+
+    <update id="updateReview">
+        UPDATE manga_storyboard_shot_frame
+        SET review_status = #{reviewStatus},
+            review_note = #{reviewNote},
+            <if test="clearStale">
+            stale = 0,
+            stale_reason = NULL,
+            </if>
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{frameId}
+    </update>
+
+    <update id="bindArtifactByJobId">
+        UPDATE manga_storyboard_shot_frame
+        SET artifact_id = #{artifactId},
+            media_url = #{mediaUrl},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE generation_job_id = #{generationJobId}
+    </update>
+
+    <update id="markStaleByIds">
+        UPDATE manga_storyboard_shot_frame
+        SET stale = 1,
+            stale_reason = #{staleReason},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id IN
+        <foreach collection="frameIds" item="frameId" open="(" separator="," close=")">
+            #{frameId}
+        </foreach>
+    </update>
+</mapper>

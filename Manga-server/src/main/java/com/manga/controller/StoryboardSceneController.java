@@ -1,0 +1,196 @@
+package com.manga.controller;
+
+import com.manga.common.api.ApiResponse;
+import com.manga.common.security.SecurityUtils;
+import com.manga.dto.directing.StoryboardDirectingContracts.DialogueView;
+import com.manga.dto.directing.StoryboardDirectingContracts.SceneDialoguesSaveRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.SceneExperimentSummaryResponse;
+import com.manga.dto.directing.StoryboardDirectingContracts.SceneUpsertRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.SceneView;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotDirectingUpdateRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotDirectingView;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotFrameCreateRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotFrameReviewRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotFrameView;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotPromptCompileRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotPromptCompileResponse;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeCreateRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeUpdateRequest;
+import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
+import com.manga.service.StoryboardMediaLifecycleService;
+import com.manga.service.StoryboardSceneService;
+import io.swagger.v3.oas.annotations.Operation;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * Manga 2.0 导演场次、跨镜对白、单镜导演规格、首尾帧多版本、候选视频及 P0 对照复盘 REST 接口。
+ */
+@RestController
+@RequestMapping("/api/v1/projects/{projectId}")
+@Slf4j
+@RequiredArgsConstructor
+public class StoryboardSceneController {
+
+    private final StoryboardSceneService sceneService;
+    private final StoryboardMediaLifecycleService mediaLifecycle;
+
+    /** 查询项目（及可选章节）下的全部导演场次完整工作台视图。 */
+    @GetMapping("/storyboard-scenes")
+    @Operation(summary = "查询导演场次列表", description = "批量返回场次导演卡、独立对白、场内镜头、首尾帧、候选视频与连续性告警。")
+    public ApiResponse<List<SceneView>> listScenes(
+            @PathVariable @Positive long projectId,
+            @RequestParam(required = false) @Positive Long chapterId) {
+        return ApiResponse.success(sceneService.listScenes(projectId, chapterId, SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** 查询单个导演场次完整视图。 */
+    @GetMapping("/storyboard-scenes/{sceneId}")
+    @Operation(summary = "查询单个导演场次")
+    public ApiResponse<SceneView> getScene(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long sceneId) {
+        return ApiResponse.success(sceneService.getScene(projectId, sceneId, SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** 新建导演场次，允许同一剧本场景拆分为多个导演场次并可选导入剧本对白。 */
+    @PostMapping("/storyboard-scenes")
+    @Operation(summary = "创建导演场次")
+    public ApiResponse<SceneView> createScene(
+            @PathVariable @Positive long projectId,
+            @Valid @RequestBody SceneUpsertRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(sceneService.createScene(projectId, userId, actor, request));
+    }
+
+    /** 更新导演场次导演卡与连续性圣经（仅视觉语义变化才触发精准标脏）。 */
+    @PutMapping("/storyboard-scenes/{sceneId}")
+    @Operation(summary = "更新导演场次")
+    public ApiResponse<SceneView> updateScene(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long sceneId,
+            @Valid @RequestBody SceneUpsertRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(sceneService.updateScene(projectId, sceneId, userId, actor, request));
+    }
+
+    /** 删除导演场次并解除旗下镜头绑定。 */
+    @DeleteMapping("/storyboard-scenes/{sceneId}")
+    @Operation(summary = "删除导演场次")
+    public ApiResponse<Void> deleteScene(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long sceneId) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        sceneService.deleteScene(projectId, sceneId, userId, actor);
+        return ApiResponse.success(null);
+    }
+
+    /** 批量维护场次级独立对白时间线（支持跨镜头落点）。 */
+    @PutMapping("/storyboard-scenes/{sceneId}/dialogues")
+    @Operation(summary = "保存场次独立对白时间线")
+    public ApiResponse<List<DialogueView>> saveDialogues(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long sceneId,
+            @Valid @RequestBody SceneDialoguesSaveRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(sceneService.saveDialogues(projectId, sceneId, userId, actor, request));
+    }
+
+    /** 汇总指定场次下 P0 各实验组的静音可读率、关键动作完成率、采用率与每秒成本。 */
+    @GetMapping("/storyboard-scenes/{sceneId}/experiment-summary")
+    @Operation(summary = "查询场次 P0 对照实验统计汇总")
+    public ApiResponse<SceneExperimentSummaryResponse> experimentSummary(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long sceneId) {
+        return ApiResponse.success(sceneService.summarizeExperiments(projectId, sceneId, SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** 更新单镜 V2 导演规格、跨镜人物状态与双时长，返回实时连续性告警。 */
+    @PutMapping("/storyboard-shots/{shotId}/directing")
+    @Operation(summary = "更新单镜导演规格与跨镜状态")
+    public ApiResponse<ShotDirectingView> updateShotDirecting(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @Valid @RequestBody ShotDirectingUpdateRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(sceneService.updateShotDirecting(projectId, shotId, userId, actor, request));
+    }
+
+    /** 按驱动模式实时编译首帧、尾帧或精简高信号视频动作稿，并校验模型能力兼容边界。 */
+    @PostMapping("/storyboard-shots/{shotId}/compile-prompt")
+    @Operation(summary = "分模式编译关键帧或视频动作提示词")
+    public ApiResponse<ShotPromptCompileResponse> compileShotPrompt(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @Valid @RequestBody ShotPromptCompileRequest request) {
+        return ApiResponse.success(sceneService.compileShotPrompt(projectId, shotId, SecurityUtils.requireCurrentUserId(), request));
+    }
+
+    /** 登记新的分镜首帧或尾帧版本（自动冻结不可变输入快照与依赖引用）。 */
+    @PostMapping("/storyboard-shots/{shotId}/frames")
+    @Operation(summary = "创建分镜关键帧版本")
+    public ApiResponse<ShotFrameView> createFrame(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @Valid @RequestBody ShotFrameCreateRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(mediaLifecycle.createFrame(projectId, shotId, userId, actor, request));
+    }
+
+    /** 审核分镜关键帧（独立于生成状态与过期标志）并可选切换采纳指针。 */
+    @PutMapping("/storyboard-shots/{shotId}/frames/{frameId}/review")
+    @Operation(summary = "审核并可选采纳分镜关键帧")
+    public ApiResponse<ShotFrameView> reviewFrame(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @PathVariable @Positive long frameId,
+            @Valid @RequestBody ShotFrameReviewRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(mediaLifecycle.reviewFrame(projectId, shotId, frameId, userId, actor, request));
+    }
+
+    /** 登记新的候选视频版本（冻结页面草稿、提交正文、入参快照、实验组与独立裁切区间）。 */
+    @PostMapping("/storyboard-shots/{shotId}/takes")
+    @Operation(summary = "创建分镜候选视频版本")
+    public ApiResponse<ShotTakeView> createTake(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @Valid @RequestBody ShotTakeCreateRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(mediaLifecycle.createTake(projectId, shotId, userId, actor, request));
+    }
+
+    /** 更新单个候选视频的裁切点、审核结果、P0 复盘记录及采纳状态。 */
+    @PutMapping("/storyboard-shots/{shotId}/takes/{takeId}")
+    @Operation(summary = "更新候选视频裁切、审核、复盘或采纳状态")
+    public ApiResponse<ShotTakeView> updateTake(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @PathVariable @Positive long takeId,
+            @Valid @RequestBody ShotTakeUpdateRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(mediaLifecycle.updateTake(projectId, shotId, takeId, userId, actor, request));
+    }
+}

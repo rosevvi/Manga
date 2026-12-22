@@ -17,7 +17,15 @@ public enum ProjectResponseCode implements ResponseCode {
     /** 分镜排序数据不一致。 */
     STORYBOARD_ORDER_INVALID("STORYBOARD_ORDER_INVALID", "分镜排序数据与当前项目不一致"),
     /** 剧本结构不符合当前版本契约。 */
-    SCRIPT_INVALID("SCRIPT_INVALID", "剧本结构不符合要求");
+    SCRIPT_INVALID("SCRIPT_INVALID", "剧本结构不符合要求"),
+    /** 导演场次不存在或无权访问。 */
+    STORYBOARD_SCENE_NOT_FOUND("STORYBOARD_SCENE_NOT_FOUND", "导演场次不存在或无权访问"),
+    /** 分镜关键帧记录不存在或无权访问。 */
+    STORYBOARD_FRAME_NOT_FOUND("STORYBOARD_FRAME_NOT_FOUND", "分镜关键帧不存在或无权访问"),
+    /** 分镜候选视频记录不存在或无权访问。 */
+    STORYBOARD_TAKE_NOT_FOUND("STORYBOARD_TAKE_NOT_FOUND", "分镜候选视频不存在或无权访问"),
+    /** 媒体或驱动模式参数不符合当前约束。 */
+    STORYBOARD_DIRECTING_INVALID("STORYBOARD_DIRECTING_INVALID", "分镜导演配置或媒体参数不合法");
 
     /** 稳定业务编码。 */
     private final String code;

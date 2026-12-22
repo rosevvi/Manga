@@ -11,6 +11,10 @@ import java.util.List;
 public interface GenerationJobMapper extends BaseMapper<GenerationJob> {
     /** 读取作业元数据，不加载媒体与配置快照。 */
     GenerationJob find(@Param("jobId") String jobId);
+    /** 按数据库 BIGINT 主键批量读取轻量作业状态与进度，不加载大媒体列。 */
+    List<GenerationJob> findSummariesByIds(@Param("ids") List<Long> ids);
+    /** 按项目和业务 jobId 读取作业完整元数据及主键。 */
+    GenerationJob findByProjectAndJobId(@Param("projectId") long projectId, @Param("jobId") String jobId);
     /** 必须先锁 Run，再锁 Job；不从锁定事务传出图片数据。 */
     GenerationJob lock(@Param("jobId") String jobId);
     /** 在锁定事务之外按有效租约和代次读取待转存的图片。 */

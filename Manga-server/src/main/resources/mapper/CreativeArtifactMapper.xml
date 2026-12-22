@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.manga.mapper.CreativeArtifactMapper">
+    <select id="findByIds" resultType="com.manga.entity.CreativeArtifact">
+        SELECT id, job_id, project_id, shot_id, url, media_type, byte_size, sha256, adopted_at, created_at
+        FROM manga_creative_artifact
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
     <update id="recordAdoption">
         UPDATE manga_creative_artifact SET adoption_request_revision = #{requestRevision}, adopted_project_revision = #{appliedRevision},
             adopted_at = #{at}, adopted_by = #{userId}, updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP
