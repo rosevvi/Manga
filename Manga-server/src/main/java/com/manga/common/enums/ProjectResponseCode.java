@@ -25,7 +25,13 @@ public enum ProjectResponseCode implements ResponseCode {
     /** 分镜候选视频记录不存在或无权访问。 */
     STORYBOARD_TAKE_NOT_FOUND("STORYBOARD_TAKE_NOT_FOUND", "分镜候选视频不存在或无权访问"),
     /** 媒体或驱动模式参数不符合当前约束。 */
-    STORYBOARD_DIRECTING_INVALID("STORYBOARD_DIRECTING_INVALID", "分镜导演配置或媒体参数不合法");
+    STORYBOARD_DIRECTING_INVALID("STORYBOARD_DIRECTING_INVALID", "分镜导演配置或媒体参数不合法"),
+    /** 已触发重试次数、费用预算或同类缺陷熔断，禁止盲目继续重抽。 */
+    STORYBOARD_QC_CIRCUIT_OPEN("STORYBOARD_QC_CIRCUIT_OPEN", "已触发质量与成本熔断保护，请按建议回退上游阶段修订"),
+    /** 上一镜缺少可用末帧，无法执行跨镜末帧接续。 */
+    STORYBOARD_FRAME_CARRYOVER_UNAVAILABLE("STORYBOARD_FRAME_CARRYOVER_UNAVAILABLE", "上一镜尚未采纳可接续的参考关键帧"),
+    /** VLM 多模态质检模型不可用或调用失败。 */
+    STORYBOARD_VLM_UNAVAILABLE("STORYBOARD_VLM_UNAVAILABLE", "未配置可用的多模态 VLM 模型或调用失败");
 
     /** 稳定业务编码。 */
     private final String code;

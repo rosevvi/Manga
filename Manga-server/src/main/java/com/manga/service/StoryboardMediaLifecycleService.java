@@ -13,12 +13,22 @@ import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeCreateReques
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeUpdateRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
 import com.manga.dto.directing.StoryboardDirectingModels.CharacterShotState;
+import com.manga.dto.directing.StoryboardDirectingModels.ReferenceAnchorItem;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotContinuityState;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotDependencyRefs;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotTakeEvaluation;
+import com.manga.dto.directing.StoryboardDirectingModels.SpatialSlot;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AssetDirectingMetaUpdateRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.DirectingAssetOption;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.DirectingVisualOption;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameCarryOverRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameCarryOverResponse;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.ShotReferencePlanResponse;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.GenerationJob;
+import com.manga.entity.MangaProject;
+import com.manga.entity.ProjectAsset;
 import com.manga.entity.StoryboardDialogue;
 import com.manga.entity.StoryboardScene;
 import com.manga.entity.StoryboardShot;
@@ -26,8 +36,11 @@ import com.manga.entity.StoryboardShotFrame;
 import com.manga.entity.StoryboardShotTake;
 import com.manga.repository.ProjectAssetRepository;
 import com.manga.repository.StoryboardDirectingRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,9 +50,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 分镜首尾关键帧与候选视频多版本生命周期服务：
@@ -53,10 +69,19 @@ public class StoryboardMediaLifecycleService {
 
     private final StoryboardDirectingRepository repository;
     private final ProjectAssetRepository assetRepository;
+    private final ProjectService projectService;
     private final ProjectRevisionService revisionService;
     private final MediaStorageService mediaStorageService;
     private final StoryboardLineageService lineageService;
     private final ChangeSetCodec codec;
+    private final ObjectMapper objectMapper;
+    /** 可选重试次数与预算熔断护栏，Spring 容器启动时自动注入。 */
+    private StoryboardRetryBudgetGuard budgetGuard;
+
+    @Autowired(required = false)
+    public void setBudgetGuard(StoryboardRetryBudgetGuard budgetGuard) {
+        this.budgetGuard = budgetGuard;
+    }
 
     /**
      * 为指定分镜创建新的首帧或尾帧版本，自动关联 BIGINT 作业主键、复用产物并冻结不可变输入与依赖快照。
@@ -178,6 +203,9 @@ public class StoryboardMediaLifecycleService {
         StoryboardShot shot = requireShot(projectId, shotId);
         StoryboardScene scene = shot.getSceneId() == null ? null
                 : repository.findScene(projectId, shot.getSceneId()).orElse(null);
+        if (budgetGuard != null && !Boolean.TRUE.equals(request.bypassBudgetGuard())) {
+            budgetGuard.requireAllowed(projectId, shot, scene);
+        }
 
         GenerationJob linkedJob = resolveJob(projectId, shotId, request.jobId());
         Long artifactId = request.artifactId();
@@ -284,6 +312,403 @@ public class StoryboardMediaLifecycleService {
         CreativeArtifact artifact = updated.getArtifactId() == null ? null
                 : repository.findArtifactsByIds(List.of(updated.getArtifactId())).get(updated.getArtifactId());
         return toTakeView(updated, refreshed, job, artifact, project.getOwnerUserId());
+    }
+
+    /**
+     * 一键复刻同一场次内上一镜的已采纳尾帧（可选回退首帧）作为本镜新首帧版本，
+     * 自动冻结跨镜血缘 {@code inheritedFromShotId}/{@code inheritedFromFrameId}，并检测正反打切机位风险。
+     *
+     * @param projectId 项目主键
+     * @param shotId 当前镜头主键
+     * @param userId 当前登录用户主键
+     * @param actor 操作者标识
+     * @param request 接续选项
+     * @return 新建的首帧版本与跨镜连续性提示
+     */
+    @Transactional
+    public FrameCarryOverResponse carryOverPreviousFrame(
+            long projectId, long shotId, long userId, String actor, FrameCarryOverRequest request) {
+        MangaProject project = revisionService.lock(projectId, userId);
+        StoryboardShot currentShot = requireShot(projectId, shotId);
+        if (currentShot.getSceneId() == null) {
+            throw new BusinessException(ProjectResponseCode.STORYBOARD_FRAME_CARRYOVER_UNAVAILABLE, HttpStatus.BAD_REQUEST);
+        }
+        StoryboardScene scene = repository.findScene(projectId, currentShot.getSceneId()).orElse(null);
+        List<StoryboardShot> sceneShots = repository.findShotsByScenes(projectId, List.of(currentShot.getSceneId()));
+        StoryboardShot previousShot = null;
+        for (int i = 0; i < sceneShots.size(); i++) {
+            if (Objects.equals(sceneShots.get(i).getId(), shotId) && i > 0) {
+                previousShot = sceneShots.get(i - 1);
+                break;
+            }
+        }
+        if (previousShot == null) {
+            throw new BusinessException(ProjectResponseCode.STORYBOARD_FRAME_CARRYOVER_UNAVAILABLE, HttpStatus.BAD_REQUEST);
+        }
+
+        boolean allowFirstFallback = request != null && Boolean.TRUE.equals(request.allowFirstFrameFallback());
+        Long sourceFrameId = previousShot.getAdoptedLastFrameId();
+        if (sourceFrameId == null && allowFirstFallback) {
+            sourceFrameId = previousShot.getAdoptedFirstFrameId();
+        }
+        if (sourceFrameId == null) {
+            throw new BusinessException(ProjectResponseCode.STORYBOARD_FRAME_CARRYOVER_UNAVAILABLE, HttpStatus.BAD_REQUEST);
+        }
+        StoryboardShotFrame sourceFrame = requireShotFrame(projectId, previousShot.getId(), sourceFrameId);
+        CreativeArtifact sourceArtifact = sourceFrame.getArtifactId() == null ? null
+                : repository.findArtifactsByIds(List.of(sourceFrame.getArtifactId())).get(sourceFrame.getArtifactId());
+        String mediaUrl = sourceArtifact != null && StringUtils.hasText(sourceArtifact.getUrl())
+                ? sourceArtifact.getUrl() : sourceFrame.getMediaUrl();
+        if (!StringUtils.hasText(mediaUrl) && sourceFrame.getArtifactId() == null) {
+            throw new BusinessException(ProjectResponseCode.STORYBOARD_FRAME_CARRYOVER_UNAVAILABLE, HttpStatus.BAD_REQUEST);
+        }
+
+        List<String> warnings = new ArrayList<>();
+        if (sourceFrame.getFrameRole() == ShotFrameRole.FIRST) {
+            warnings.add("上一镜尚未采纳尾帧，本次回退复刻了上一镜首帧，请确认中间动作是否已被跳过");
+        }
+        String currentType = currentShot.getShotType() == null ? "" : currentShot.getShotType().toLowerCase(Locale.ROOT);
+        String prevType = previousShot.getShotType() == null ? "" : previousShot.getShotType().toLowerCase(Locale.ROOT);
+        if (currentType.contains("反打") || currentType.contains("reverse") || currentType.contains("切机位")
+                || (!prevType.isEmpty() && !currentType.isEmpty() && !Objects.equals(prevType, currentType)
+                && (currentType.contains("特写") != prevType.contains("特写") || currentType.contains("全景") != prevType.contains("全景")))) {
+            warnings.add("本镜与上一镜景别/机位跨度较大（" + previousShot.getShotType() + " → " + currentShot.getShotType()
+                    + "），正反打或大幅换机位镜头建议重新构图而非直接沿用上一镜末帧");
+        }
+
+        ShotDependencyRefs baseRefs = captureDependencies(projectId, scene, currentShot, false, false, null);
+        ShotDependencyRefs refs = new ShotDependencyRefs(
+                baseRefs.sceneId(),
+                baseRefs.sceneContentVersion(),
+                baseRefs.shotContentVersion(),
+                null,
+                null,
+                baseRefs.assetVisualArtifacts(),
+                baseRefs.assetIds(),
+                baseRefs.dialogueVersions(),
+                null,
+                null,
+                previousShot.getId(),
+                sourceFrame.getId());
+        Map<String, Object> extraSnapshot = new LinkedHashMap<>();
+        extraSnapshot.put("carryOverFromShotId", previousShot.getId());
+        extraSnapshot.put("carryOverFromShotNumber", previousShot.getShotNumber());
+        extraSnapshot.put("carryOverFromFrameId", sourceFrame.getId());
+        extraSnapshot.put("carryOverFromFrameRole", sourceFrame.getFrameRole().name());
+        extraSnapshot.put("continuityWarnings", warnings);
+        String snapshotJson = buildSnapshotJson(extraSnapshot, scene, currentShot, refs, null,
+                "复刻上一镜（" + previousShot.getShotNumber() + "）" + sourceFrame.getFrameRole().name() + " v" + sourceFrame.getVersionNo(),
+                null);
+
+        int versionNo = repository.nextFrameVersion(shotId, ShotFrameRole.FIRST);
+        StoryboardShotFrame newFrame = StoryboardShotFrame.builder()
+                .projectId(projectId)
+                .shotId(shotId)
+                .frameRole(ShotFrameRole.FIRST)
+                .versionNo(versionNo)
+                .artifactId(sourceFrame.getArtifactId())
+                .mediaUrl(mediaUrl)
+                .promptDraft("复刻上一镜（" + previousShot.getShotNumber() + "）" + sourceFrame.getFrameRole().name() + " v" + sourceFrame.getVersionNo())
+                .inputSnapshotJson(snapshotJson)
+                .dependencyRefsJson(codec.write(refs))
+                .reviewStatus(ShotMediaReviewStatus.PENDING)
+                .stale(false)
+                .createdBy(actor)
+                .updatedBy(actor)
+                .build();
+        repository.insertFrame(newFrame);
+
+        boolean adopt = request == null || !Boolean.FALSE.equals(request.adopt());
+        if (adopt) {
+            applyFrameAdoption(projectId, currentShot, newFrame, actor);
+        }
+        StoryboardShot refreshed = requireShot(projectId, shotId);
+        ShotFrameView view = toFrameView(newFrame, refreshed, null, sourceArtifact, project.getOwnerUserId());
+        log.info("Storyboard frame carried over projectId={} sourceShotId={} sourceFrameId={} targetShotId={} newFrameId={}",
+                projectId, previousShot.getId(), sourceFrame.getId(), shotId, newFrame.getId());
+        return new FrameCarryOverResponse(view, previousShot.getId(), previousShot.getShotNumber(),
+                sourceFrame.getId(), sourceFrame.getFrameRole().name(), warnings);
+    }
+
+    /**
+     * 按确定性优先级编排单镜参考图计划（本镜首帧 > 场景与可见核心角色变体 > 关键道具 > 画风锚点），
+     * 缺少硬依赖时显式返回阻断错误，绝不静默降级为纯文生图或丢弃角色设定图。
+     *
+     * @param projectId 项目主键
+     * @param shotId 分镜主键
+     * @param target 编译/调度目标（FIRST_FRAME / LAST_FRAME / VIDEO）
+     * @param userId 当前登录用户主键
+     * @return 有序参考图计划、阻断项与风险提示
+     */
+    @Transactional(readOnly = true)
+    public ShotReferencePlanResponse buildReferencePlan(long projectId, long shotId, String target, long userId) {
+        MangaProject project = projectService.requireAccessibleProject(projectId, userId);
+        StoryboardShot shot = requireShot(projectId, shotId);
+        StoryboardScene scene = shot.getSceneId() == null ? null
+                : repository.findScene(projectId, shot.getSceneId()).orElse(null);
+        ShotContinuityState state = parseJson(shot.getContinuityStateJson(), ShotContinuityState.class);
+        if (state == null) {
+            state = ShotContinuityState.empty();
+        }
+        String normalizedTarget = StringUtils.hasText(target) ? target.trim().toUpperCase(Locale.ROOT) : "FIRST_FRAME";
+
+        List<ReferenceAnchorItem> references = new ArrayList<>();
+        List<String> blockingErrors = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        int priority = 1;
+
+        boolean needsFirstFrame = "LAST_FRAME".equals(normalizedTarget)
+                || ("VIDEO".equals(normalizedTarget)
+                && (shot.getDriveMode() == null || shot.getDriveMode() == ShotDriveMode.I2V || shot.getDriveMode() == ShotDriveMode.FLF2V));
+        if (needsFirstFrame) {
+            if (shot.getAdoptedFirstFrameId() == null) {
+                blockingErrors.add("当前目标（" + normalizedTarget + "）强依赖已采纳首帧，请先审核并采纳本镜首帧，禁止静默降级为文生");
+            } else {
+                StoryboardShotFrame first = repository.findFrame(projectId, shot.getAdoptedFirstFrameId()).orElse(null);
+                if (first != null) {
+                    CreativeArtifact firstArt = first.getArtifactId() == null ? null
+                            : repository.findArtifactsByIds(List.of(first.getArtifactId())).get(first.getArtifactId());
+                    String url = firstArt != null && StringUtils.hasText(firstArt.getUrl()) ? firstArt.getUrl() : first.getMediaUrl();
+                    references.add(new ReferenceAnchorItem(priority++, "FIRST_FRAME", null, null, first.getArtifactId(),
+                            "本镜已采纳首帧 v" + first.getVersionNo(), "FIRST",
+                            resolveImagePreview(url, first.getArtifactId() != null || firstArt != null, project.getOwnerUserId()), true));
+                    if (first.getReviewStatus() != ShotMediaReviewStatus.APPROVED) {
+                        warnings.add("本镜首帧尚未标记为人工审核通过（APPROVED），建议先验收首帧再发起下游生成");
+                    }
+                    if (Boolean.TRUE.equals(first.getStale())) {
+                        warnings.add("本镜首帧当前处于待复核（STALE）状态，请确认是否需要先重绘首帧");
+                    }
+                }
+            }
+        }
+        if ("VIDEO".equals(normalizedTarget) && shot.getDriveMode() == ShotDriveMode.FLF2V) {
+            if (shot.getAdoptedLastFrameId() == null) {
+                blockingErrors.add("当前镜头驱动模式为首尾帧闭环（FLF2V），尚未采纳尾帧；请补生成尾帧或改用 I2V，禁止静默丢弃尾帧");
+            } else {
+                StoryboardShotFrame last = repository.findFrame(projectId, shot.getAdoptedLastFrameId()).orElse(null);
+                if (last != null) {
+                    CreativeArtifact lastArt = last.getArtifactId() == null ? null
+                            : repository.findArtifactsByIds(List.of(last.getArtifactId())).get(last.getArtifactId());
+                    String url = lastArt != null && StringUtils.hasText(lastArt.getUrl()) ? lastArt.getUrl() : last.getMediaUrl();
+                    references.add(new ReferenceAnchorItem(priority++, "LAST_FRAME", null, null, last.getArtifactId(),
+                            "本镜已采纳尾帧 v" + last.getVersionNo(), "LAST",
+                            resolveImagePreview(url, last.getArtifactId() != null || lastArt != null, project.getOwnerUserId()), true));
+                }
+            }
+        }
+
+        Set<Long> assetIds = new LinkedHashSet<>();
+        if (scene != null && scene.getSceneAssetId() != null) {
+            assetIds.add(scene.getSceneAssetId());
+        }
+        if (state.characterStates() != null) {
+            for (CharacterShotState cs : state.characterStates()) {
+                if (cs.assetId() != null) assetIds.add(cs.assetId());
+                if (cs.propAssetId() != null) assetIds.add(cs.propAssetId());
+            }
+        }
+        Map<Long, ProjectAsset> assetsById = assetIds.isEmpty() ? Map.of()
+                : assetRepository.findProjectAssetsByIds(projectId, assetIds).stream()
+                        .collect(Collectors.toMap(ProjectAsset::getId, Function.identity()));
+        List<AssetVisual> allVisuals = assetIds.isEmpty() ? List.of() : assetRepository.findVisuals(assetIds);
+        Map<Long, AssetVisual> visualsById = allVisuals.stream()
+                .collect(Collectors.toMap(AssetVisual::getId, Function.identity(), (l, r) -> l));
+        Map<Long, List<AssetVisual>> visualsByAsset = allVisuals.stream()
+                .collect(Collectors.groupingBy(AssetVisual::getProjectAssetId));
+        List<Long> artifactIds = new ArrayList<>();
+        for (AssetVisual v : allVisuals) {
+            if (v.getCurrentArtifactId() != null) artifactIds.add(v.getCurrentArtifactId());
+        }
+        AssetVisual styleAnchorVisual = project.getStyleAnchorVisualId() == null ? null
+                : assetRepository.findVisual(project.getStyleAnchorVisualId()).orElse(null);
+        if (styleAnchorVisual != null && styleAnchorVisual.getCurrentArtifactId() != null) {
+            artifactIds.add(styleAnchorVisual.getCurrentArtifactId());
+        }
+        Map<Long, CreativeArtifact> artifactsById = repository.findArtifactsByIds(artifactIds);
+
+        if (scene != null && scene.getSceneAssetId() != null) {
+            ProjectAsset sceneAsset = assetsById.get(scene.getSceneAssetId());
+            AssetVisual sceneVisual = pickAssetVisual(sceneAsset, null, visualsById, visualsByAsset);
+            if (sceneVisual == null || sceneVisual.getCurrentArtifactId() == null) {
+                if ("FIRST_FRAME".equals(normalizedTarget)) {
+                    blockingErrors.add("场次已关联场景资产《" + (sceneAsset == null ? scene.getSceneAssetId() : sceneAsset.getDisplayName())
+                            + "》，但尚未生成有效场景设定图，请先补齐场景图避免首帧自由发挥偏离布景");
+                } else {
+                    warnings.add("场次场景资产尚未生成有效场景设定图");
+                }
+            } else {
+                CreativeArtifact art = artifactsById.get(sceneVisual.getCurrentArtifactId());
+                references.add(new ReferenceAnchorItem(priority++, "SCENE", sceneAsset.getId(), sceneVisual.getId(),
+                        sceneVisual.getCurrentArtifactId(),
+                        sceneAsset.getDisplayName() + " · " + sceneVisual.getDisplayName(),
+                        sceneVisual.getVariantTag(),
+                        art == null ? null : mediaStorageService.previewGeneratedMedia(art.getUrl()), true));
+            }
+        } else if ("FIRST_FRAME".equals(normalizedTarget)) {
+            warnings.add("导演场次尚未绑定场景资产，建议先在场次导演卡中绑定场景空镜以锁定空间布局与光源");
+        }
+
+        if (state.characterStates() != null) {
+            for (CharacterShotState cs : state.characterStates()) {
+                if (cs.assetId() == null) continue;
+                ProjectAsset charAsset = assetsById.get(cs.assetId());
+                AssetVisual chosen = pickAssetVisual(charAsset, cs.visualId(), visualsById, visualsByAsset);
+                String name = charAsset != null ? charAsset.getDisplayName()
+                        : (StringUtils.hasText(cs.assetName()) ? cs.assetName() : "角色#" + cs.assetId());
+                if (chosen == null || chosen.getCurrentArtifactId() == null) {
+                    warnings.add("可见角色《" + name + "》尚未绑定已生成的造型/状态图，生成易出现换脸或服装漂移");
+                } else {
+                    CreativeArtifact art = artifactsById.get(chosen.getCurrentArtifactId());
+                    references.add(new ReferenceAnchorItem(priority++, "CHARACTER_VARIANT", cs.assetId(), chosen.getId(),
+                            chosen.getCurrentArtifactId(),
+                            name + " · " + chosen.getDisplayName(),
+                            chosen.getVariantTag(),
+                            art == null ? null : mediaStorageService.previewGeneratedMedia(art.getUrl()), true));
+                }
+            }
+
+            Set<Long> seenProps = new LinkedHashSet<>();
+            for (CharacterShotState cs : state.characterStates()) {
+                if (cs.propAssetId() == null || !seenProps.add(cs.propAssetId())) continue;
+                ProjectAsset propAsset = assetsById.get(cs.propAssetId());
+                AssetVisual chosen = pickAssetVisual(propAsset, null, visualsById, visualsByAsset);
+                if (chosen != null && chosen.getCurrentArtifactId() != null) {
+                    CreativeArtifact art = artifactsById.get(chosen.getCurrentArtifactId());
+                    references.add(new ReferenceAnchorItem(priority++, "PROP", cs.propAssetId(), chosen.getId(),
+                            chosen.getCurrentArtifactId(),
+                            (propAsset == null ? "道具#" + cs.propAssetId() : propAsset.getDisplayName()) + " · " + chosen.getDisplayName(),
+                            chosen.getVariantTag(),
+                            art == null ? null : mediaStorageService.previewGeneratedMedia(art.getUrl()), false));
+                }
+            }
+        }
+
+        if (!"VIDEO".equals(normalizedTarget) && styleAnchorVisual != null && styleAnchorVisual.getCurrentArtifactId() != null) {
+            CreativeArtifact art = artifactsById.get(styleAnchorVisual.getCurrentArtifactId());
+            references.add(new ReferenceAnchorItem(priority, "STYLE_ANCHOR", styleAnchorVisual.getProjectAssetId(),
+                    styleAnchorVisual.getId(), styleAnchorVisual.getCurrentArtifactId(),
+                    "项目画风锚点 · " + styleAnchorVisual.getDisplayName(),
+                    styleAnchorVisual.getVariantTag(),
+                    art == null ? null : mediaStorageService.previewGeneratedMedia(art.getUrl()), false));
+        }
+
+        return new ShotReferencePlanResponse(shotId, normalizedTarget, references, blockingErrors, warnings);
+    }
+
+    /**
+     * 批量无 JOIN 查询项目全部角色、场景、道具及其多态衣橱视觉项与场景可站位槽位，供导演工作台下拉选择。
+     *
+     * @param projectId 项目主键
+     * @param userId 当前登录用户主键
+     * @return 导演工作台资产选项列表
+     */
+    @Transactional(readOnly = true)
+    public List<DirectingAssetOption> listDirectingAssets(long projectId, long userId) {
+        projectService.requireAccessibleProject(projectId, userId);
+        List<ProjectAsset> assets = assetRepository.findProject(projectId);
+        if (assets.isEmpty()) {
+            return List.of();
+        }
+        List<Long> assetIds = assets.stream().map(ProjectAsset::getId).toList();
+        List<AssetVisual> visuals = assetRepository.findVisuals(assetIds);
+        List<Long> artifactIds = visuals.stream()
+                .map(AssetVisual::getCurrentArtifactId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, CreativeArtifact> artifactsById = repository.findArtifactsByIds(artifactIds);
+        Map<Long, List<AssetVisual>> visualsByAsset = visuals.stream()
+                .collect(Collectors.groupingBy(AssetVisual::getProjectAssetId));
+
+        return assets.stream().map(asset -> {
+            List<DirectingVisualOption> visualOptions = visualsByAsset.getOrDefault(asset.getId(), List.of()).stream()
+                    .map(v -> {
+                        CreativeArtifact art = v.getCurrentArtifactId() == null ? null : artifactsById.get(v.getCurrentArtifactId());
+                        return new DirectingVisualOption(
+                                v.getId(),
+                                v.getVisualKind() == null ? null : v.getVisualKind().name(),
+                                v.getDisplayName(),
+                                v.getVariantTag(),
+                                v.getCurrentArtifactId(),
+                                art == null ? null : mediaStorageService.previewGeneratedMedia(art.getUrl()),
+                                Objects.equals(asset.getPrimaryVisualId(), v.getId()));
+                    })
+                    .toList();
+            return new DirectingAssetOption(
+                    asset.getId(),
+                    asset.getAssetKind() == null ? null : asset.getAssetKind().name(),
+                    asset.getDisplayName(),
+                    asset.getOverview(),
+                    asset.getPrimaryVisualId(),
+                    parseSpatialSlots(asset.getSpatialSlotsJson()),
+                    visualOptions);
+        }).toList();
+    }
+
+    /**
+     * 更新单个项目资产的场景可站位槽位表或指定视觉项的多态衣橱状态标签（不触发无关下游标脏）。
+     *
+     * @param projectId 项目主键
+     * @param assetId 项目资产主键
+     * @param userId 当前登录用户主键
+     * @param actor 操作者标识
+     * @param request 更新请求
+     * @return 更新后的资产选项视图
+     */
+    @Transactional
+    public DirectingAssetOption updateAssetDirectingMeta(
+            long projectId, long assetId, long userId, String actor, AssetDirectingMetaUpdateRequest request) {
+        revisionService.lock(projectId, userId);
+        assetRepository.findAsset(projectId, assetId)
+                .orElseThrow(() -> new BusinessException(ProjectResponseCode.STORYBOARD_DIRECTING_INVALID, HttpStatus.NOT_FOUND));
+        if (request.spatialSlots() != null) {
+            assetRepository.updateSpatialSlots(projectId, assetId, codec.write(request.spatialSlots()), actor);
+        }
+        if (request.visualId() != null) {
+            AssetVisual visual = assetRepository.findVisual(request.visualId())
+                    .filter(v -> Objects.equals(v.getProjectAssetId(), assetId))
+                    .orElseThrow(() -> new BusinessException(ProjectResponseCode.STORYBOARD_DIRECTING_INVALID, HttpStatus.NOT_FOUND));
+            assetRepository.updateVisualVariantTag(visual.getId(), normalizeOptional(request.variantTag()), actor);
+        }
+        return listDirectingAssets(projectId, userId).stream()
+                .filter(item -> Objects.equals(item.assetId(), assetId))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    /** 按显式指定变体图 > 资产基准图 > 首个已生成图顺序解析资产视觉锚点。 */
+    private AssetVisual pickAssetVisual(
+            ProjectAsset asset,
+            Long preferredVisualId,
+            Map<Long, AssetVisual> visualsById,
+            Map<Long, List<AssetVisual>> visualsByAsset) {
+        if (preferredVisualId != null) {
+            AssetVisual preferred = visualsById.get(preferredVisualId);
+            if (preferred != null) {
+                return preferred;
+            }
+        }
+        if (asset == null) {
+            return null;
+        }
+        if (asset.getPrimaryVisualId() != null && visualsById.containsKey(asset.getPrimaryVisualId())) {
+            return visualsById.get(asset.getPrimaryVisualId());
+        }
+        return visualsByAsset.getOrDefault(asset.getId(), List.of()).stream()
+                .filter(v -> v.getCurrentArtifactId() != null)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private List<SpatialSlot> parseSpatialSlots(String json) {
+        if (!StringUtils.hasText(json)) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (Exception exception) {
+            return List.of();
+        }
     }
 
     /** 将关键帧实体与批量查回的作业状态、产物地址装配为前端只读视图。 */

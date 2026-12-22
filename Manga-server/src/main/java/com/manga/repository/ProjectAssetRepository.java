@@ -64,6 +64,16 @@ public class ProjectAssetRepository {
         return assets.clearParentAssetReferences(projectId, parentAssetId, actor);
     }
 
+    /** 更新场景资产的可站位槽位表 JSON。 */
+    public int updateSpatialSlots(long projectId, long assetId, String spatialSlotsJson, String actor) {
+        return assets.updateSpatialSlots(projectId, assetId, spatialSlotsJson, actor);
+    }
+
+    /** 更新资产视觉项的多态衣橱/状态变体标签。 */
+    public int updateVisualVariantTag(long visualId, String variantTag, String actor) {
+        return visuals.updateVariantTag(visualId, variantTag, actor);
+    }
+
     public List<ProjectAsset> findChapter(long projectId, long chapterId) {
         var ids = chapters.selectList(Wrappers.<ScriptChapterAssetRef>lambdaQuery()
                 .eq(ScriptChapterAssetRef::getChapterId, chapterId)).stream().map(ScriptChapterAssetRef::getProjectAssetId).toList();

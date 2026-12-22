@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StoryboardQcReviewMapper">
+
+    <resultMap id="storyboardQcReviewResultMap" type="com.manga.entity.StoryboardQcReview">
+        <id property="id" column="id"/>
+        <result property="projectId" column="project_id"/>
+        <result property="sceneId" column="scene_id"/>
+        <result property="shotId" column="shot_id"/>
+        <result property="targetType" column="target_type" javaType="com.manga.common.enums.QcTargetType"/>
+        <result property="targetId" column="target_id"/>
+        <result property="reviewerType" column="reviewer_type" javaType="com.manga.common.enums.QcReviewerType"/>
+        <result property="verdict" column="verdict" javaType="com.manga.common.enums.QcVerdict"/>
+        <result property="hardGateFailed" column="hard_gate_failed"/>
+        <result property="firstFailureMs" column="first_failure_ms"/>
+        <result property="recommendedRollbackStage" column="recommended_rollback_stage" javaType="com.manga.common.enums.QcRollbackStage"/>
+        <result property="vlmModelName" column="vlm_model_name"/>
+        <result property="confidence" column="confidence"/>
+        <result property="eventChecksJson" column="event_checks_json"/>
+        <result property="issuesJson" column="issues_json"/>
+        <result property="sampledFramesJson" column="sampled_frames_json"/>
+        <result property="summary" column="summary"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="updatedBy" column="updated_by"/>
+    </resultMap>
+
+    <sql id="baseColumns">
+        id, project_id, scene_id, shot_id, target_type, target_id, reviewer_type, verdict,
+        hard_gate_failed, first_failure_ms, recommended_rollback_stage, vlm_model_name, confidence,
+        event_checks_json, issues_json, sampled_frames_json, summary,
+        created_at, updated_at, created_by, updated_by
+    </sql>
+
+    <select id="findByShot" resultMap="storyboardQcReviewResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_qc_review
+        WHERE project_id = #{projectId}
+          AND shot_id = #{shotId}
+        <if test="targetType != null">
+          AND target_type = #{targetType}
+        </if>
+        <if test="targetId != null">
+          AND target_id = #{targetId}
+        </if>
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="findRecentTakeReviewsByShot" resultMap="storyboardQcReviewResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_qc_review
+        WHERE project_id = #{projectId}
+          AND shot_id = #{shotId}
+          AND target_type = 'TAKE'
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findByProjectAndScene" resultMap="storyboardQcReviewResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_qc_review
+        WHERE project_id = #{projectId}
+        <if test="sceneId != null">
+          AND scene_id = #{sceneId}
+        </if>
+        <if test="reviewerType != null">
+          AND reviewer_type = #{reviewerType}
+        </if>
+        ORDER BY created_at DESC, id DESC
+    </select>
+</mapper>

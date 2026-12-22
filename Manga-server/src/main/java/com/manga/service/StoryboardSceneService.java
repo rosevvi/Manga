@@ -21,10 +21,17 @@ import com.manga.dto.directing.StoryboardDirectingContracts.ShotFrameView;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotPromptCompileRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotPromptCompileResponse;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
+import com.manga.dto.directing.StoryboardDirectingModels.AnimaticReviewRecord;
+import com.manga.dto.directing.StoryboardDirectingModels.QcBudgetPolicy;
 import com.manga.dto.directing.StoryboardDirectingModels.SceneDirectingNotes;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotContinuityState;
+import com.manga.dto.directing.StoryboardDirectingModels.ShotDependencyRefs;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotTakeEvaluation;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotValidationIssue;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AcknowledgeStaleRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AnimaticReviewSaveRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.SceneLineageReportResponse;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.StaleItemSummary;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.GenerationJob;
 import com.manga.entity.MangaProject;
@@ -175,9 +182,18 @@ public class StoryboardSceneService {
         if (request.chapterId() != null) {
             revisionService.chapter(projectId, request.chapterId());
         }
+        SceneDirectingNotes existingNotes = parseJson(current.getDirectingNotesJson(), SceneDirectingNotes.class, SceneDirectingNotes.empty());
         SceneDirectingNotes notes = request.directingNotes() != null
-                ? request.directingNotes()
-                : parseJson(current.getDirectingNotesJson(), SceneDirectingNotes.class, SceneDirectingNotes.empty());
+                ? new SceneDirectingNotes(
+                        request.directingNotes().allowedAdaptation(),
+                        request.directingNotes().audienceFocusPoints(),
+                        request.directingNotes().explicitExclusions(),
+                        request.directingNotes().characterInitialStates(),
+                        request.directingNotes().animaticReview() != null
+                                ? request.directingNotes().animaticReview() : existingNotes.animaticReview(),
+                        request.directingNotes().qcBudgetPolicy() != null
+                                ? request.directingNotes().qcBudgetPolicy() : existingNotes.qcBudgetPolicy())
+                : existingNotes;
 
         StoryboardScene updated = StoryboardScene.builder()
                 .id(current.getId())
@@ -213,6 +229,165 @@ public class StoryboardSceneService {
                 projectId, sceneId, semanticChanged, nextVersion);
         StoryboardScene refreshed = requireScene(projectId, sceneId);
         return assembleSceneViews(project, List.of(refreshed)).getFirst();
+    }
+
+    /**
+     * 保存场次 S2.5 动态预演三遍审片打卡与 P3 重试/预算熔断策略；
+     * 属于管理审核与预算配置，绝不递增场次视觉语义版本，也不会标脏任何已有关键帧或候选视频。
+     *
+     * @param projectId 项目主键
+     * @param sceneId 导演场次主键
+     * @param userId 当前登录用户主键
+     * @param actor 操作者标识
+     * @param request 预演审片与策略保存请求
+     * @return 更新后的完整场次视图
+     */
+    @Transactional
+    public SceneView saveAnimaticAndBudgetPolicy(
+            long projectId, long sceneId, long userId, String actor, AnimaticReviewSaveRequest request) {
+        MangaProject project = revisionService.lock(projectId, userId);
+        StoryboardScene current = requireScene(projectId, sceneId);
+        SceneDirectingNotes notes = parseJson(current.getDirectingNotesJson(), SceneDirectingNotes.class, SceneDirectingNotes.empty());
+        AnimaticReviewRecord review = request.animaticReview();
+        if (review != null) {
+            review = new AnimaticReviewRecord(
+                    review.silentPass(),
+                    review.audioSyncPass(),
+                    review.cutPointPass(),
+                    normalizeOptional(review.silentRetellNote()),
+                    normalizeOptional(review.audioTimingNote()),
+                    normalizeOptional(review.cutPointNote()),
+                    java.time.OffsetDateTime.now().toString(),
+                    actor);
+        }
+        QcBudgetPolicy policy = request.qcBudgetPolicy() == null ? null : request.qcBudgetPolicy().normalized();
+        SceneDirectingNotes mergedNotes = notes.withReviewAndPolicy(review, policy);
+
+        StoryboardScene updated = StoryboardScene.builder()
+                .id(current.getId())
+                .projectId(projectId)
+                .chapterId(current.getChapterId())
+                .scriptSceneId(current.getScriptSceneId())
+                .sceneAssetId(current.getSceneAssetId())
+                .sortOrder(current.getSortOrder())
+                .sceneCode(current.getSceneCode())
+                .title(current.getTitle())
+                .realityMode(current.getRealityMode())
+                .coreConflict(current.getCoreConflict())
+                .perspective(current.getPerspective())
+                .emotionalArc(current.getEmotionalArc())
+                .lightingDirection(current.getLightingDirection())
+                .spatialAxis(current.getSpatialAxis())
+                .directingNotesJson(codec.write(mergedNotes))
+                .contentVersion(current.getContentVersion())
+                .semanticHash(current.getSemanticHash())
+                .updatedBy(actor)
+                .build();
+        repository.updateScene(updated, projectId);
+        StoryboardScene refreshed = requireScene(projectId, sceneId);
+        return assembleSceneViews(project, List.of(refreshed)).getFirst();
+    }
+
+    /**
+     * 盘点指定导演场次内受上游变更影响的全部待复核关键帧与候选视频，呈现精确血缘影响面。
+     *
+     * @param projectId 项目主键
+     * @param sceneId 导演场次主键
+     * @param userId 当前登录用户主键
+     * @return 场次血缘与待复核影响面报告
+     */
+    @Transactional(readOnly = true)
+    public SceneLineageReportResponse inspectSceneLineage(long projectId, long sceneId, long userId) {
+        projectService.requireAccessibleProject(projectId, userId);
+        StoryboardScene scene = requireScene(projectId, sceneId);
+        List<StoryboardShot> shots = repository.findShotsByScenes(projectId, List.of(sceneId));
+        if (shots.isEmpty()) {
+            return new SceneLineageReportResponse(sceneId, scene.getTitle(),
+                    Objects.requireNonNullElse(scene.getContentVersion(), 1), 0, 0, 0, List.of());
+        }
+        Map<Long, StoryboardShot> shotsById = shots.stream()
+                .collect(Collectors.toMap(StoryboardShot::getId, Function.identity()));
+        List<Long> shotIds = shots.stream().map(StoryboardShot::getId).toList();
+        List<StoryboardShotFrame> frames = repository.findFramesByShots(projectId, shotIds);
+        List<StoryboardShotTake> takes = repository.findTakesByShots(projectId, shotIds);
+
+        List<StaleItemSummary> staleItems = new ArrayList<>();
+        int staleFrameCount = 0;
+        int staleTakeCount = 0;
+        int staleAdoptedCount = 0;
+
+        for (StoryboardShotFrame frame : frames) {
+            if (!Boolean.TRUE.equals(frame.getStale())) continue;
+            staleFrameCount++;
+            StoryboardShot shot = shotsById.get(frame.getShotId());
+            boolean adopted = shot != null && (Objects.equals(shot.getAdoptedFirstFrameId(), frame.getId())
+                    || Objects.equals(shot.getAdoptedLastFrameId(), frame.getId()));
+            if (adopted) staleAdoptedCount++;
+            staleItems.add(new StaleItemSummary(
+                    "FRAME",
+                    frame.getId(),
+                    frame.getShotId(),
+                    shot == null ? null : shot.getShotNumber(),
+                    (frame.getFrameRole() == null ? "FRAME" : frame.getFrameRole().name()) + " v" + frame.getVersionNo(),
+                    adopted,
+                    frame.getStaleReason(),
+                    parseJson(frame.getDependencyRefsJson(), ShotDependencyRefs.class, null)));
+        }
+        for (StoryboardShotTake take : takes) {
+            if (!Boolean.TRUE.equals(take.getStale())) continue;
+            staleTakeCount++;
+            StoryboardShot shot = shotsById.get(take.getShotId());
+            boolean adopted = shot != null && Objects.equals(shot.getAdoptedTakeId(), take.getId());
+            if (adopted) staleAdoptedCount++;
+            staleItems.add(new StaleItemSummary(
+                    "TAKE",
+                    take.getId(),
+                    take.getShotId(),
+                    shot == null ? null : shot.getShotNumber(),
+                    "Take #" + take.getTakeNo() + (StringUtils.hasText(take.getExperimentGroup()) ? " (" + take.getExperimentGroup() + ")" : ""),
+                    adopted,
+                    take.getStaleReason(),
+                    parseJson(take.getDependencyRefsJson(), ShotDependencyRefs.class, null)));
+        }
+        return new SceneLineageReportResponse(
+                sceneId,
+                scene.getTitle(),
+                Objects.requireNonNullElse(scene.getContentVersion(), 1),
+                staleFrameCount,
+                staleTakeCount,
+                staleAdoptedCount,
+                staleItems);
+    }
+
+    /**
+     * 批量确认保留场次下指定的待复核关键帧/候选视频并清除其待复核标志。
+     *
+     * @param projectId 项目主键
+     * @param sceneId 导演场次主键
+     * @param userId 当前登录用户主键
+     * @param actor 操作者标识
+     * @param request 批量清除请求
+     * @return 更新后的血缘影响面报告
+     */
+    @Transactional
+    public SceneLineageReportResponse acknowledgeSceneStale(
+            long projectId, long sceneId, long userId, String actor, AcknowledgeStaleRequest request) {
+        revisionService.lock(projectId, userId);
+        requireScene(projectId, sceneId);
+        List<Long> shotIds = repository.findShotsByScenes(projectId, List.of(sceneId)).stream()
+                .map(StoryboardShot::getId).toList();
+        if (!shotIds.isEmpty()) {
+            Set<Long> allowedFrameIds = repository.findFramesByShots(projectId, shotIds).stream()
+                    .map(StoryboardShotFrame::getId).collect(Collectors.toSet());
+            Set<Long> allowedTakeIds = repository.findTakesByShots(projectId, shotIds).stream()
+                    .map(StoryboardShotTake::getId).collect(Collectors.toSet());
+            List<Long> safeFrames = request.frameIds() == null ? List.of()
+                    : request.frameIds().stream().filter(allowedFrameIds::contains).toList();
+            List<Long> safeTakes = request.takeIds() == null ? List.of()
+                    : request.takeIds().stream().filter(allowedTakeIds::contains).toList();
+            lineageService.acknowledgeStaleItems(projectId, safeFrames, safeTakes, actor);
+        }
+        return inspectSceneLineage(projectId, sceneId, userId);
     }
 
     /**

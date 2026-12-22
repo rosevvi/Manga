@@ -2,16 +2,109 @@ package com.manga.dto.directing;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.manga.common.enums.QcDimension;
+import com.manga.common.enums.QcRollbackStage;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * 导演场次、跨镜人物状态、精确依赖血缘与 P0 对照复盘的结构化模型定义。
+ * 导演场次、跨镜人物状态、精确依赖血缘、动态预演审片、质量门禁及 P0/P3 校准复盘的结构化模型定义。
  */
 public final class StoryboardDirectingModels {
 
     private StoryboardDirectingModels() {
+    }
+
+    /**
+     * 场次 S2.5 动态分镜预演三遍审片打卡记录（存储在场次扩展 JSON 中，不触发上游语义标脏）。
+     *
+     * @param silentPass 第一遍（静音复述）是否通过
+     * @param audioSyncPass 第二遍（带声跨镜落点）是否通过
+     * @param cutPointPass 第三遍（逐切点轴线与状态衔接）是否通过
+     * @param silentRetellNote 未看字幕/静音复述结论
+     * @param audioTimingNote 带声落点与反应镜衔接备注
+     * @param cutPointNote 切点轴线与道具连续性检查备注
+     * @param reviewedAt 最近审片确认时间（ISO 字符串）
+     * @param reviewedBy 审片确认人
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AnimaticReviewRecord(
+            Boolean silentPass,
+            Boolean audioSyncPass,
+            Boolean cutPointPass,
+            String silentRetellNote,
+            String audioTimingNote,
+            String cutPointNote,
+            String reviewedAt,
+            String reviewedBy
+    ) {
+        /** 判断三遍标准化预演审核是否全部通过。 */
+        public boolean allPassed() {
+            return Boolean.TRUE.equals(silentPass)
+                    && Boolean.TRUE.equals(audioSyncPass)
+                    && Boolean.TRUE.equals(cutPointPass);
+        }
+    }
+
+    /**
+     * 场次质量控制重试次数、预算熔断与 VLM 自动预警准入门槛策略（修改不触发下游媒体标脏）。
+     *
+     * @param maxTakesPerShot 单镜允许最大候选生成次数（默认 4）
+     * @param maxSceneCostCents 整场允许累计花费上限（单位分，默认 5000 = ¥50）
+     * @param maxConsecutiveSameDefect 同一镜头连续触发同维度缺陷的最大次数（默认 2 次即熔断）
+     * @param vlmMinSamplesPerDimension VLM 维度开启自动预警所需的最小人工配对样本数（默认 3）
+     * @param vlmMinAccuracy VLM 维度开启自动预警的最低实测准确率（默认 0.80）
+     * @param vlmMaxFalseNegativeRate VLM 维度允许的最高漏判率（默认 0.15）
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record QcBudgetPolicy(
+            Integer maxTakesPerShot,
+            Integer maxSceneCostCents,
+            Integer maxConsecutiveSameDefect,
+            Integer vlmMinSamplesPerDimension,
+            Double vlmMinAccuracy,
+            Double vlmMaxFalseNegativeRate
+    ) {
+        /** 返回默认熔断与 VLM 校准准入策略。 */
+        public static QcBudgetPolicy defaults() {
+            return new QcBudgetPolicy(4, 5000, 2, 3, 0.80, 0.15);
+        }
+
+        /** 返回兜底填充后的有效策略，保证调用方无需判空。 */
+        public QcBudgetPolicy normalized() {
+            QcBudgetPolicy def = defaults();
+            return new QcBudgetPolicy(
+                    maxTakesPerShot != null && maxTakesPerShot > 0 ? maxTakesPerShot : def.maxTakesPerShot(),
+                    maxSceneCostCents != null && maxSceneCostCents > 0 ? maxSceneCostCents : def.maxSceneCostCents(),
+                    maxConsecutiveSameDefect != null && maxConsecutiveSameDefect > 0 ? maxConsecutiveSameDefect : def.maxConsecutiveSameDefect(),
+                    vlmMinSamplesPerDimension != null && vlmMinSamplesPerDimension > 0 ? vlmMinSamplesPerDimension : def.vlmMinSamplesPerDimension(),
+                    vlmMinAccuracy != null && vlmMinAccuracy > 0 && vlmMinAccuracy <= 1.0 ? vlmMinAccuracy : def.vlmMinAccuracy(),
+                    vlmMaxFalseNegativeRate != null && vlmMaxFalseNegativeRate >= 0 && vlmMaxFalseNegativeRate <= 1.0
+                            ? vlmMaxFalseNegativeRate : def.vlmMaxFalseNegativeRate());
+        }
+    }
+
+    /**
+     * 场景资产可站位槽位项（供导演排位参考，仅作稳定停留优先锚点，不强锁移动镜头）。
+     *
+     * @param slotName 槽位名称（如“高空云层左侧”“玉阶下”“悬崖边”）
+     * @param relativePosition 相对水平区域
+     * @param relativeHeight 相对高度落差
+     * @param defaultFacing 默认参考朝向
+     * @param note 空间遮挡或机位备注
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record SpatialSlot(
+            String slotName,
+            String relativePosition,
+            String relativeHeight,
+            String defaultFacing,
+            String note
+    ) {
     }
 
     /**
@@ -21,6 +114,8 @@ public final class StoryboardDirectingModels {
      * @param audienceFocusPoints 观众必须注意的关键事件清单
      * @param explicitExclusions 本场明确排除的误导视觉（如无依据的神魂显形、背后俯身、闪白转场）
      * @param characterInitialStates 本场出场角色的初始物理状态列表
+     * @param animaticReview S2.5 动态预演三遍审片记录（管理态，修改不触发标脏）
+     * @param qcBudgetPolicy P3 重试次数、预算熔断与 VLM 准入策略（管理态，修改不触发标脏）
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -28,29 +123,38 @@ public final class StoryboardDirectingModels {
             String allowedAdaptation,
             List<String> audienceFocusPoints,
             List<String> explicitExclusions,
-            List<CharacterShotState> characterInitialStates
+            List<CharacterShotState> characterInitialStates,
+            AnimaticReviewRecord animaticReview,
+            QcBudgetPolicy qcBudgetPolicy
     ) {
+        /** 兼容四参构造（保持无预演与默认熔断策略）。 */
+        public SceneDirectingNotes(
+                String allowedAdaptation,
+                List<String> audienceFocusPoints,
+                List<String> explicitExclusions,
+                List<CharacterShotState> characterInitialStates) {
+            this(allowedAdaptation, audienceFocusPoints, explicitExclusions, characterInitialStates, null, null);
+        }
+
         /** 返回空安全扩展说明。 */
         public static SceneDirectingNotes empty() {
-            return new SceneDirectingNotes(null, List.of(), List.of(), List.of());
+            return new SceneDirectingNotes(null, List.of(), List.of(), List.of(), null, null);
+        }
+
+        /** 保留导演语义字段并替换管理态预演记录与熔断策略。 */
+        public SceneDirectingNotes withReviewAndPolicy(AnimaticReviewRecord review, QcBudgetPolicy policy) {
+            return new SceneDirectingNotes(
+                    allowedAdaptation,
+                    audienceFocusPoints == null ? List.of() : audienceFocusPoints,
+                    explicitExclusions == null ? List.of() : explicitExclusions,
+                    characterInitialStates == null ? List.of() : characterInitialStates,
+                    review != null ? review : animaticReview,
+                    policy != null ? policy : qcBudgetPolicy);
         }
     }
 
     /**
      * 单个角色在场次或单镜中的跨镜物理状态，涵盖姿态、朝向、相对位置与高度、持物手、道具与造型版本。
-     *
-     * @param assetId 角色资产主键（稳定引用）
-     * @param assetName 角色可读名称（仅展示与提示词辅助，修改不触发标脏）
-     * @param visualId 所选造型/状态图主键（对应 {@code manga_asset_visual.id}）
-     * @param posture 当前姿态（如“凌空悬停微侧身”“站立戒备”）
-     * @param facing 朝向（如“面向画右上方”“面向画左”）
-     * @param relativePosition 相对水平位置（如“画面左侧偏中”“画面右侧对立面”）
-     * @param relativeHeight 相对高度（如“偏低”“偏高半身位”“平齐”）
-     * @param holdingHand 持物手（如“右手”“双手”“空手”）
-     * @param propAssetId 所持或佩戴的关键道具资产主键（可选）
-     * @param propName 道具可读名称（可选）
-     * @param propState 道具状态（如“已出鞘，剑尖斜垂”“白纱遮住口鼻”）
-     * @param expression 当前表情或眼神状态（可视化描述，禁用抽象情绪词）
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -72,13 +176,6 @@ public final class StoryboardDirectingModels {
 
     /**
      * 镜头内动作的触发线索，支持引用跨镜场次对白并标明说话者是否在当前画内。
-     *
-     * @param dialogueId 关联场次对白主键（{@code manga_storyboard_dialogue.id}）
-     * @param speakerAssetId 说话人资产主键（可选）
-     * @param speakerName 说话人名称
-     * @param cueText 触发动作的关键词（如“交出”“废去”）
-     * @param cueOffsetMs 触发点在当前镜头内的近似时间偏移（毫秒）
-     * @param speakerVisible 说话者是否在当前画面内可见；为 false 时表示画外音延续，画面内听者应闭口
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -93,12 +190,7 @@ public final class StoryboardDirectingModels {
     }
 
     /**
-     * 镜头验收必须观察到的关键事件（用于人工核查与后续 VLM 校准）。
-     *
-     * @param event 事件描述（如“右手由松握转为紧握剑柄”）
-     * @param startMs 期望发生起始时间（毫秒）
-     * @param endMs 期望发生结束时间（毫秒）
-     * @param hardGate 是否为一票否决硬条件（关键条件失败不可被高美术分抵消）
+     * 镜头验收必须观察到的关键事件（用于人工门禁与 VLM 校准，支持一票否决硬门禁）。
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -112,14 +204,6 @@ public final class StoryboardDirectingModels {
 
     /**
      * 单镜跨镜连续性、构图红线与表演触发契约（持久化于 {@code manga_storyboard_shot.continuity_state_json}）。
-     *
-     * @param characterStates 本镜可见角色状态列表
-     * @param trigger 动作触发器（可选）
-     * @param mustShow 构图必须完整拍到的身体或道具部位（如“眼睛”“右手”“剑柄”）
-     * @param depthOfField 景深控制（如“T2.8 浅景深虚化前景”）
-     * @param constraints 明确禁令（如“男主闭口”“本镜不提前抬剑”）
-     * @param requiredEvents 关键验收事件清单
-     * @param carryOverFromPrev 从上一镜承接的叙事与状态锚点，防止短镜漂移与断裂
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -151,6 +235,8 @@ public final class StoryboardDirectingModels {
      * @param dialogueVersions 实际引用的场次对白版本映射（{@code dialogueId -> contentVersion}）
      * @param configId 所用模型配置主键
      * @param modelName 实际调用模型编码
+     * @param inheritedFromShotId 若本帧由上一镜末帧接续而来，记录来源镜头主键
+     * @param inheritedFromFrameId 若本帧由上一镜末帧接续而来，记录来源关键帧主键（用于跨镜级联标脏）
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -164,24 +250,93 @@ public final class StoryboardDirectingModels {
             List<Long> assetIds,
             Map<Long, Integer> dialogueVersions,
             Long configId,
-            String modelName
+            String modelName,
+            Long inheritedFromShotId,
+            Long inheritedFromFrameId
+    ) {
+        /** 兼容十参构造（无跨镜末帧接续来源）。 */
+        public ShotDependencyRefs(
+                Long sceneId,
+                Integer sceneContentVersion,
+                Integer shotContentVersion,
+                Long firstFrameId,
+                Long lastFrameId,
+                Map<Long, Long> assetVisualArtifacts,
+                List<Long> assetIds,
+                Map<Long, Integer> dialogueVersions,
+                Long configId,
+                String modelName) {
+            this(sceneId, sceneContentVersion, shotContentVersion, firstFrameId, lastFrameId,
+                    assetVisualArtifacts, assetIds, dialogueVersions, configId, modelName, null, null);
+        }
+    }
+
+    /**
+     * 确定性参考图优先级槽位（本镜首帧 > 场景与核心角色变体 > 关键道具 > 画风锚点，严禁画风挤掉主体）。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ReferenceAnchorItem(
+            int priority,
+            String role,
+            Long assetId,
+            Long visualId,
+            Long artifactId,
+            String label,
+            String variantTag,
+            String previewUrl,
+            boolean required
+    ) {
+    }
+
+    /**
+     * 稀疏全片 + 触发区间加密抽帧采样点（供前端 Canvas 实时抽帧预览与 VLM 辅助核查共享）。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record SampledFramePoint(
+            int timestampMs,
+            String reason,
+            String relatedEvent,
+            boolean hardGate,
+            String imageUrl
+    ) {
+    }
+
+    /**
+     * 单条 {@code requiredEvents} 的结构化核查结果。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record QcEventCheckItem(
+            String event,
+            Integer windowStartMs,
+            Integer windowEndMs,
+            Boolean hardGate,
+            Boolean passed,
+            Integer observedAtMs,
+            String evidence,
+            String frameUrl
+    ) {
+    }
+
+    /**
+     * 单条质量控制结构化缺陷记录（带时间点、证据、影响及推荐回退阶段）。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record QcIssueItem(
+            QcDimension dimension,
+            Integer timestampMs,
+            String severity,
+            String evidence,
+            String impact,
+            QcRollbackStage recommendedRollbackStage
     ) {
     }
 
     /**
      * P0/P1 候选视频对照实验与复盘评估记录。
-     *
-     * @param silentReadable 静音状态下观众能否看懂冲突、施压与回应
-     * @param silentSummary 未读剧本评审的静音复述记录
-     * @param audioEvaluation 带声后的台词落点与表演评价
-     * @param actionCompletedCount 正确主体在预定时间完成的必需动作数
-     * @param actionRequiredCount 预定义必需动作总数
-     * @param firstFailureMs 首个明显缺陷发生的时间点（毫秒）
-     * @param rollbackStage 建议回退返工的阶段（如 SCENE_DIRECTING / KEYFRAME / ACTION_PROMPT / MODEL）
-     * @param costCents 本次候选折算费用（分）
-     * @param machineDurationMs 机器生成等待耗时（毫秒）
-     * @param manualDurationMs 人工编辑与审核耗时（毫秒）
-     * @param note 额外复盘备注或下一轮唯一变更变量
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -202,11 +357,6 @@ public final class StoryboardDirectingModels {
 
     /**
      * 场次或单镜的确定性连续性与硬约束校验告警。
-     *
-     * @param shotId 对应镜头主键（场次级告警可为空）
-     * @param code 稳定告警编码
-     * @param severity 级别（ERROR / WARN）
-     * @param message 中文可读修复提示
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ShotValidationIssue(

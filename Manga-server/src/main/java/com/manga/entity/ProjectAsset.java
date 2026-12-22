@@ -47,6 +47,8 @@ public class ProjectAsset {
     private Long parentAssetId;
     /** 场景相对母场景或周边地点的空间方位与衔接描述。 */
     private String spatialRelation;
+    /** 场景资产可站位槽位表 JSON（仅场景资产使用，提供稳定停留锚点而不锁死移动镜头）。 */
+    private String spatialSlotsJson;
     /** 创建时间。 */
     private LocalDateTime createdAt;
     /** 更新时间。 */

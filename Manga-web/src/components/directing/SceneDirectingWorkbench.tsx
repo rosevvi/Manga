@@ -2,15 +2,28 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Clapperboard, Film, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { createStoryboardShot } from '@/api/projectApi'
 import {
+  acknowledgeSceneStale,
+  carryOverPreviousShotFrame,
   compileShotPrompt,
   createShotFrame,
   createShotTake,
   createStoryboardScene,
   deleteStoryboardScene,
   getSceneExperimentSummary,
+  getSceneLineageReport,
+  getShotBudgetGuard,
+  getShotReferencePlan,
+  getShotSamplingPlan,
+  getVlmCalibrationReport,
+  listDirectingAssets,
+  listShotQcReviews,
   listStoryboardScenes,
   reviewShotFrame,
+  runVlmQcReview,
+  saveSceneAnimaticReview,
   saveSceneDialogues,
+  submitHumanQcReview,
+  updateAssetDirectingMeta,
   updateShotDirecting,
   updateShotTake,
   updateStoryboardScene,
@@ -21,13 +34,28 @@ import {
 import { getErrorMessage } from '@/lib/errors'
 import { toast } from '@/stores/toastStore'
 import type {
+  AnimaticReviewRecord,
+  DirectingAssetOption,
+  QcBudgetPolicy,
+  QcEventCheckItem,
+  QcIssueItem,
+  QcReviewView,
+  QcRollbackStage,
+  QcTargetType,
+  QcVerdict,
+  SampledFramePoint,
   SceneExperimentSummaryResponse,
+  SceneLineageReportResponse,
   SceneView,
+  ShotBudgetGuardResponse,
   ShotDriveMode,
   ShotFrameRole,
   ShotMediaReviewStatus,
   ShotPromptCompileResponse,
+  ShotReferencePlanResponse,
   ShotTakeEvaluation,
+  SpatialSlot,
+  VlmCalibrationReportResponse,
 } from '@/types/storyboardScene'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,6 +64,7 @@ import SceneDirectingCardPanel from './SceneDirectingCardPanel'
 import ShotDirectingEditor from './ShotDirectingEditor'
 import ShotFramesAndTakesPanel from './ShotFramesAndTakesPanel'
 import SceneAnimaticPlayer from './SceneAnimaticPlayer'
+import ShotQcReviewPanel from './ShotQcReviewPanel'
 
 interface SceneDirectingWorkbenchProps {
   accessToken: string
@@ -46,8 +75,9 @@ interface SceneDirectingWorkbenchProps {
 }
 
 /**
- * Manga 2.0 单场导演闭环工作台：
- * 左侧场次与镜头目录 / 中部动态预演与单镜导演规格 / 右侧场次导演卡与跨镜对白轨 / 底部双帧与候选视频池。
+ * Manga 2.0（P0–P3）单场导演、动态预演、版本血缘与质量校准一体化工作台：
+ * 左侧场次与镜头目录 / 中部动态预演与单镜导演规格 / 右侧场次导演卡与跨镜对白轨 /
+ * 底部双帧末帧接续、候选视频熔断池以及 P3 触发区间加密抽帧与 VLM 校准面板。
  */
 export default function SceneDirectingWorkbench({
   accessToken,
@@ -57,25 +87,35 @@ export default function SceneDirectingWorkbench({
   onShotsChanged,
 }: SceneDirectingWorkbenchProps) {
   const [scenes, setScenes] = useState<SceneView[]>([])
+  const [assets, setAssets] = useState<DirectingAssetOption[]>([])
   const [selectedSceneId, setSelectedSceneId] = useState<number | null>(null)
   const [selectedShotId, setSelectedShotId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [compiling, setCompiling] = useState(false)
   const [compiledPrompt, setCompiledPrompt] = useState<ShotPromptCompileResponse | null>(null)
+  const [referencePlan, setReferencePlan] = useState<ShotReferencePlanResponse | null>(null)
   const [experimentSummary, setExperimentSummary] = useState<SceneExperimentSummaryResponse | null>(null)
+  const [lineageReport, setLineageReport] = useState<SceneLineageReportResponse | null>(null)
+  const [budgetGuard, setBudgetGuard] = useState<ShotBudgetGuardResponse | null>(null)
+  const [qcReviews, setQcReviews] = useState<QcReviewView[]>([])
+  const [calibration, setCalibration] = useState<VlmCalibrationReportResponse | null>(null)
   const [newSceneTitle, setNewSceneTitle] = useState('')
   const [newShotTitle, setNewShotTitle] = useState('')
   const [bindShotId, setBindShotId] = useState('')
 
-  const loadScenes = useCallback(async () => {
+  const loadScenesAndAssets = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await listStoryboardScenes(accessToken, projectId, chapterId ?? null)
-      setScenes(data)
+      const [sceneList, assetList] = await Promise.all([
+        listStoryboardScenes(accessToken, projectId, chapterId ?? null),
+        listDirectingAssets(accessToken, projectId).catch(() => []),
+      ])
+      setScenes(sceneList)
+      setAssets(assetList)
       setSelectedSceneId((prev) => {
-        if (prev && data.some((s) => s.id === prev)) return prev
-        return data[0]?.id ?? null
+        if (prev && sceneList.some((s) => s.id === prev)) return prev
+        return sceneList[0]?.id ?? null
       })
     } catch (err) {
       toast.error(getErrorMessage(err), '加载导演场次失败')
@@ -85,39 +125,78 @@ export default function SceneDirectingWorkbench({
   }, [accessToken, projectId, chapterId])
 
   useEffect(() => {
-    void loadScenes()
-  }, [loadScenes])
+    void loadScenesAndAssets()
+  }, [loadScenesAndAssets])
 
   const selectedScene = scenes.find((s) => s.id === selectedSceneId) ?? scenes[0] ?? null
+
+  const loadSceneTelemetry = useCallback(
+    async (sceneId: number) => {
+      const [exp, lineage, calib] = await Promise.all([
+        getSceneExperimentSummary(accessToken, projectId, sceneId).catch(() => null),
+        getSceneLineageReport(accessToken, projectId, sceneId).catch(() => null),
+        getVlmCalibrationReport(accessToken, projectId, sceneId).catch(() => null),
+      ])
+      setExperimentSummary(exp)
+      setLineageReport(lineage)
+      setCalibration(calib)
+    },
+    [accessToken, projectId],
+  )
 
   useEffect(() => {
     if (!selectedScene) {
       setSelectedShotId(null)
       setExperimentSummary(null)
+      setLineageReport(null)
+      setCalibration(null)
       return
     }
     setSelectedShotId((prev) => {
       if (prev && selectedScene.shots.some((s) => s.id === prev)) return prev
       return selectedScene.shots[0]?.id ?? null
     })
-    void getSceneExperimentSummary(accessToken, projectId, selectedScene.id)
-      .then(setExperimentSummary)
-      .catch(() => setExperimentSummary(null))
-  }, [accessToken, projectId, selectedScene])
+    void loadSceneTelemetry(selectedScene.id)
+  }, [selectedScene?.id, selectedScene?.updatedAt, loadSceneTelemetry])
 
-  const selectedShot = selectedScene?.shots.find((s) => s.id === selectedShotId) ?? selectedScene?.shots[0] ?? null
+  const selectedShotIndex = selectedScene
+    ? selectedScene.shots.findIndex((s) => s.id === selectedShotId)
+    : -1
+  const selectedShot = (selectedShotIndex >= 0 ? selectedScene?.shots[selectedShotIndex] : selectedScene?.shots[0]) ?? null
+  const hasPreviousShot = selectedShotIndex > 0
+
+  const loadShotQcTelemetry = useCallback(
+    async (shotId: number) => {
+      const [guard, reviews] = await Promise.all([
+        getShotBudgetGuard(accessToken, projectId, shotId).catch(() => null),
+        listShotQcReviews(accessToken, projectId, shotId).catch(() => []),
+      ])
+      setBudgetGuard(guard)
+      setQcReviews(reviews)
+    },
+    [accessToken, projectId],
+  )
 
   useEffect(() => {
     setCompiledPrompt(null)
-  }, [selectedShot?.id])
+    setReferencePlan(null)
+    if (!selectedShot) {
+      setBudgetGuard(null)
+      setQcReviews([])
+      return
+    }
+    void loadShotQcTelemetry(selectedShot.id)
+  }, [selectedShot?.id, loadShotQcTelemetry])
 
-  const refreshSceneAndSummary = async (sceneId?: number) => {
-    await loadScenes()
+  const refreshAll = async (sceneId?: number, shotId?: number) => {
+    await loadScenesAndAssets()
     const targetSceneId = sceneId ?? selectedScene?.id
     if (targetSceneId) {
-      void getSceneExperimentSummary(accessToken, projectId, targetSceneId)
-        .then(setExperimentSummary)
-        .catch(() => undefined)
+      await loadSceneTelemetry(targetSceneId)
+    }
+    const targetShotId = shotId ?? selectedShot?.id
+    if (targetShotId) {
+      await loadShotQcTelemetry(targetShotId)
     }
     onShotsChanged?.()
   }
@@ -135,7 +214,7 @@ export default function SceneDirectingWorkbench({
       })
       setNewSceneTitle('')
       setSelectedSceneId(created.id)
-      await refreshSceneAndSummary(created.id)
+      await refreshAll(created.id)
       toast.success(`已创建导演场次《${created.title}》`)
     } catch (err) {
       toast.error(getErrorMessage(err), '创建场次失败')
@@ -166,7 +245,7 @@ export default function SceneDirectingWorkbench({
       })
       setNewShotTitle('')
       setSelectedShotId(created.id)
-      await refreshSceneAndSummary(selectedScene.id)
+      await refreshAll(selectedScene.id, created.id)
       toast.success(`已向场次添加镜头《${title}》`)
     } catch (err) {
       toast.error(getErrorMessage(err), '添加镜头失败')
@@ -180,10 +259,11 @@ export default function SceneDirectingWorkbench({
     if (!selectedScene || !bindShotId) return
     setSaving(true)
     try {
-      await updateShotDirecting(accessToken, projectId, Number(bindShotId), { sceneId: selectedScene.id })
+      const shotIdNum = Number(bindShotId)
+      await updateShotDirecting(accessToken, projectId, shotIdNum, { sceneId: selectedScene.id })
       setBindShotId('')
-      setSelectedShotId(Number(bindShotId))
-      await refreshSceneAndSummary(selectedScene.id)
+      setSelectedShotId(shotIdNum)
+      await refreshAll(selectedScene.id, shotIdNum)
       toast.success('已归入当前导演场次')
     } catch (err) {
       toast.error(getErrorMessage(err), '关联镜头失败')
@@ -197,10 +277,65 @@ export default function SceneDirectingWorkbench({
     setSaving(true)
     try {
       await updateStoryboardScene(accessToken, projectId, selectedScene.id, payload)
-      await refreshSceneAndSummary(selectedScene.id)
+      await refreshAll(selectedScene.id)
       toast.success('场次导演卡已保存')
     } catch (err) {
       toast.error(getErrorMessage(err), '保存场次失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSaveAnimaticReview = async (animaticReview: AnimaticReviewRecord) => {
+    if (!selectedScene) return
+    setSaving(true)
+    try {
+      await saveSceneAnimaticReview(accessToken, projectId, selectedScene.id, { animaticReview })
+      await refreshAll(selectedScene.id)
+      toast.success('S2.5 动态预演审片记录已保存（未触发下游标脏）')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '保存预演审片失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSaveBudgetPolicy = async (qcBudgetPolicy: QcBudgetPolicy) => {
+    if (!selectedScene) return
+    setSaving(true)
+    try {
+      await saveSceneAnimaticReview(accessToken, projectId, selectedScene.id, { qcBudgetPolicy })
+      await refreshAll(selectedScene.id)
+      toast.success('质量熔断与 VLM 准入策略已更新')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '保存策略失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSaveSceneSpatialSlots = async (assetId: number, spatialSlots: SpatialSlot[]) => {
+    setSaving(true)
+    try {
+      await updateAssetDirectingMeta(accessToken, projectId, assetId, { spatialSlots })
+      await refreshAll(selectedScene?.id)
+      toast.success('场景可站位槽位已更新')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '保存场景槽位失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleAcknowledgeStale = async (frameIds: number[], takeIds: number[]) => {
+    if (!selectedScene) return
+    setSaving(true)
+    try {
+      await acknowledgeSceneStale(accessToken, projectId, selectedScene.id, { frameIds, takeIds })
+      await refreshAll(selectedScene.id)
+      toast.success('已确认保留选定历史产物并清除待复核标记')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '清除待复核失败')
     } finally {
       setSaving(false)
     }
@@ -210,7 +345,7 @@ export default function SceneDirectingWorkbench({
     setSaving(true)
     try {
       await deleteStoryboardScene(accessToken, projectId, sceneId)
-      await refreshSceneAndSummary()
+      await refreshAll()
       toast.success('已删除导演场次（分镜已保留）')
     } catch (err) {
       toast.error(getErrorMessage(err), '删除场次失败')
@@ -224,7 +359,7 @@ export default function SceneDirectingWorkbench({
     setSaving(true)
     try {
       await saveSceneDialogues(accessToken, projectId, selectedScene.id, dialogues)
-      await refreshSceneAndSummary(selectedScene.id)
+      await refreshAll(selectedScene.id)
       toast.success('场次独立对白轨已保存')
     } catch (err) {
       toast.error(getErrorMessage(err), '保存对白失败')
@@ -238,7 +373,7 @@ export default function SceneDirectingWorkbench({
     setSaving(true)
     try {
       await updateShotDirecting(accessToken, projectId, selectedShot.id, payload)
-      await refreshSceneAndSummary(selectedScene?.id)
+      await refreshAll(selectedScene?.id, selectedShot.id)
       toast.success('单镜导演规格已保存')
     } catch (err) {
       toast.error(getErrorMessage(err), '保存镜头规格失败')
@@ -251,15 +386,32 @@ export default function SceneDirectingWorkbench({
     if (!selectedShot) return
     setCompiling(true)
     try {
-      const result = await compileShotPrompt(accessToken, projectId, selectedShot.id, {
-        target,
-        driveMode: selectedShot.driveMode,
-        nativeAudio,
-        chinese: true,
-      })
+      const [result, plan] = await Promise.all([
+        compileShotPrompt(accessToken, projectId, selectedShot.id, {
+          target,
+          driveMode: selectedShot.driveMode,
+          nativeAudio,
+          chinese: true,
+        }),
+        getShotReferencePlan(accessToken, projectId, selectedShot.id, target).catch(() => null),
+      ])
       setCompiledPrompt(result)
+      setReferencePlan(plan)
     } catch (err) {
       toast.error(getErrorMessage(err), '编译提示词失败')
+    } finally {
+      setCompiling(false)
+    }
+  }
+
+  const handleInspectReferencePlan = async (target: 'FIRST_FRAME' | 'LAST_FRAME' | 'VIDEO') => {
+    if (!selectedShot) return
+    setCompiling(true)
+    try {
+      const plan = await getShotReferencePlan(accessToken, projectId, selectedShot.id, target)
+      setReferencePlan(plan)
+    } catch (err) {
+      toast.error(getErrorMessage(err), '核查参考优先级失败')
     } finally {
       setCompiling(false)
     }
@@ -277,10 +429,31 @@ export default function SceneDirectingWorkbench({
         submittedPrompt: compiledPrompt?.finalProviderPrompt ?? null,
         adopt,
       })
-      await refreshSceneAndSummary(selectedScene?.id)
+      await refreshAll(selectedScene?.id, selectedShot.id)
       toast.success(`已登记${role === 'FIRST' ? '首帧' : '尾帧'}版本`)
     } catch (err) {
       toast.error(getErrorMessage(err), '登记关键帧失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCarryOverPreviousFrame = async (allowFirstFrameFallback: boolean) => {
+    if (!selectedShot) return
+    setSaving(true)
+    try {
+      const res = await carryOverPreviousShotFrame(accessToken, projectId, selectedShot.id, {
+        allowFirstFrameFallback,
+        adopt: true,
+      })
+      await refreshAll(selectedScene?.id, selectedShot.id)
+      if (res.continuityWarnings.length > 0) {
+        toast.info(res.continuityWarnings[0], `已复刻 ${res.sourceShotNumber} 关键帧（请复核提示）`)
+      } else {
+        toast.success(`已复刻上一镜 ${res.sourceShotNumber} 末帧作为本镜首帧`)
+      }
+    } catch (err) {
+      toast.error(getErrorMessage(err), '复刻上一镜末帧失败')
     } finally {
       setSaving(false)
     }
@@ -302,7 +475,7 @@ export default function SceneDirectingWorkbench({
         clearStale,
         adopt,
       })
-      await refreshSceneAndSummary(selectedScene?.id)
+      await refreshAll(selectedScene?.id, selectedShot.id)
       toast.success(adopt ? '关键帧已通过并采纳' : '已更新审核结论')
     } catch (err) {
       toast.error(getErrorMessage(err), '审核关键帧失败')
@@ -321,6 +494,7 @@ export default function SceneDirectingWorkbench({
     trimStartMs: number
     trimEndMs?: number
     adopt: boolean
+    bypassBudgetGuard?: boolean
   }) => {
     if (!selectedShot) return
     setSaving(true)
@@ -337,8 +511,9 @@ export default function SceneDirectingWorkbench({
         promptDraft: compiledPrompt?.compiledDraft ?? selectedShot.videoPrompt ?? null,
         submittedPrompt: compiledPrompt?.finalProviderPrompt ?? null,
         adopt: payload.adopt,
+        bypassBudgetGuard: payload.bypassBudgetGuard,
       })
-      await refreshSceneAndSummary(selectedScene?.id)
+      await refreshAll(selectedScene?.id, selectedShot.id)
       toast.success('已登记新的候选视频 Take')
     } catch (err) {
       toast.error(getErrorMessage(err), '登记候选视频失败')
@@ -363,7 +538,7 @@ export default function SceneDirectingWorkbench({
     setSaving(true)
     try {
       await updateShotTake(accessToken, projectId, selectedShot.id, takeId, payload)
-      await refreshSceneAndSummary(selectedScene?.id)
+      await refreshAll(selectedScene?.id, selectedShot.id)
       toast.success(payload.adopt ? '已保存裁切/复盘并设为采纳' : '已保存候选视频复盘与裁切')
     } catch (err) {
       toast.error(getErrorMessage(err), '更新候选视频失败')
@@ -371,6 +546,63 @@ export default function SceneDirectingWorkbench({
       setSaving(false)
     }
   }
+
+  const handleFetchSamplingPlan = async (takeId?: number | null) => {
+    if (!selectedShot) return null
+    try {
+      return await getShotSamplingPlan(accessToken, projectId, selectedShot.id, takeId)
+    } catch (err) {
+      toast.error(getErrorMessage(err), '获取加密抽帧计划失败')
+      return null
+    }
+  }
+
+  const handleSubmitHumanQc = async (payload: {
+    targetType: QcTargetType
+    targetId: number
+    verdict: QcVerdict
+    firstFailureMs?: number | null
+    recommendedRollbackStage?: QcRollbackStage | null
+    eventChecks: QcEventCheckItem[]
+    issues: QcIssueItem[]
+    sampledFrames: SampledFramePoint[]
+    summary?: string | null
+  }) => {
+    if (!selectedShot) return
+    setSaving(true)
+    try {
+      const saved = await submitHumanQcReview(accessToken, projectId, selectedShot.id, {
+        ...payload,
+        syncMediaReviewStatus: true,
+      })
+      await refreshAll(selectedScene?.id, selectedShot.id)
+      toast.success(saved.hardGateFailed ? '已触发硬门禁一票否决并记录回退阶段' : '人工质量门禁已提交')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '提交质量门禁失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRunVlmQc = async (payload: {
+    targetType: QcTargetType
+    targetId: number
+    sampledFrames: SampledFramePoint[]
+  }) => {
+    if (!selectedShot) return
+    setSaving(true)
+    try {
+      const res = await runVlmQcReview(accessToken, projectId, selectedShot.id, payload)
+      await refreshAll(selectedScene?.id, selectedShot.id)
+      toast.info(res.summary || `VLM 初筛结论：${res.verdict}`, 'VLM 辅助质检完成')
+    } catch (err) {
+      toast.error(getErrorMessage(err), 'VLM 辅助质检失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const boundSceneAsset = assets.find((a) => a.assetId === selectedScene?.sceneAssetId) ?? null
 
   return (
     <div className="grid flex-1 grid-cols-1 gap-3 lg:min-h-0 lg:grid-cols-[240px_minmax(0,1fr)] lg:overflow-hidden">
@@ -381,7 +613,7 @@ export default function SceneDirectingWorkbench({
             <Clapperboard size={14} className="text-amber-300" />
             <span>导演场次 ({scenes.length})</span>
           </div>
-          <Button variant="ghost" size="icon" disabled={loading} onClick={() => { void loadScenes() }} title="刷新场次">
+          <Button variant="ghost" size="icon" disabled={loading} onClick={() => { void loadScenesAndAssets() }} title="刷新场次">
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
           </Button>
         </div>
@@ -405,7 +637,7 @@ export default function SceneDirectingWorkbench({
           </div>
         ) : scenes.length === 0 ? (
           <p className="rounded-lg border border-dashed border-white/[0.08] p-3 text-center text-xs text-zinc-500">
-            尚无导演场次。创建第一场戏（如“云海对峙”），即可围绕核心冲突拆镜、预演与对照复盘。
+            尚无导演场次。创建第一场戏（如“云海对峙”），即可围绕核心冲突拆镜、预演与质量校准。
           </p>
         ) : (
           <div className="space-y-2">
@@ -515,7 +747,7 @@ export default function SceneDirectingWorkbench({
         )}
       </aside>
 
-      {/* 右主区：动态预演 + 场次导演卡 + 单镜意图编辑 + 双帧与候选视频池 */}
+      {/* 右主区：动态预演 + 场次导演卡 + 单镜意图编辑 + 双帧与候选视频池 + P3 质量门禁校准 */}
       <div className="space-y-3 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
         {selectedScene ? (
           <>
@@ -536,17 +768,25 @@ export default function SceneDirectingWorkbench({
                   scene={selectedScene}
                   selectedShot={selectedShot}
                   experimentSummary={experimentSummary}
+                  lineageReport={lineageReport}
+                  saving={saving}
                   onSelectShot={setSelectedShotId}
+                  onSaveAnimaticReview={handleSaveAnimaticReview}
+                  onAcknowledgeStale={handleAcknowledgeStale}
                 />
                 {selectedShot ? (
                   <ShotDirectingEditor
                     shot={selectedShot}
                     dialogues={selectedScene.dialogues}
+                    assets={assets}
+                    sceneSpatialSlots={boundSceneAsset?.spatialSlots ?? []}
                     saving={saving}
                     compiledPrompt={compiledPrompt}
+                    referencePlan={referencePlan}
                     compiling={compiling}
                     onSaveShot={handleSaveShot}
                     onCompile={handleCompile}
+                    onInspectReferencePlan={handleInspectReferencePlan}
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.1] bg-[#141417] p-8 text-xs text-zinc-500">
@@ -558,30 +798,48 @@ export default function SceneDirectingWorkbench({
 
               <SceneDirectingCardPanel
                 scene={selectedScene}
+                assets={assets}
                 saving={saving}
                 onSaveScene={handleSaveScene}
                 onSaveDialogues={handleSaveDialogues}
+                onSaveBudgetPolicy={handleSaveBudgetPolicy}
+                onSaveSceneSpatialSlots={handleSaveSceneSpatialSlots}
               />
             </div>
 
             {selectedShot && (
-              <ShotFramesAndTakesPanel
-                shot={selectedShot}
-                compiledPrompt={compiledPrompt}
-                saving={saving}
-                onCreateFrame={handleCreateFrame}
-                onReviewFrame={handleReviewFrame}
-                onCreateTake={handleCreateTake}
-                onUpdateTake={handleUpdateTake}
-              />
+              <>
+                <ShotFramesAndTakesPanel
+                  shot={selectedShot}
+                  hasPreviousShot={hasPreviousShot}
+                  compiledPrompt={compiledPrompt}
+                  budgetGuard={budgetGuard}
+                  saving={saving}
+                  onCreateFrame={handleCreateFrame}
+                  onCarryOverPreviousFrame={handleCarryOverPreviousFrame}
+                  onReviewFrame={handleReviewFrame}
+                  onCreateTake={handleCreateTake}
+                  onUpdateTake={handleUpdateTake}
+                />
+
+                <ShotQcReviewPanel
+                  shot={selectedShot}
+                  reviews={qcReviews}
+                  calibration={calibration}
+                  saving={saving}
+                  onFetchSamplingPlan={handleFetchSamplingPlan}
+                  onSubmitHumanReview={handleSubmitHumanQc}
+                  onRunVlmReview={handleRunVlmQc}
+                />
+              </>
             )}
           </>
         ) : (
           <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/[0.1] bg-[#111113] p-8 text-center text-xs text-zinc-500">
             <Clapperboard size={24} className="text-zinc-600" />
-            <p className="text-zinc-300">Manga 2.0 单场导演闭环工作台</p>
+            <p className="text-zinc-300">Manga 2.0 导演工作台（P0–P3 全链路闭环）</p>
             <p className="max-w-md text-zinc-500">
-              先在左侧创建一个导演场次（明确冲突、时空、轴线与独立跨镜对白），再拆分镜头、审核首尾帧并对比候选视频与 P0 对照指标。
+              先在左侧创建导演场次（绑定场景槽位、冲突、轴线与跨镜对白），通过 S2.5 三遍动态预演后再审核首尾帧、对比候选视频并启用 P3 硬门禁与 VLM 校准。
             </p>
           </div>
         )}

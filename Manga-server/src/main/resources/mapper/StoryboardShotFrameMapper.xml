@@ -107,4 +107,17 @@
             #{frameId}
         </foreach>
     </update>
+
+    <update id="clearStaleByIds">
+        UPDATE manga_storyboard_shot_frame
+        SET stale = 0,
+            stale_reason = NULL,
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id IN
+        <foreach collection="frameIds" item="frameId" open="(" separator="," close=")">
+            #{frameId}
+        </foreach>
+    </update>
 </mapper>

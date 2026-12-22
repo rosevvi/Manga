@@ -1,4 +1,4 @@
-/** Manga 2.0 导演场次、跨镜对白、关键帧多版本、候选视频及 P0 对照实验前端强类型契约。 */
+/** Manga 2.0（P0–P3）导演场次、跨镜对白、关键帧多版本、版本血缘、动态预演与质量校准前端强类型契约。 */
 
 export type NarrativeRealityMode =
   | 'PHYSICAL'
@@ -14,6 +14,55 @@ export type MotionDifficulty = 'L1' | 'L2' | 'L3' | 'L4' | 'L5'
 export type ShotFrameRole = 'FIRST' | 'LAST'
 
 export type ShotMediaReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+export type QcTargetType = 'FRAME' | 'TAKE'
+
+export type QcReviewerType = 'HUMAN' | 'VLM'
+
+export type QcVerdict = 'PASS' | 'REJECT' | 'NEEDS_HUMAN_REVIEW'
+
+export type QcDimension =
+  | 'NARRATIVE_INTENT'
+  | 'KEYFRAME_COMPOSITION'
+  | 'MOTION_PROCESS'
+  | 'IDENTITY_CONTINUITY'
+  | 'AUDIO_VISUAL'
+
+export type QcRollbackStage =
+  | 'S0_ASSET'
+  | 'S1_SCENE_DIRECTING'
+  | 'S2_SHOT_SPEC'
+  | 'S3_KEYFRAME'
+  | 'S4_ACTION_OR_MODEL'
+  | 'S5_AUDIO_TIMING'
+
+export interface AnimaticReviewRecord {
+  silentPass?: boolean | null
+  audioSyncPass?: boolean | null
+  cutPointPass?: boolean | null
+  silentRetellNote?: string | null
+  audioTimingNote?: string | null
+  cutPointNote?: string | null
+  reviewedAt?: string | null
+  reviewedBy?: string | null
+}
+
+export interface QcBudgetPolicy {
+  maxTakesPerShot?: number | null
+  maxSceneCostCents?: number | null
+  maxConsecutiveSameDefect?: number | null
+  vlmMinSamplesPerDimension?: number | null
+  vlmMinAccuracy?: number | null
+  vlmMaxFalseNegativeRate?: number | null
+}
+
+export interface SpatialSlot {
+  slotName: string
+  relativePosition?: string | null
+  relativeHeight?: string | null
+  defaultFacing?: string | null
+  note?: string | null
+}
 
 export interface CharacterShotState {
   assetId?: number | null
@@ -35,6 +84,8 @@ export interface SceneDirectingNotes {
   audienceFocusPoints?: string[]
   explicitExclusions?: string[]
   characterInitialStates?: CharacterShotState[]
+  animaticReview?: AnimaticReviewRecord | null
+  qcBudgetPolicy?: QcBudgetPolicy | null
 }
 
 export interface ShotTrigger {
@@ -74,6 +125,8 @@ export interface ShotDependencyRefs {
   dialogueVersions?: Record<string, number> | null
   configId?: number | null
   modelName?: string | null
+  inheritedFromShotId?: number | null
+  inheritedFromFrameId?: number | null
 }
 
 export interface ShotTakeEvaluation {
@@ -275,4 +328,184 @@ export interface SceneExperimentSummaryResponse {
   sceneTitle: string
   totalShots: number
   groups: ExperimentGroupSummary[]
+}
+
+export interface FrameCarryOverResponse {
+  frame: ShotFrameView
+  sourceShotId: number
+  sourceShotNumber: string
+  sourceFrameId: number
+  sourceFrameRole: string
+  continuityWarnings: string[]
+}
+
+export interface StaleItemSummary {
+  targetType: 'FRAME' | 'TAKE'
+  targetId: number
+  shotId: number
+  shotNumber?: string | null
+  label: string
+  adopted: boolean
+  staleReason?: string | null
+  dependencyRefs?: ShotDependencyRefs | null
+}
+
+export interface SceneLineageReportResponse {
+  sceneId: number
+  sceneTitle: string
+  sceneContentVersion: number
+  staleFrameCount: number
+  staleTakeCount: number
+  staleAdoptedCount: number
+  staleItems: StaleItemSummary[]
+}
+
+export interface DirectingVisualOption {
+  visualId: number
+  visualKind?: string | null
+  displayName: string
+  variantTag?: string | null
+  currentArtifactId?: number | null
+  previewUrl?: string | null
+  primary: boolean
+}
+
+export interface DirectingAssetOption {
+  assetId: number
+  assetKind: 'CHARACTER' | 'SCENE' | 'PROP' | string
+  displayName: string
+  overview?: string | null
+  primaryVisualId?: number | null
+  spatialSlots: SpatialSlot[]
+  visuals: DirectingVisualOption[]
+}
+
+export interface ReferenceAnchorItem {
+  priority: number
+  role: string
+  assetId?: number | null
+  visualId?: number | null
+  artifactId?: number | null
+  label: string
+  variantTag?: string | null
+  previewUrl?: string | null
+  required: boolean
+}
+
+export interface ShotReferencePlanResponse {
+  shotId: number
+  target: string
+  references: ReferenceAnchorItem[]
+  blockingErrors: string[]
+  warnings: string[]
+}
+
+export interface SampledFramePoint {
+  timestampMs: number
+  reason: string
+  relatedEvent?: string | null
+  hardGate: boolean
+  imageUrl?: string | null
+}
+
+export interface FrameSamplingPlanResponse {
+  shotId: number
+  takeId?: number | null
+  durationMs: number
+  trimStartMs: number
+  trimEndMs?: number | null
+  frames: SampledFramePoint[]
+  serverFfmpegAvailable: boolean
+}
+
+export interface ShotBudgetGuardResponse {
+  shotId: number
+  sceneId?: number | null
+  allowed: boolean
+  circuitTripped: boolean
+  currentShotTakes: number
+  maxShotTakes: number
+  currentSceneCostCents: number
+  maxSceneCostCents: number
+  consecutiveSameDefectCount: number
+  maxConsecutiveSameDefect: number
+  repeatedDefectDimension?: QcDimension | null
+  recommendedRollbackStage?: QcRollbackStage | null
+  reasons: string[]
+}
+
+export interface QcEventCheckItem {
+  event: string
+  windowStartMs?: number | null
+  windowEndMs?: number | null
+  hardGate?: boolean | null
+  passed?: boolean | null
+  observedAtMs?: number | null
+  evidence?: string | null
+  frameUrl?: string | null
+}
+
+export interface QcIssueItem {
+  dimension: QcDimension
+  timestampMs?: number | null
+  severity?: string | null
+  evidence?: string | null
+  impact?: string | null
+  recommendedRollbackStage?: QcRollbackStage | null
+}
+
+export interface QcReviewView {
+  id: number
+  projectId: number
+  sceneId?: number | null
+  shotId: number
+  targetType: QcTargetType
+  targetId: number
+  reviewerType: QcReviewerType
+  verdict: QcVerdict
+  hardGateFailed: boolean
+  firstFailureMs?: number | null
+  recommendedRollbackStage?: QcRollbackStage | null
+  vlmModelName?: string | null
+  confidence?: number | null
+  eventChecks: QcEventCheckItem[]
+  issues: QcIssueItem[]
+  sampledFrames: SampledFramePoint[]
+  summary?: string | null
+  createdAt?: string
+  createdBy?: string
+}
+
+export interface VlmDimensionCalibration {
+  dimension: QcDimension
+  label: string
+  pairedSamples: number
+  truePositive: number
+  trueNegative: number
+  falsePositive: number
+  falseNegative: number
+  humanEscalatedCount: number
+  accuracy?: number | null
+  falsePositiveRate?: number | null
+  falseNegativeRate?: number | null
+  autoWarnEligible: boolean
+  gateReason: string
+}
+
+export interface VlmCalibrationReportResponse {
+  projectId: number
+  sceneId?: number | null
+  totalHumanReviews: number
+  totalVlmReviews: number
+  pairedSamples: number
+  truePositive: number
+  trueNegative: number
+  falsePositive: number
+  falseNegative: number
+  humanEscalatedCount: number
+  overallAccuracy?: number | null
+  overallFalsePositiveRate?: number | null
+  overallFalseNegativeRate?: number | null
+  policy: QcBudgetPolicy
+  dimensions: VlmDimensionCalibration[]
 }

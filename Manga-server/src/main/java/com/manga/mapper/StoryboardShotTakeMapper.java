@@ -103,4 +103,17 @@ public interface StoryboardShotTakeMapper extends BaseMapper<StoryboardShotTake>
             @Param("takeIds") List<Long> takeIds,
             @Param("staleReason") String staleReason,
             @Param("actor") String actor);
+
+    /**
+     * 批量清除经人工确认保留旧版的候选视频待复核标记。
+     *
+     * @param projectId 项目主键
+     * @param takeIds 候选视频主键列表
+     * @param actor 操作者标识
+     * @return 受影响行数
+     */
+    int clearStaleByIds(
+            @Param("projectId") long projectId,
+            @Param("takeIds") List<Long> takeIds,
+            @Param("actor") String actor);
 }

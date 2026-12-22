@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, CheckCircle2, ChevronDown, Film, Image as ImageIcon, Plus, Scissors, XCircle } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ChevronDown, Copy, Film, Image as ImageIcon, Plus, Scissors, ShieldAlert, XCircle } from 'lucide-react'
 import { resolveMediaUrl } from '@/api/mediaUrl'
 import type {
+  ShotBudgetGuardResponse,
   ShotDirectingView,
   ShotDriveMode,
   ShotFrameRole,
@@ -9,7 +10,6 @@ import type {
   ShotMediaReviewStatus,
   ShotPromptCompileResponse,
   ShotTakeEvaluation,
-  ShotTakeView,
 } from '@/types/storyboardScene'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,9 +19,12 @@ import { cn } from '@/lib/utils'
 
 interface ShotFramesAndTakesPanelProps {
   shot: ShotDirectingView
+  hasPreviousShot: boolean
   compiledPrompt: ShotPromptCompileResponse | null
+  budgetGuard: ShotBudgetGuardResponse | null
   saving: boolean
   onCreateFrame: (role: ShotFrameRole, mediaUrl: string, jobId: string, adopt: boolean) => Promise<void>
+  onCarryOverPreviousFrame: (allowFirstFallback: boolean) => Promise<void>
   onReviewFrame: (frameId: number, status: ShotMediaReviewStatus, note: string, clearStale: boolean, adopt: boolean) => Promise<void>
   onCreateTake: (payload: {
     experimentGroup: string
@@ -33,6 +36,7 @@ interface ShotFramesAndTakesPanelProps {
     trimStartMs: number
     trimEndMs?: number
     adopt: boolean
+    bypassBudgetGuard?: boolean
   }) => Promise<void>
   onUpdateTake: (takeId: number, payload: {
     experimentGroup?: string
@@ -54,9 +58,12 @@ const REVIEW_LABEL: Record<ShotMediaReviewStatus, string> = {
 /** 分镜首尾关键帧多版本 + 候选视频 Take 池（独立保存裁切点、审核结论、过期提示与 P0 复盘评估）。 */
 export default function ShotFramesAndTakesPanel({
   shot,
+  hasPreviousShot,
   compiledPrompt,
+  budgetGuard,
   saving,
   onCreateFrame,
+  onCarryOverPreviousFrame,
   onReviewFrame,
   onCreateTake,
   onUpdateTake,
@@ -64,6 +71,7 @@ export default function ShotFramesAndTakesPanel({
   const [newFrameRole, setNewFrameRole] = useState<ShotFrameRole>('FIRST')
   const [newFrameUrl, setNewFrameUrl] = useState('')
   const [newFrameJobId, setNewFrameJobId] = useState('')
+  const [bypassCircuit, setBypassCircuit] = useState(false)
 
   const [newTakeGroup, setNewTakeGroup] = useState('D')
   const [newTakeUrl, setNewTakeUrl] = useState('')
@@ -184,11 +192,23 @@ export default function ShotFramesAndTakesPanel({
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
       {/* 左：首帧 / 尾帧多版本审核区 */}
       <section className="space-y-3 rounded-xl border border-white/[0.08] bg-[#141417] p-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <ImageIcon size={14} className="text-emerald-300" />
             <h3 className="text-xs font-semibold text-zinc-100">关键帧版本（先审首帧站位/道具，再出尾帧与视频）</h3>
           </div>
+          {hasPreviousShot && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={saving}
+              onClick={() => { void onCarryOverPreviousFrame(true) }}
+              title="将上一镜已采纳尾帧（若无则回退其首帧）复刻为本镜首帧，并自动记录跨镜版本血缘"
+            >
+              <Copy size={12} />
+              <span>复刻上一镜末帧</span>
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-2 rounded-lg border border-white/[0.06] bg-[#0e0e11] p-2.5 sm:grid-cols-[92px_1fr_1fr_auto]">
@@ -234,13 +254,34 @@ export default function ShotFramesAndTakesPanel({
 
       {/* 右：候选视频 Take 池 + 独立裁切点 + P0 实验复盘 + 高级诊断抽屉 */}
       <section className="space-y-3 rounded-xl border border-white/[0.08] bg-[#141417] p-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Film size={14} className="text-sky-300" />
-            <h3 className="text-xs font-semibold text-zinc-100">候选视频 Take 池（各自保留裁切点 &amp; P0 对照复盘）</h3>
+            <h3 className="text-xs font-semibold text-zinc-100">候选视频 Take 池（各自保留裁切点 &amp; 熔断护栏）</h3>
           </div>
-          <span className="text-[11px] text-zinc-400">共 {shot.takes.length} 个候选</span>
+          <span className="text-[11px] text-zinc-400">
+            本镜 {budgetGuard ? `${budgetGuard.currentShotTakes}/${budgetGuard.maxShotTakes}` : shot.takes.length} 次
+            {budgetGuard ? ` · 场次花费 ¥${(budgetGuard.currentSceneCostCents / 100).toFixed(2)}/¥${(budgetGuard.maxSceneCostCents / 100).toFixed(2)}` : ''}
+          </span>
         </div>
+
+        {budgetGuard?.circuitTripped && (
+          <div className="space-y-1.5 rounded-lg border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-200">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-semibold">
+                <ShieldAlert size={13} />
+                <span>已触发重试与成本熔断保护</span>
+              </span>
+              <label className="inline-flex items-center gap-1 text-[10px] text-amber-200">
+                <input type="checkbox" checked={bypassCircuit} onChange={(e) => setBypassCircuit(e.target.checked)} />
+                <span>已修订上游，本次人工覆盖放行</span>
+              </label>
+            </div>
+            {budgetGuard.reasons.map((r, i) => (
+              <p key={i}>· {r}</p>
+            ))}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.06] bg-[#0e0e11] p-2.5 sm:grid-cols-6">
           <Input placeholder="实验组 A-E" value={newTakeGroup} onChange={(e) => setNewTakeGroup(e.target.value)} />
@@ -250,7 +291,7 @@ export default function ShotFramesAndTakesPanel({
           <Input placeholder="或绑定 jobId" value={newTakeJobId} onChange={(e) => setNewTakeJobId(e.target.value)} />
           <Button
             size="sm"
-            disabled={saving || (!newTakeUrl.trim() && !newTakeJobId.trim())}
+            disabled={saving || (!newTakeUrl.trim() && !newTakeJobId.trim()) || (Boolean(budgetGuard?.circuitTripped) && !bypassCircuit)}
             onClick={async () => {
               await onCreateTake({
                 experimentGroup: newTakeGroup.trim() || 'PROD',
@@ -262,9 +303,11 @@ export default function ShotFramesAndTakesPanel({
                 trimStartMs: 0,
                 trimEndMs: shot.editDurationMs ?? newTakeSeconds * 1000,
                 adopt: shot.takes.length === 0,
+                bypassBudgetGuard: bypassCircuit,
               })
               setNewTakeUrl('')
               setNewTakeJobId('')
+              setBypassCircuit(false)
             }}
           >
             <Plus size={13} />

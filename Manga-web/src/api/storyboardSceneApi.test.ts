@@ -1,128 +1,145 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-
-const { mockAuthorizedRequest } = vi.hoisted(() => ({
-  mockAuthorizedRequest: vi.fn(),
-}))
-
-vi.mock('./authorizedApi', () => ({
-  authorizedRequest: mockAuthorizedRequest,
-}))
-
+import { describe, expect, it, vi } from 'vitest'
+import * as authorizedApi from './authorizedApi'
 import {
+  acknowledgeSceneStale,
+  carryOverPreviousShotFrame,
   compileShotPrompt,
   createShotFrame,
   createShotTake,
   createStoryboardScene,
   getSceneExperimentSummary,
+  getSceneLineageReport,
+  getShotBudgetGuard,
+  getShotReferencePlan,
+  getShotSamplingPlan,
+  getVlmCalibrationReport,
+  listDirectingAssets,
   listStoryboardScenes,
-  reviewShotFrame,
+  runVlmQcReview,
+  saveSceneAnimaticReview,
   saveSceneDialogues,
+  submitHumanQcReview,
   updateShotDirecting,
   updateShotTake,
 } from './storyboardSceneApi'
 
 describe('storyboardSceneApi', () => {
-  beforeEach(() => {
-    mockAuthorizedRequest.mockReset()
-    mockAuthorizedRequest.mockResolvedValue({})
-  })
+  it('routes P0-P3 scene, lineage, carryover, and QC endpoints cleanly', async () => {
+    const spy = vi.spyOn(authorizedApi, 'authorizedRequest').mockResolvedValue({} as never)
 
-  it('routes scene list, creation, dialogue timeline, and experiment summary correctly', async () => {
-    await listStoryboardScenes('tok', 12, 34)
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
-      'tok',
-      '/api/v1/projects/12/storyboard-scenes?chapterId=34',
-    )
+    await listStoryboardScenes('tok', 10, 2)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-scenes?chapterId=2')
 
-    await createStoryboardScene('tok', 12, {
-      chapterId: 34,
-      scriptSceneId: 56,
-      title: '云海对峙',
-      realityMode: 'PHYSICAL',
-      importScriptDialogues: true,
-    })
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
+    await createStoryboardScene('tok', 10, { title: '云海对峙', realityMode: 'PHYSICAL' })
+    expect(spy).toHaveBeenLastCalledWith(
       'tok',
-      '/api/v1/projects/12/storyboard-scenes',
+      '/api/v1/projects/10/storyboard-scenes',
       expect.objectContaining({ method: 'POST' }),
     )
 
-    await saveSceneDialogues('tok', 12, 78, [
-      { speakerName: '蒙面女修', spokenText: '交出功法', startOffsetMs: 0, endOffsetMs: 3200 },
-    ])
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
+    await saveSceneDialogues('tok', 10, 3, [{ spokenText: '交出功法', startOffsetMs: 0, endOffsetMs: 3200 }])
+    expect(spy).toHaveBeenLastCalledWith(
       'tok',
-      '/api/v1/projects/12/storyboard-scenes/78/dialogues',
+      '/api/v1/projects/10/storyboard-scenes/3/dialogues',
       expect.objectContaining({ method: 'PUT' }),
     )
 
-    await getSceneExperimentSummary('tok', 12, 78)
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
-      'tok',
-      '/api/v1/projects/12/storyboard-scenes/78/experiment-summary',
-    )
-  })
-
-  it('routes shot directing, compile-prompt, frames review, and take trim/evaluation updates', async () => {
-    await updateShotDirecting('tok', 12, 99, {
-      sceneId: 78,
-      purpose: '展现握剑抵抗决定',
-      driveMode: 'I2V',
-      motionDifficulty: 'L2',
-      editDurationMs: 2500,
-      generationDurationMs: 4000,
+    await saveSceneAnimaticReview('tok', 10, 3, {
+      animaticReview: { silentPass: true, audioSyncPass: true, cutPointPass: true },
     })
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
+    expect(spy).toHaveBeenLastCalledWith(
       'tok',
-      '/api/v1/projects/12/storyboard-shots/99/directing',
+      '/api/v1/projects/10/storyboard-scenes/3/animatic-review',
       expect.objectContaining({ method: 'PUT' }),
     )
 
-    await compileShotPrompt('tok', 12, 99, { target: 'VIDEO', driveMode: 'I2V', nativeAudio: false, chinese: true })
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
+    await getSceneLineageReport('tok', 10, 3)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-scenes/3/lineage')
+
+    await acknowledgeSceneStale('tok', 10, 3, { frameIds: [1], takeIds: [2] })
+    expect(spy).toHaveBeenLastCalledWith(
       'tok',
-      '/api/v1/projects/12/storyboard-shots/99/compile-prompt',
+      '/api/v1/projects/10/storyboard-scenes/3/lineage/acknowledge',
       expect.objectContaining({ method: 'POST' }),
     )
 
-    await createShotFrame('tok', 12, 99, { frameRole: 'FIRST', mediaUrl: '/uploads/images/f1.png', adopt: true })
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
-      'tok',
-      '/api/v1/projects/12/storyboard-shots/99/frames',
-      expect.objectContaining({ method: 'POST' }),
-    )
+    await listDirectingAssets('tok', 10)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-directing/assets')
 
-    await reviewShotFrame('tok', 12, 99, 501, { reviewStatus: 'APPROVED', clearStale: true, adopt: true })
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
+    await updateShotDirecting('tok', 10, 88, { purpose: '握剑决定抵抗', editDurationMs: 2500, generationDurationMs: 4000 })
+    expect(spy).toHaveBeenLastCalledWith(
       'tok',
-      '/api/v1/projects/12/storyboard-shots/99/frames/501/review',
+      '/api/v1/projects/10/storyboard-shots/88/directing',
       expect.objectContaining({ method: 'PUT' }),
     )
 
-    await createShotTake('tok', 12, 99, {
-      experimentGroup: 'D',
-      driveMode: 'I2V',
-      mediaUrl: '/uploads/generated/d.mp4',
-      trimStartMs: 1200,
-      trimEndMs: 3700,
-    })
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
+    await compileShotPrompt('tok', 10, 88, { target: 'VIDEO', driveMode: 'I2V', chinese: true })
+    expect(spy).toHaveBeenLastCalledWith(
       'tok',
-      '/api/v1/projects/12/storyboard-shots/99/takes',
+      '/api/v1/projects/10/storyboard-shots/88/compile-prompt',
       expect.objectContaining({ method: 'POST' }),
     )
 
-    await updateShotTake('tok', 12, 99, 601, {
-      trimStartMs: 1200,
-      trimEndMs: 3600,
-      reviewStatus: 'APPROVED',
-      adopt: true,
-      evaluation: { silentReadable: true, actionCompletedCount: 2, actionRequiredCount: 2 },
-    })
-    expect(mockAuthorizedRequest).toHaveBeenLastCalledWith(
+    await getShotReferencePlan('tok', 10, 88, 'LAST_FRAME')
+    expect(spy).toHaveBeenLastCalledWith(
       'tok',
-      '/api/v1/projects/12/storyboard-shots/99/takes/601',
+      '/api/v1/projects/10/storyboard-shots/88/reference-plan?target=LAST_FRAME',
+    )
+
+    await createShotFrame('tok', 10, 88, { frameRole: 'FIRST', mediaUrl: '/uploads/f1.png', adopt: true })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/frames',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await carryOverPreviousShotFrame('tok', 10, 88, { allowFirstFrameFallback: true, adopt: true })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/frames/carry-over',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await createShotTake('tok', 10, 88, { experimentGroup: 'D', mediaUrl: '/uploads/t1.mp4', trimStartMs: 200, trimEndMs: 2700 })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/takes',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await updateShotTake('tok', 10, 88, 9, { trimStartMs: 400, trimEndMs: 2900, adopt: true })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/takes/9',
       expect.objectContaining({ method: 'PUT' }),
     )
+
+    await getShotSamplingPlan('tok', 10, 88, 9)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-shots/88/qc/sampling-plan?takeId=9')
+
+    await getShotBudgetGuard('tok', 10, 88)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-shots/88/qc/budget-guard')
+
+    await submitHumanQcReview('tok', 10, 88, { targetType: 'TAKE', targetId: 9, verdict: 'PASS' })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/qc/human-reviews',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await runVlmQcReview('tok', 10, 88, { targetType: 'TAKE', targetId: 9 })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/qc/vlm-reviews',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await getVlmCalibrationReport('tok', 10, 3)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-qc/calibration?sceneId=3')
+
+    await getSceneExperimentSummary('tok', 10, 3)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-scenes/3/experiment-summary')
+
+    spy.mockRestore()
   })
 })

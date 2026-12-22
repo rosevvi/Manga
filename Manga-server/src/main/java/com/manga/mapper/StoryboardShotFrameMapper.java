@@ -99,4 +99,17 @@ public interface StoryboardShotFrameMapper extends BaseMapper<StoryboardShotFram
             @Param("frameIds") List<Long> frameIds,
             @Param("staleReason") String staleReason,
             @Param("actor") String actor);
+
+    /**
+     * 批量清除经人工确认保留旧版的关键帧待复核标记。
+     *
+     * @param projectId 项目主键
+     * @param frameIds 关键帧主键列表
+     * @param actor 操作者标识
+     * @return 受影响行数
+     */
+    int clearStaleByIds(
+            @Param("projectId") long projectId,
+            @Param("frameIds") List<Long> frameIds,
+            @Param("actor") String actor);
 }

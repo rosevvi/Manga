@@ -107,6 +107,29 @@ public class StoryboardLineageService {
         markAffected(projectId, List.of(shotId),
                 refs -> fingerprint.referencesOutdatedFrame(refs, previousAdoptedFrameId, newAdoptedFrameId, firstFrame),
                 reason, actor);
+        // 若上一镜末帧（或被接续的首帧）切换了采纳版本，则级联标脏跨镜继承该帧的下游镜头首帧（不删除旧帧）。
+        markAffected(projectId, null,
+                refs -> fingerprint.referencesInheritedFrame(refs, shotId, previousAdoptedFrameId, newAdoptedFrameId),
+                "上游镜头已切换采纳关键帧，跨镜接续该帧的下游首帧待复核", actor);
+    }
+
+    /**
+     * 批量确认并清除人工决定继续保留的历史关键帧或候选视频待复核标记。
+     *
+     * @param projectId 项目主键
+     * @param frameIds 需要清除待复核的关键帧主键列表
+     * @param takeIds 需要清除待复核的候选视频主键列表
+     * @param actor 操作者标识
+     * @return 实际清除的关键帧与候选视频数量总和
+     */
+    public int acknowledgeStaleItems(long projectId, List<Long> frameIds, List<Long> takeIds, String actor) {
+        int clearedFrames = repository.clearFramesStale(projectId, frameIds, actor);
+        int clearedTakes = repository.clearTakesStale(projectId, takeIds, actor);
+        if (clearedFrames > 0 || clearedTakes > 0) {
+            log.info("Storyboard stale acknowledged projectId={} clearedFrames={} clearedTakes={}",
+                    projectId, clearedFrames, clearedTakes);
+        }
+        return clearedFrames + clearedTakes;
     }
 
     /**

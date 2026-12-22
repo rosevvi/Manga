@@ -1,11 +1,25 @@
 import { authorizedRequest } from './authorizedApi'
 import type {
+  AnimaticReviewRecord,
   DialogueView,
+  DirectingAssetOption,
+  FrameCarryOverResponse,
+  FrameSamplingPlanResponse,
   MotionDifficulty,
   NarrativeRealityMode,
+  QcBudgetPolicy,
+  QcEventCheckItem,
+  QcIssueItem,
+  QcReviewView,
+  QcRollbackStage,
+  QcTargetType,
+  QcVerdict,
+  SampledFramePoint,
   SceneDirectingNotes,
   SceneExperimentSummaryResponse,
+  SceneLineageReportResponse,
   SceneView,
+  ShotBudgetGuardResponse,
   ShotContinuityState,
   ShotDirectingView,
   ShotDriveMode,
@@ -14,8 +28,11 @@ import type {
   ShotMediaReviewStatus,
   ShotPromptCompileRequest,
   ShotPromptCompileResponse,
+  ShotReferencePlanResponse,
   ShotTakeEvaluation,
   ShotTakeView,
+  SpatialSlot,
+  VlmCalibrationReportResponse,
 } from '@/types/storyboardScene'
 
 /** 查询项目（及可选章节）下的全部导演场次完整工作台数据。 */
@@ -78,6 +95,55 @@ export function updateStoryboardScene(
   })
 }
 
+/** 保存场次 S2.5 动态预演三遍审片记录与 P3 熔断策略（管理态，不触发标脏）。 */
+export function saveSceneAnimaticReview(
+  accessToken: string,
+  projectId: number | string,
+  sceneId: number | string,
+  payload: {
+    animaticReview?: AnimaticReviewRecord | null
+    qcBudgetPolicy?: QcBudgetPolicy | null
+  },
+): Promise<SceneView> {
+  return authorizedRequest<SceneView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/animatic-review`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 查询导演场次的版本血缘与待复核影响面报告。 */
+export function getSceneLineageReport(
+  accessToken: string,
+  projectId: number | string,
+  sceneId: number | string,
+): Promise<SceneLineageReportResponse> {
+  return authorizedRequest<SceneLineageReportResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/lineage`,
+  )
+}
+
+/** 批量确认保留历史产物并清除选定关键帧或候选视频的待复核标志。 */
+export function acknowledgeSceneStale(
+  accessToken: string,
+  projectId: number | string,
+  sceneId: number | string,
+  payload: { frameIds?: number[]; takeIds?: number[] },
+): Promise<SceneLineageReportResponse> {
+  return authorizedRequest<SceneLineageReportResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/lineage/acknowledge`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
 /** 删除导演场次（仅解除场次关联，保留分镜）。 */
 export function deleteStoryboardScene(
   accessToken: string,
@@ -114,6 +180,34 @@ export function saveSceneDialogues(
     {
       method: 'PUT',
       body: JSON.stringify({ dialogues }),
+    },
+  )
+}
+
+/** 查询项目下可供导演工作台绑定的角色多态衣橱、场景槽位与道具清单。 */
+export function listDirectingAssets(
+  accessToken: string,
+  projectId: number | string,
+): Promise<DirectingAssetOption[]> {
+  return authorizedRequest<DirectingAssetOption[]>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-directing/assets`,
+  )
+}
+
+/** 更新资产视觉项多态衣橱标签或场景可站位槽位表。 */
+export function updateAssetDirectingMeta(
+  accessToken: string,
+  projectId: number | string,
+  assetId: number | string,
+  payload: { visualId?: number | null; variantTag?: string | null; spatialSlots?: SpatialSlot[] | null },
+): Promise<DirectingAssetOption> {
+  return authorizedRequest<DirectingAssetOption>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-directing/assets/${assetId}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     },
   )
 }
@@ -172,6 +266,19 @@ export function compileShotPrompt(
   )
 }
 
+/** 获取单镜确定性参考图优先级编排计划与硬阻断校验。 */
+export function getShotReferencePlan(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  target: 'FIRST_FRAME' | 'LAST_FRAME' | 'VIDEO' = 'FIRST_FRAME',
+): Promise<ShotReferencePlanResponse> {
+  return authorizedRequest<ShotReferencePlanResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/reference-plan?target=${encodeURIComponent(target)}`,
+  )
+}
+
 export interface ShotFrameCreatePayload {
   frameRole: ShotFrameRole
   jobId?: string | null
@@ -193,6 +300,23 @@ export function createShotFrame(
   return authorizedRequest<ShotFrameView>(
     accessToken,
     `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/frames`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 一键复刻上一镜已采纳末帧作为本镜首帧。 */
+export function carryOverPreviousShotFrame(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  payload: { allowFirstFrameFallback?: boolean; adopt?: boolean } = {},
+): Promise<FrameCarryOverResponse> {
+  return authorizedRequest<FrameCarryOverResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/frames/carry-over`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -238,9 +362,10 @@ export interface ShotTakeCreatePayload {
   submittedPrompt?: string | null
   inputSnapshot?: Record<string, unknown> | null
   adopt?: boolean
+  bypassBudgetGuard?: boolean
 }
 
-/** 登记新的分镜候选视频版本（冻结输入快照、草稿与最终提交正文）。 */
+/** 登记新的分镜候选视频版本（冻结输入快照、草稿、提交正文并受熔断护栏约束）。 */
 export function createShotTake(
   accessToken: string,
   projectId: number | string,
@@ -292,5 +417,112 @@ export function getSceneExperimentSummary(
   return authorizedRequest<SceneExperimentSummaryResponse>(
     accessToken,
     `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/experiment-summary`,
+  )
+}
+
+/** 获取稀疏全片 + 触发区间加密抽帧采样计划。 */
+export function getShotSamplingPlan(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  takeId?: number | string | null,
+): Promise<FrameSamplingPlanResponse> {
+  const query = takeId != null ? `?takeId=${encodeURIComponent(String(takeId))}` : ''
+  return authorizedRequest<FrameSamplingPlanResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/sampling-plan${query}`,
+  )
+}
+
+/** 查询单镜重试次数、整场费用与连续同类缺陷熔断护栏状态。 */
+export function getShotBudgetGuard(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+): Promise<ShotBudgetGuardResponse> {
+  return authorizedRequest<ShotBudgetGuardResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/budget-guard`,
+  )
+}
+
+/** 查询单镜（可选指定目标）全部人工门禁与 VLM 辅助审核记录。 */
+export function listShotQcReviews(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  targetType?: QcTargetType,
+  targetId?: number | string,
+): Promise<QcReviewView[]> {
+  const params = new URLSearchParams()
+  if (targetType) params.set('targetType', targetType)
+  if (targetId != null) params.set('targetId', String(targetId))
+  const suffix = params.toString() ? `?${params.toString()}` : ''
+  return authorizedRequest<QcReviewView[]>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/reviews${suffix}`,
+  )
+}
+
+/** 提交结构化人工质量门禁审核单（强制校验硬门禁一票否决）。 */
+export function submitHumanQcReview(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  payload: {
+    targetType: QcTargetType
+    targetId: number
+    verdict: QcVerdict
+    firstFailureMs?: number | null
+    recommendedRollbackStage?: QcRollbackStage | null
+    eventChecks?: QcEventCheckItem[]
+    issues?: QcIssueItem[]
+    sampledFrames?: SampledFramePoint[]
+    summary?: string | null
+    syncMediaReviewStatus?: boolean
+  },
+): Promise<QcReviewView> {
+  return authorizedRequest<QcReviewView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/human-reviews`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 触发多模态 VLM 辅助质检。 */
+export function runVlmQcReview(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  payload: {
+    targetType: QcTargetType
+    targetId: number
+    configId?: number | null
+    sampledFrames?: SampledFramePoint[]
+  },
+): Promise<QcReviewView> {
+  return authorizedRequest<QcReviewView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/vlm-reviews`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 查询项目（或单场）VLM 混淆矩阵、误判/漏判率与自动预警准入校准报表。 */
+export function getVlmCalibrationReport(
+  accessToken: string,
+  projectId: number | string,
+  sceneId?: number | string | null,
+): Promise<VlmCalibrationReportResponse> {
+  const query = sceneId != null ? `?sceneId=${encodeURIComponent(String(sceneId))}` : ''
+  return authorizedRequest<VlmCalibrationReportResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-qc/calibration${query}`,
   )
 }

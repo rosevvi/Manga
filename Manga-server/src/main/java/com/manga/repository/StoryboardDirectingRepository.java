@@ -183,6 +183,14 @@ public class StoryboardDirectingRepository {
         return frameMapper.markStaleByIds(projectId, frameIds, staleReason, actor);
     }
 
+    /** 批量清除人工确认保留旧版的关键帧待复核标志。 */
+    public int clearFramesStale(long projectId, List<Long> frameIds, String actor) {
+        if (frameIds == null || frameIds.isEmpty()) {
+            return 0;
+        }
+        return frameMapper.clearStaleByIds(projectId, frameIds, actor);
+    }
+
     /** 在媒体作业转存完成时，按 BIGINT 作业主键同步回填关键帧与候选视频的产物指针。 */
     public void bindMaterializedArtifact(long generationJobPkId, long artifactId, String mediaUrl, String actor) {
         frameMapper.bindArtifactByJobId(generationJobPkId, artifactId, mediaUrl, actor);
@@ -232,6 +240,14 @@ public class StoryboardDirectingRepository {
             return 0;
         }
         return takeMapper.markStaleByIds(projectId, takeIds, staleReason, actor);
+    }
+
+    /** 批量清除人工确认保留旧版的候选视频待复核标志。 */
+    public int clearTakesStale(long projectId, List<Long> takeIds, String actor) {
+        if (takeIds == null || takeIds.isEmpty()) {
+            return 0;
+        }
+        return takeMapper.clearStaleByIds(projectId, takeIds, actor);
     }
 
     /** 按数据库 BIGINT 主键批量读取生成作业状态摘要，避免 JOIN 与大字段加载。 */

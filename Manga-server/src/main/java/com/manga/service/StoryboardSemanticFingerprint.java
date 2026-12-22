@@ -181,6 +181,32 @@ public class StoryboardSemanticFingerprint {
     }
 
     /**
+     * 检查目标依赖引用是否通过跨镜末帧接续继承了已被替换的上游镜头帧。
+     *
+     * @param refs 下游冻结的依赖引用
+     * @param sourceShotId 变更帧所属的上游镜头主键
+     * @param replacedFrameId 原被采纳的来源帧主键（可为空）
+     * @param newAdoptedFrameId 新采纳的来源帧主键
+     * @return 是否受跨镜级联变更影响
+     */
+    public boolean referencesInheritedFrame(
+            ShotDependencyRefs refs,
+            long sourceShotId,
+            Long replacedFrameId,
+            long newAdoptedFrameId) {
+        if (refs == null || refs.inheritedFromFrameId() == null) {
+            return false;
+        }
+        if (refs.inheritedFromShotId() != null && !Objects.equals(refs.inheritedFromShotId(), sourceShotId)) {
+            return false;
+        }
+        if (Objects.equals(refs.inheritedFromFrameId(), newAdoptedFrameId)) {
+            return false;
+        }
+        return replacedFrameId == null || Objects.equals(refs.inheritedFromFrameId(), replacedFrameId);
+    }
+
+    /**
      * 检查目标依赖引用是否实际引用了某张已替换产物的资产设定图。
      *
      * @param refs 下游冻结的依赖引用

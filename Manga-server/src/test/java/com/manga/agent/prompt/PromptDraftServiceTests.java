@@ -421,6 +421,7 @@ class PromptDraftServiceTests {
                     CREATE TABLE manga_asset_visual (
                         id BIGINT PRIMARY KEY,
                         project_asset_id BIGINT, visual_kind VARCHAR(32), display_name VARCHAR(120),
+                        variant_tag VARCHAR(64) NULL,
                         current_artifact_id BIGINT, image_width INT, image_height INT,
                         provider VARCHAR(32), model_config_id BIGINT, model_name VARCHAR(100),
                         prompt VARCHAR_IGNORECASE(6000) NULL,

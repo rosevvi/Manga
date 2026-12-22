@@ -6,12 +6,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.generation.VideoGenerationConfigService;
 import com.manga.agent.prompt.StoryboardVideoPromptCompiler;
+import com.manga.common.enums.AiProviderType;
+import com.manga.common.enums.AiProxyType;
+import com.manga.common.enums.ModelCallTimeout;
 import com.manga.common.enums.MotionDifficulty;
 import com.manga.common.enums.NarrativeRealityMode;
+import com.manga.common.enums.ProjectResponseCode;
+import com.manga.common.enums.QcDimension;
+import com.manga.common.enums.QcRollbackStage;
+import com.manga.common.enums.QcTargetType;
+import com.manga.common.enums.QcVerdict;
 import com.manga.common.enums.ShotDriveMode;
 import com.manga.common.enums.ShotFrameRole;
 import com.manga.common.enums.ShotMediaReviewStatus;
 import com.manga.common.enums.StoryboardShotStatus;
+import com.manga.common.exception.BusinessException;
+import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.dto.directing.StoryboardDirectingContracts.DialogueItemRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.SceneDialoguesSaveRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.SceneExperimentSummaryResponse;
@@ -26,11 +36,24 @@ import com.manga.dto.directing.StoryboardDirectingContracts.ShotPromptCompileRes
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeCreateRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeUpdateRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
+import com.manga.dto.directing.StoryboardDirectingModels.AnimaticReviewRecord;
 import com.manga.dto.directing.StoryboardDirectingModels.CharacterShotState;
+import com.manga.dto.directing.StoryboardDirectingModels.QcBudgetPolicy;
+import com.manga.dto.directing.StoryboardDirectingModels.QcEventCheckItem;
+import com.manga.dto.directing.StoryboardDirectingModels.QcIssueItem;
+import com.manga.dto.directing.StoryboardDirectingModels.SampledFramePoint;
 import com.manga.dto.directing.StoryboardDirectingModels.SceneDirectingNotes;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotContinuityState;
+import com.manga.dto.directing.StoryboardDirectingModels.ShotRequiredEvent;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotTakeEvaluation;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotTrigger;
+import com.manga.dto.directing.StoryboardDirectingModels.SpatialSlot;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AcknowledgeStaleRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AnimaticReviewSaveRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AssetDirectingMetaUpdateRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameCarryOverRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.QcHumanReviewRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.QcVlmReviewRequest;
 import com.manga.entity.MangaProject;
 import com.manga.entity.StoryboardShot;
 import com.manga.mapper.AssetVisualMapper;
@@ -41,17 +64,20 @@ import com.manga.mapper.ProjectAssetMapper;
 import com.manga.mapper.ProjectScriptDialogueMapper;
 import com.manga.mapper.ScriptChapterAssetRefMapper;
 import com.manga.mapper.StoryboardDialogueMapper;
+import com.manga.mapper.StoryboardQcReviewMapper;
 import com.manga.mapper.StoryboardSceneMapper;
 import com.manga.mapper.StoryboardShotFrameMapper;
 import com.manga.mapper.StoryboardShotMapper;
 import com.manga.mapper.StoryboardShotTakeMapper;
 import com.manga.repository.ProjectAssetRepository;
 import com.manga.repository.StoryboardDirectingRepository;
+import com.manga.repository.StoryboardQcRepository;
 import jakarta.validation.Validation;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
@@ -60,9 +86,13 @@ import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -86,8 +116,9 @@ class StoryboardDirectingPipelineTests {
         SqlSessionFactory factory = createSqlSessionFactory(dataSource);
         SqlSessionTemplate template = new SqlSessionTemplate(factory);
 
+        ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
         ChangeSetCodec codec = new ChangeSetCodec(
-                new ObjectMapper().findAndRegisterModules(),
+                objectMapper,
                 Validation.buildDefaultValidatorFactory().getValidator());
 
         StoryboardDirectingRepository directingRepo = new StoryboardDirectingRepository(
@@ -127,7 +158,7 @@ class StoryboardDirectingPipelineTests {
         StoryboardContinuityValidator validator = new StoryboardContinuityValidator();
         StoryboardLineageService lineageService = new StoryboardLineageService(directingRepo, fingerprint, codec);
         StoryboardMediaLifecycleService mediaService = new StoryboardMediaLifecycleService(
-                directingRepo, assetRepo, revisionService, mediaStorage, lineageService, codec);
+                directingRepo, assetRepo, projectService, revisionService, mediaStorage, lineageService, codec, objectMapper);
         StoryboardVideoPromptCompiler compiler = new StoryboardVideoPromptCompiler(videoConfigs);
         StoryboardSceneService sceneService = new StoryboardSceneService(
                 directingRepo,
@@ -312,6 +343,268 @@ class StoryboardDirectingPipelineTests {
                 .contains("MUST_SHOW_SHOT_TYPE_CONFLICT", "CONSECUTIVE_SHORT_SHOTS", "SCENE_OVER_FRAGMENTED");
     }
 
+    @Test
+    void p2CarryOverLineageReferencePlanAndP3HardGateCircuitBreakerVlmCalibration() throws Exception {
+        DataSource dataSource = createMigratedH2DataSource();
+        seedBaselineRows(dataSource);
+        try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
+            stmt.execute("""
+                    INSERT INTO manga_project_asset (id, project_id, asset_kind, display_name, primary_visual_id, created_by, updated_by)
+                    VALUES (301, 1, 'SCENE', '黄昏云海', 3001, 'test', 'test')
+                    """);
+            stmt.execute("""
+                    INSERT INTO manga_creative_artifact (id, job_id, project_id, shot_id, url, media_type)
+                    VALUES (901, 'j-scene', 1, NULL, '/uploads/generated/scene_cloud.png', 'image/png'),
+                           (902, 'j-char', 1, NULL, '/uploads/generated/female_masked.png', 'image/png'),
+                           (903, 'j-prop', 1, NULL, '/uploads/generated/sword.png', 'image/png')
+                    """);
+            stmt.execute("""
+                    INSERT INTO manga_asset_visual (id, project_asset_id, visual_kind, display_name, current_artifact_id, created_by, updated_by)
+                    VALUES (3001, 301, 'SCENE_DESIGN', '黄昏云海空镜', 901, 'test', 'test'),
+                           (1021, 102, 'STATE', '蒙面状态图', 902, 'test', 'test'),
+                           (2011, 201, 'PROP_DESIGN', '长剑出鞘', 903, 'test', 'test')
+                    """);
+            stmt.execute("UPDATE manga_project_asset SET primary_visual_id = 1021 WHERE id = 102");
+            stmt.execute("UPDATE manga_project_asset SET primary_visual_id = 2011 WHERE id = 201");
+        }
+
+        SqlSessionFactory factory = createSqlSessionFactory(dataSource);
+        SqlSessionTemplate template = new SqlSessionTemplate(factory);
+        ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+        ChangeSetCodec codec = new ChangeSetCodec(objectMapper, Validation.buildDefaultValidatorFactory().getValidator());
+
+        StoryboardDirectingRepository directingRepo = new StoryboardDirectingRepository(
+                template.getMapper(StoryboardSceneMapper.class),
+                template.getMapper(StoryboardDialogueMapper.class),
+                template.getMapper(StoryboardShotMapper.class),
+                template.getMapper(StoryboardShotFrameMapper.class),
+                template.getMapper(StoryboardShotTakeMapper.class),
+                template.getMapper(GenerationJobMapper.class),
+                template.getMapper(CreativeArtifactMapper.class));
+        StoryboardQcRepository qcRepo = new StoryboardQcRepository(template.getMapper(StoryboardQcReviewMapper.class));
+        ProjectAssetRepository assetRepo = new ProjectAssetRepository(
+                template.getMapper(ProjectAssetMapper.class),
+                template.getMapper(ScriptChapterAssetRefMapper.class),
+                template.getMapper(AssetVisualMapper.class),
+                template.getMapper(AssetVisualReferenceMapper.class),
+                template.getMapper(CreativeArtifactMapper.class));
+
+        MangaProject project = MangaProject.builder()
+                .id(PROJECT_ID).ownerUserId(USER_ID).name("玄鉴仙族").artStyle("anime_cn").build();
+        ProjectService projectService = mock(ProjectService.class);
+        when(projectService.requireAccessibleProject(PROJECT_ID, USER_ID)).thenReturn(project);
+        ProjectRevisionService revisionService = mock(ProjectRevisionService.class);
+        when(revisionService.lock(PROJECT_ID, USER_ID)).thenReturn(project);
+        MediaStorageService mediaStorage = mock(MediaStorageService.class);
+        when(mediaStorage.previewGeneratedMedia(anyString())).thenAnswer(inv -> "signed:" + inv.getArgument(0));
+        when(mediaStorage.previewUserImage(anyString(), org.mockito.ArgumentMatchers.anyLong()))
+                .thenAnswer(inv -> "user:" + inv.getArgument(0));
+        when(mediaStorage.resolveExternalMediaForProvider(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenAnswer(inv -> new MediaStorageService.ResolvedProviderMedia("https://cdn.example/" + inv.getArgument(0), 0));
+
+        StoryboardSemanticFingerprint fingerprint = new StoryboardSemanticFingerprint(codec);
+        StoryboardContinuityValidator validator = new StoryboardContinuityValidator();
+        StoryboardLineageService lineageService = new StoryboardLineageService(directingRepo, fingerprint, codec);
+        StoryboardRetryBudgetGuard budgetGuard = new StoryboardRetryBudgetGuard(directingRepo, qcRepo, codec, objectMapper);
+        StoryboardMediaLifecycleService mediaService = new StoryboardMediaLifecycleService(
+                directingRepo, assetRepo, projectService, revisionService, mediaStorage, lineageService, codec, objectMapper);
+        mediaService.setBudgetGuard(budgetGuard);
+        StoryboardVideoPromptCompiler compiler = new StoryboardVideoPromptCompiler(mock(VideoGenerationConfigService.class));
+        StoryboardSceneService sceneService = new StoryboardSceneService(
+                directingRepo, template.getMapper(ProjectScriptDialogueMapper.class), projectService, revisionService,
+                mediaStorage, fingerprint, validator, lineageService, mediaService, compiler, codec);
+
+        AiProviderConfigService aiConfigs = mock(AiProviderConfigService.class);
+        when(aiConfigs.resolveDefault(USER_ID)).thenReturn(Optional.of(new ResolvedAiProviderConfig(
+                50L, AiProviderType.OPENAI, "https://api.openai.com/v1", "gpt-4o-mini", "sk-test",
+                AiProxyType.NONE, null, null, null, null, ModelCallTimeout.MINUTES_5)));
+        StoryboardVlmQcClient vlmClient = mock(StoryboardVlmQcClient.class);
+        StoryboardFrameSamplingPlanner samplingPlanner = new StoryboardFrameSamplingPlanner();
+        StoryboardQcService qcService = new StoryboardQcService(
+                directingRepo, qcRepo, projectService, revisionService, mediaStorage,
+                aiConfigs, samplingPlanner, budgetGuard, vlmClient, codec, objectMapper);
+
+        // 1. P2 角色多态衣橱标签与场景可站位槽位维护
+        mediaService.updateAssetDirectingMeta(PROJECT_ID, 102L, USER_ID, "director",
+                new AssetDirectingMetaUpdateRequest(1021L, "MASKED", null));
+        var updatedSceneAsset = mediaService.updateAssetDirectingMeta(PROJECT_ID, 301L, USER_ID, "director",
+                new AssetDirectingMetaUpdateRequest(null, null, List.of(
+                        new SpatialSlot("云海左偏低", "画左偏中", "偏低", "向右上方", "男主持剑守势"))));
+        assertThat(updatedSceneAsset.spatialSlots()).hasSize(1);
+        assertThat(mediaService.listDirectingAssets(PROJECT_ID, USER_ID))
+                .filteredOn(a -> a.assetId().equals(102L))
+                .first()
+                .satisfies(a -> assertThat(a.visuals().getFirst().variantTag()).isEqualTo("MASKED"));
+
+        // 2. 创建场次与相邻两镜，验证参考图优先级编排与硬阻断
+        SceneView scene = sceneService.createScene(PROJECT_ID, USER_ID, "director", new SceneUpsertRequest(
+                CHAPTER_ID, SCRIPT_SCENE_ID, 301L, "云海对峙 P2P3", null, NarrativeRealityMode.PHYSICAL,
+                "女修索要功法，男主拒绝", "第三人称", "戒备->抵抗", "黄昏斜阳", "男左女右", null, true));
+        StoryboardShotMapper shotMapper = template.getMapper(StoryboardShotMapper.class);
+        StoryboardShot shot1 = StoryboardShot.builder().projectId(PROJECT_ID).chapterId(CHAPTER_ID).sceneId(scene.id())
+                .sortOrder(1).shotNumber("S01").title("女修伸手威逼").durationSeconds(4).status(StoryboardShotStatus.DRAFT)
+                .createdBy("director").updatedBy("director").build();
+        StoryboardShot shot2 = StoryboardShot.builder().projectId(PROJECT_ID).chapterId(CHAPTER_ID).sceneId(scene.id())
+                .sortOrder(2).shotNumber("S02").title("男主握剑回应").durationSeconds(4).status(StoryboardShotStatus.DRAFT)
+                .createdBy("director").updatedBy("director").build();
+        shotMapper.insert(shot1);
+        shotMapper.insert(shot2);
+
+        sceneService.updateShotDirecting(PROJECT_ID, shot1.getId(), USER_ID, "director", new ShotDirectingUpdateRequest(
+                scene.id(), "女修伸手命令交出功法", NarrativeRealityMode.PHYSICAL, "中景", "固定",
+                ShotDriveMode.FLF2V, MotionDifficulty.L3, 4, 3000, 4000, null,
+                "手藏袖中", "抬手掌心向上停住", "手平伸定格",
+                new ShotContinuityState(
+                        List.of(new CharacterShotState(102L, "蒙面女修", 1021L, "凌空", "向左", "画右", "偏高", "右手", 201L, "长剑", "出鞘", "冷漠")),
+                        new ShotTrigger(scene.dialogues().getFirst().id(), 102L, "蒙面女修", "交出", 900, true),
+                        List.of("蒙面脸", "伸出的右手"), "T2.8", List.of("不得摘下面纱"),
+                        List.of(new ShotRequiredEvent("右手平伸停住且不摘面纱", 800, 2200, true)),
+                        null),
+                null, null));
+
+        // 尚未采纳首帧时，LAST_FRAME 参考计划必须显式阻断而不静默降级
+        var blockedPlan = mediaService.buildReferencePlan(PROJECT_ID, shot1.getId(), "LAST_FRAME", USER_ID);
+        assertThat(blockedPlan.blockingErrors()).isNotEmpty();
+
+        ShotFrameView s1First = mediaService.createFrame(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new ShotFrameCreateRequest(ShotFrameRole.FIRST, null, null, "/uploads/s1_first.png", null, null, null, null, true));
+        ShotFrameView s1LastV1 = mediaService.createFrame(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new ShotFrameCreateRequest(ShotFrameRole.LAST, null, null, "/uploads/s1_last_v1.png", null, null, null, null, true));
+
+        var readyPlan = mediaService.buildReferencePlan(PROJECT_ID, shot1.getId(), "LAST_FRAME", USER_ID);
+        assertThat(readyPlan.blockingErrors()).isEmpty();
+        assertThat(readyPlan.references()).extracting("role")
+                .containsExactly("FIRST_FRAME", "SCENE", "CHARACTER_VARIANT", "PROP");
+
+        // 3. P2 跨镜末帧接续 + 上游切换尾帧自动级联标脏下游镜头首帧（不删除旧帧）
+        var carryOver = mediaService.carryOverPreviousFrame(PROJECT_ID, shot2.getId(), USER_ID, "director",
+                new FrameCarryOverRequest(false, true));
+        assertThat(carryOver.sourceFrameId()).isEqualTo(s1LastV1.id());
+        assertThat(carryOver.frame().dependencyRefs().inheritedFromFrameId()).isEqualTo(s1LastV1.id());
+
+        // Shot1 切换采纳新的尾帧 v2 → Shot2 继承自 v1 的首帧必须自动标脏
+        mediaService.createFrame(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new ShotFrameCreateRequest(ShotFrameRole.LAST, null, null, "/uploads/s1_last_v2.png", null, null, null, null, true));
+        var lineage = sceneService.inspectSceneLineage(PROJECT_ID, scene.id(), USER_ID);
+        assertThat(lineage.staleFrameCount()).isGreaterThanOrEqualTo(1);
+        assertThat(lineage.staleItems()).anyMatch(item -> item.targetId().equals(carryOver.frame().id()));
+
+        // 保存 S2.5 预演打卡与 P3 熔断策略不递增语义版本、不标脏
+        int versionBeforePolicy = sceneService.getScene(PROJECT_ID, scene.id(), USER_ID).contentVersion();
+        SceneView afterReview = sceneService.saveAnimaticAndBudgetPolicy(PROJECT_ID, scene.id(), USER_ID, "director",
+                new AnimaticReviewSaveRequest(
+                        new AnimaticReviewRecord(true, true, true, "静音完全看懂威逼与拒绝", null, null, null, null),
+                        new QcBudgetPolicy(4, 5000, 2, 3, 0.80, 0.15)));
+        assertThat(afterReview.contentVersion()).isEqualTo(versionBeforePolicy);
+        assertThat(afterReview.directingNotes().animaticReview().allPassed()).isTrue();
+
+        // 批量确认清除待复核
+        var clearedLineage = sceneService.acknowledgeSceneStale(PROJECT_ID, scene.id(), USER_ID, "director",
+                new AcknowledgeStaleRequest(List.of(carryOver.frame().id()), List.of()));
+        assertThat(clearedLineage.staleItems()).noneMatch(item -> item.targetId().equals(carryOver.frame().id()));
+
+        // 4. P3 触发区间加密抽帧计划
+        ShotTakeView take1 = mediaService.createTake(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new ShotTakeCreateRequest("D", ShotDriveMode.FLF2V, null, null, "/uploads/s1_t1.mp4",
+                        "APIMART", "seedance", 4, 0, 3000, null, null, null, null, false));
+        var samplingPlan = qcService.planFrameSampling(PROJECT_ID, shot1.getId(), take1.id(), USER_ID);
+        assertThat(samplingPlan.frames()).isNotEmpty();
+        assertThat(samplingPlan.frames().size()).isLessThanOrEqualTo(16);
+        assertThat(samplingPlan.frames()).anyMatch(SampledFramePoint::hardGate);
+
+        // 5. P3 硬门禁一票否决（即使传 PASS，只要 hardGate=true 事件未通过也强制改为 REJECT 并推导回退阶段）
+        var r1 = qcService.submitHumanReview(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new QcHumanReviewRequest(
+                        QcTargetType.TAKE, take1.id(), QcVerdict.PASS, null, null,
+                        List.of(new QcEventCheckItem("右手平伸停住且不摘面纱", 800, 2200, true, false, 1200, "手穿模", null)),
+                        List.of(new QcIssueItem(QcDimension.MOTION_PROCESS, 1200, "ERROR", "右手穿模", "动作失真", null)),
+                        List.of(), "高画质但动作硬门禁失败", true));
+        assertThat(r1.hardGateFailed()).isTrue();
+        assertThat(r1.verdict()).isEqualTo(QcVerdict.REJECT);
+        assertThat(r1.recommendedRollbackStage()).isEqualTo(QcRollbackStage.S4_ACTION_OR_MODEL);
+        assertThat(r1.firstFailureMs()).isEqualTo(1200);
+
+        // 6. P3 连续 2 次同维度缺陷触发熔断护栏（阻断第 3 次盲抽，支持显式人工覆盖放行）
+        ShotTakeView take2 = mediaService.createTake(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new ShotTakeCreateRequest("D", ShotDriveMode.FLF2V, null, null, "/uploads/s1_t2.mp4",
+                        "APIMART", "seedance", 4, 0, 3000, null, null, null, null, false));
+        qcService.submitHumanReview(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new QcHumanReviewRequest(
+                        QcTargetType.TAKE, take2.id(), QcVerdict.REJECT, 1350, null,
+                        List.of(),
+                        List.of(new QcIssueItem(QcDimension.MOTION_PROCESS, 1350, "ERROR", "再次穿模", "同缺陷复发", null)),
+                        List.of(), "连续第二次同维度失败", true));
+
+        var guardStatus = qcService.evaluateBudgetGuard(PROJECT_ID, shot1.getId(), USER_ID);
+        assertThat(guardStatus.circuitTripped()).isTrue();
+        assertThat(guardStatus.repeatedDefectDimension()).isEqualTo(QcDimension.MOTION_PROCESS);
+        assertThat(guardStatus.recommendedRollbackStage()).isEqualTo(QcRollbackStage.S4_ACTION_OR_MODEL);
+
+        assertThatThrownBy(() -> mediaService.createTake(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new ShotTakeCreateRequest("D", ShotDriveMode.FLF2V, null, null, "/uploads/s1_t3.mp4",
+                        "APIMART", "seedance", 4, 0, 3000, null, null, null, null, false)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException biz = (BusinessException) ex;
+                    assertThat(biz.getResponseCode()).isEqualTo(ProjectResponseCode.STORYBOARD_QC_CIRCUIT_OPEN);
+                    assertThat(biz.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                });
+
+        // 人工修订后显式覆盖放行
+        ShotTakeView take3 = mediaService.createTake(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new ShotTakeCreateRequest("E", ShotDriveMode.FLF2V, null, null, "/uploads/s1_t3.mp4",
+                        "APIMART", "seedance", 4, 0, 3000, null, null, null, null, true, true));
+        qcService.submitHumanReview(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new QcHumanReviewRequest(QcTargetType.TAKE, take3.id(), QcVerdict.PASS, null, null,
+                        List.of(new QcEventCheckItem("右手平伸停住且不摘面纱", 800, 2200, true, true, 1100, "清晰到位", null)),
+                        List.of(), List.of(), "通过", true));
+
+        // 7. P3 VLM 辅助初筛（低置信度转人工复核 + 3 组配对样本校准矩阵与自动预警资格判定）
+        when(vlmClient.inspect(any(), any(), any(), any(), any(), anyList()))
+                .thenReturn(new StoryboardVlmQcClient.VlmInspectionResult("gpt-4o-mini", QcVerdict.PASS, 0.55,
+                        null, null, "画面有遮挡", List.of(), List.of()))
+                .thenReturn(new StoryboardVlmQcClient.VlmInspectionResult("gpt-4o-mini", QcVerdict.REJECT, 0.92,
+                        1200, QcRollbackStage.S4_ACTION_OR_MODEL, "检出右手穿模", List.of(),
+                        List.of(new QcIssueItem(QcDimension.MOTION_PROCESS, 1200, "ERROR", "穿模", "失真", QcRollbackStage.S4_ACTION_OR_MODEL))))
+                .thenReturn(new StoryboardVlmQcClient.VlmInspectionResult("gpt-4o-mini", QcVerdict.REJECT, 0.90,
+                        1350, QcRollbackStage.S4_ACTION_OR_MODEL, "再次检出穿模", List.of(),
+                        List.of(new QcIssueItem(QcDimension.MOTION_PROCESS, 1350, "ERROR", "穿模", "失真", QcRollbackStage.S4_ACTION_OR_MODEL))))
+                .thenReturn(new StoryboardVlmQcClient.VlmInspectionResult("gpt-4o-mini", QcVerdict.PASS, 0.95,
+                        null, null, "动作流畅无误", List.of(), List.of()));
+
+        // 低置信度必须自动降级为 NEEDS_HUMAN_REVIEW
+        var lowConfVlm = qcService.runVlmAssistedReview(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new QcVlmReviewRequest(QcTargetType.FRAME, s1First.id(), null, null));
+        assertThat(lowConfVlm.verdict()).isEqualTo(QcVerdict.NEEDS_HUMAN_REVIEW);
+
+        // 对 3 条已人工标注的 Take 执行 VLM 初筛，计算校准矩阵
+        qcService.runVlmAssistedReview(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new QcVlmReviewRequest(QcTargetType.TAKE, take1.id(), null,
+                        List.of(new SampledFramePoint(1200, "HARD_GATE", "伸手", true, "data:image/jpeg;base64,AAAA"))));
+        qcService.runVlmAssistedReview(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new QcVlmReviewRequest(QcTargetType.TAKE, take2.id(), null,
+                        List.of(new SampledFramePoint(1350, "HARD_GATE", "伸手", true, "data:image/jpeg;base64,BBBB"))));
+        qcService.runVlmAssistedReview(PROJECT_ID, shot1.getId(), USER_ID, "director",
+                new QcVlmReviewRequest(QcTargetType.TAKE, take3.id(), null,
+                        List.of(new SampledFramePoint(1100, "HARD_GATE", "伸手", true, "data:image/jpeg;base64,CCCC"))));
+
+        var calibration = qcService.computeCalibrationReport(PROJECT_ID, scene.id(), USER_ID);
+        assertThat(calibration.pairedSamples()).isEqualTo(3);
+        assertThat(calibration.truePositive()).isEqualTo(2);
+        assertThat(calibration.trueNegative()).isEqualTo(1);
+        assertThat(calibration.falsePositive()).isZero();
+        assertThat(calibration.falseNegative()).isZero();
+        assertThat(calibration.overallAccuracy()).isEqualTo(1.0);
+        assertThat(calibration.dimensions())
+                .filteredOn(d -> d.dimension() == QcDimension.MOTION_PROCESS)
+                .first()
+                .satisfies(d -> {
+                    assertThat(d.autoWarnEligible()).isTrue();
+                    assertThat(d.accuracy()).isEqualTo(1.0);
+                });
+    }
+
     private static DataSource createMigratedH2DataSource() throws Exception {
         DriverManagerDataSource ds = new DriverManagerDataSource(
                 "jdbc:h2:mem:storyboard_v2_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE",
@@ -388,7 +681,19 @@ class StoryboardDirectingPipelineTests {
                         project_id BIGINT NOT NULL,
                         asset_kind VARCHAR(24) NOT NULL,
                         display_name VARCHAR(120) NOT NULL,
+                        overview VARCHAR(2000) NULL,
+                        role_label VARCHAR(40) NULL,
+                        identity_description VARCHAR(300) NULL,
+                        age_group VARCHAR(40) NULL,
+                        appearance_description VARCHAR(800) NULL,
+                        costume_description VARCHAR(800) NULL,
+                        location_description VARCHAR(300) NULL,
+                        environment_description VARCHAR(800) NULL,
+                        lighting_description VARCHAR(300) NULL,
+                        material_description VARCHAR(300) NULL,
                         primary_visual_id BIGINT NULL,
+                        parent_asset_id BIGINT NULL,
+                        spatial_relation VARCHAR(300) NULL,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         created_by VARCHAR(64) NOT NULL,
@@ -467,12 +772,12 @@ class StoryboardDirectingPipelineTests {
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     );
                     """);
-            String v36Sql = new ClassPathResource("db/migration/V36__storyboard_v2_directing_and_candidates.sql")
-                    .getContentAsString(StandardCharsets.UTF_8);
-            for (String statement : v36Sql.split(";")) {
-                String trimmed = statement.strip();
-                if (!trimmed.isEmpty() && !trimmed.startsWith("--") || trimmed.contains("CREATE ") || trimmed.contains("ALTER ")) {
-                    String cleaned = trimmed.replaceAll("(?m)^--.*$", "").strip();
+            for (String migration : List.of(
+                    "db/migration/V36__storyboard_v2_directing_and_candidates.sql",
+                    "db/migration/V37__storyboard_v2_qc_and_vlm_calibration.sql")) {
+                String sqlScript = new ClassPathResource(migration).getContentAsString(StandardCharsets.UTF_8);
+                for (String statement : sqlScript.split(";")) {
+                    String cleaned = statement.replaceAll("(?m)^--.*$", "").strip();
                     if (!cleaned.isEmpty()) {
                         stmt.execute(cleaned);
                     }
@@ -527,6 +832,7 @@ class StoryboardDirectingPipelineTests {
         config.addMapper(StoryboardShotMapper.class);
         config.addMapper(StoryboardShotFrameMapper.class);
         config.addMapper(StoryboardShotTakeMapper.class);
+        config.addMapper(StoryboardQcReviewMapper.class);
         config.addMapper(GenerationJobMapper.class);
         config.addMapper(CreativeArtifactMapper.class);
         config.addMapper(ProjectAssetMapper.class);
@@ -541,6 +847,7 @@ class StoryboardDirectingPipelineTests {
                 new ClassPathResource("mapper/StoryboardShotMapper.xml"),
                 new ClassPathResource("mapper/StoryboardShotFrameMapper.xml"),
                 new ClassPathResource("mapper/StoryboardShotTakeMapper.xml"),
+                new ClassPathResource("mapper/StoryboardQcReviewMapper.xml"),
                 new ClassPathResource("mapper/GenerationJobMapper.xml"),
                 new ClassPathResource("mapper/CreativeArtifactMapper.xml"),
                 new ClassPathResource("mapper/ProjectAssetMapper.xml"),

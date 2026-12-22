@@ -1,6 +1,7 @@
 package com.manga.controller;
 
 import com.manga.common.api.ApiResponse;
+import com.manga.common.enums.QcTargetType;
 import com.manga.common.security.SecurityUtils;
 import com.manga.dto.directing.StoryboardDirectingContracts.DialogueView;
 import com.manga.dto.directing.StoryboardDirectingContracts.SceneDialoguesSaveRequest;
@@ -17,7 +18,22 @@ import com.manga.dto.directing.StoryboardDirectingContracts.ShotPromptCompileRes
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeCreateRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeUpdateRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AcknowledgeStaleRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AnimaticReviewSaveRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AssetDirectingMetaUpdateRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.DirectingAssetOption;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameCarryOverRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameCarryOverResponse;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameSamplingPlanResponse;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.QcHumanReviewRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.QcReviewView;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.QcVlmReviewRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.SceneLineageReportResponse;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.ShotBudgetGuardResponse;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.ShotReferencePlanResponse;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.VlmCalibrationReportResponse;
 import com.manga.service.StoryboardMediaLifecycleService;
+import com.manga.service.StoryboardQcService;
 import com.manga.service.StoryboardSceneService;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
@@ -37,7 +53,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * Manga 2.0 导演场次、跨镜对白、单镜导演规格、首尾帧多版本、候选视频及 P0 对照复盘 REST 接口。
+ * Manga 2.0（P0–P3）导演场次、跨镜对白、首尾帧多版本与末帧接续、版本血缘影响、
+ * 候选视频独立裁切以及事件驱动质量门禁与 VLM 辅助校准 REST 接口。
  */
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}")
@@ -47,6 +64,7 @@ public class StoryboardSceneController {
 
     private final StoryboardSceneService sceneService;
     private final StoryboardMediaLifecycleService mediaLifecycle;
+    private final StoryboardQcService qcService;
 
     /** 查询项目（及可选章节）下的全部导演场次完整工作台视图。 */
     @GetMapping("/storyboard-scenes")
@@ -89,6 +107,39 @@ public class StoryboardSceneController {
         return ApiResponse.success(sceneService.updateScene(projectId, sceneId, userId, actor, request));
     }
 
+    /** 保存场次 S2.5 动态预演三遍审片记录与 P3 熔断策略（管理态，不标脏任何下游媒体）。 */
+    @PutMapping("/storyboard-scenes/{sceneId}/animatic-review")
+    @Operation(summary = "保存场次预演审片打卡与质量熔断策略")
+    public ApiResponse<SceneView> saveAnimaticReview(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long sceneId,
+            @Valid @RequestBody AnimaticReviewSaveRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(sceneService.saveAnimaticAndBudgetPolicy(projectId, sceneId, userId, actor, request));
+    }
+
+    /** 查询指定导演场次的版本血缘与上游变更待复核影响面报告。 */
+    @GetMapping("/storyboard-scenes/{sceneId}/lineage")
+    @Operation(summary = "查询场次版本血缘与待复核影响面")
+    public ApiResponse<SceneLineageReportResponse> inspectSceneLineage(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long sceneId) {
+        return ApiResponse.success(sceneService.inspectSceneLineage(projectId, sceneId, SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** 批量确认保留历史产物并清除选定关键帧或候选视频的待复核标志。 */
+    @PostMapping("/storyboard-scenes/{sceneId}/lineage/acknowledge")
+    @Operation(summary = "批量清除待复核标记（确认保留旧版）")
+    public ApiResponse<SceneLineageReportResponse> acknowledgeSceneStale(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long sceneId,
+            @Valid @RequestBody AcknowledgeStaleRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(sceneService.acknowledgeSceneStale(projectId, sceneId, userId, actor, request));
+    }
+
     /** 删除导演场次并解除旗下镜头绑定。 */
     @DeleteMapping("/storyboard-scenes/{sceneId}")
     @Operation(summary = "删除导演场次")
@@ -122,6 +173,25 @@ public class StoryboardSceneController {
         return ApiResponse.success(sceneService.summarizeExperiments(projectId, sceneId, SecurityUtils.requireCurrentUserId()));
     }
 
+    /** 查询项目内可供导演工作台绑定的角色（含多态衣橱）、场景（含可站位槽位）与道具清单。 */
+    @GetMapping("/storyboard-directing/assets")
+    @Operation(summary = "查询导演工作台资产与多态衣橱选项")
+    public ApiResponse<List<DirectingAssetOption>> listDirectingAssets(@PathVariable @Positive long projectId) {
+        return ApiResponse.success(mediaLifecycle.listDirectingAssets(projectId, SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** 更新资产视觉项的多态衣橱标签或场景可站位槽位表。 */
+    @PutMapping("/storyboard-directing/assets/{assetId}")
+    @Operation(summary = "更新资产多态衣橱标签或场景站位槽位")
+    public ApiResponse<DirectingAssetOption> updateAssetDirectingMeta(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long assetId,
+            @Valid @RequestBody AssetDirectingMetaUpdateRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(mediaLifecycle.updateAssetDirectingMeta(projectId, assetId, userId, actor, request));
+    }
+
     /** 更新单镜 V2 导演规格、跨镜人物状态与双时长，返回实时连续性告警。 */
     @PutMapping("/storyboard-shots/{shotId}/directing")
     @Operation(summary = "更新单镜导演规格与跨镜状态")
@@ -144,6 +214,17 @@ public class StoryboardSceneController {
         return ApiResponse.success(sceneService.compileShotPrompt(projectId, shotId, SecurityUtils.requireCurrentUserId(), request));
     }
 
+    /** 按确定性优先级编排单镜参考图计划并检查硬依赖阻断项。 */
+    @GetMapping("/storyboard-shots/{shotId}/reference-plan")
+    @Operation(summary = "查询单镜确定性参考图优先级与门禁校验")
+    public ApiResponse<ShotReferencePlanResponse> getReferencePlan(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @RequestParam(defaultValue = "FIRST_FRAME") String target) {
+        return ApiResponse.success(mediaLifecycle.buildReferencePlan(
+                projectId, shotId, target, SecurityUtils.requireCurrentUserId()));
+    }
+
     /** 登记新的分镜首帧或尾帧版本（自动冻结不可变输入快照与依赖引用）。 */
     @PostMapping("/storyboard-shots/{shotId}/frames")
     @Operation(summary = "创建分镜关键帧版本")
@@ -154,6 +235,18 @@ public class StoryboardSceneController {
         long userId = SecurityUtils.requireCurrentUserId();
         String actor = SecurityUtils.requireCurrentUsername();
         return ApiResponse.success(mediaLifecycle.createFrame(projectId, shotId, userId, actor, request));
+    }
+
+    /** 一键复刻同一场次上一镜已采纳末帧作为本镜首帧，并冻结跨镜级联血缘。 */
+    @PostMapping("/storyboard-shots/{shotId}/frames/carry-over")
+    @Operation(summary = "复刻上一镜末帧作为本镜首帧")
+    public ApiResponse<FrameCarryOverResponse> carryOverPreviousFrame(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @RequestBody(required = false) FrameCarryOverRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(mediaLifecycle.carryOverPreviousFrame(projectId, shotId, userId, actor, request));
     }
 
     /** 审核分镜关键帧（独立于生成状态与过期标志）并可选切换采纳指针。 */
@@ -169,7 +262,7 @@ public class StoryboardSceneController {
         return ApiResponse.success(mediaLifecycle.reviewFrame(projectId, shotId, frameId, userId, actor, request));
     }
 
-    /** 登记新的候选视频版本（冻结页面草稿、提交正文、入参快照、实验组与独立裁切区间）。 */
+    /** 登记新的候选视频版本（冻结页面草稿、提交正文、入参快照、实验组、独立裁切区间并受熔断保护）。 */
     @PostMapping("/storyboard-shots/{shotId}/takes")
     @Operation(summary = "创建分镜候选视频版本")
     public ApiResponse<ShotTakeView> createTake(
@@ -192,5 +285,72 @@ public class StoryboardSceneController {
         long userId = SecurityUtils.requireCurrentUserId();
         String actor = SecurityUtils.requireCurrentUsername();
         return ApiResponse.success(mediaLifecycle.updateTake(projectId, shotId, takeId, userId, actor, request));
+    }
+
+    /** 生成稀疏全片 + 触发区间与硬门禁事件加密抽帧采样计划。 */
+    @GetMapping("/storyboard-shots/{shotId}/qc/sampling-plan")
+    @Operation(summary = "获取单镜触发区间加密抽帧计划")
+    public ApiResponse<FrameSamplingPlanResponse> planFrameSampling(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @RequestParam(required = false) @Positive Long takeId) {
+        return ApiResponse.success(qcService.planFrameSampling(
+                projectId, shotId, takeId, SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** 评估单镜重试次数、整场预算与连续同类缺陷熔断护栏状态。 */
+    @GetMapping("/storyboard-shots/{shotId}/qc/budget-guard")
+    @Operation(summary = "查询单镜重试与费用熔断护栏状态")
+    public ApiResponse<ShotBudgetGuardResponse> evaluateBudgetGuard(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId) {
+        return ApiResponse.success(qcService.evaluateBudgetGuard(
+                projectId, shotId, SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** 查询指定镜头下全部人工门禁与 VLM 辅助质检记录。 */
+    @GetMapping("/storyboard-shots/{shotId}/qc/reviews")
+    @Operation(summary = "查询单镜质量控制审核记录")
+    public ApiResponse<List<QcReviewView>> listQcReviews(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @RequestParam(required = false) QcTargetType targetType,
+            @RequestParam(required = false) @Positive Long targetId) {
+        return ApiResponse.success(qcService.listReviews(
+                projectId, shotId, targetType, targetId, SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** 提交结构化人工质量门禁审核单（强制执行 hardGate 一票否决并自动推导回退阶段）。 */
+    @PostMapping("/storyboard-shots/{shotId}/qc/human-reviews")
+    @Operation(summary = "提交人工质量门禁审核单")
+    public ApiResponse<QcReviewView> submitHumanQcReview(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @Valid @RequestBody QcHumanReviewRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(qcService.submitHumanReview(projectId, shotId, userId, actor, request));
+    }
+
+    /** 触发多模态 VLM 辅助初筛（低置信度自动转人工复核，不篡改已采纳结果）。 */
+    @PostMapping("/storyboard-shots/{shotId}/qc/vlm-reviews")
+    @Operation(summary = "触发多模态 VLM 辅助质检")
+    public ApiResponse<QcReviewView> runVlmQcReview(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @Valid @RequestBody QcVlmReviewRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(qcService.runVlmAssistedReview(projectId, shotId, userId, actor, request));
+    }
+
+    /** 统计项目（或单场）VLM 相对人工真值的混淆矩阵、误判/漏判率与分维度自动预警准入资格。 */
+    @GetMapping("/storyboard-qc/calibration")
+    @Operation(summary = "查询 VLM 辅助质检校准统计报表")
+    public ApiResponse<VlmCalibrationReportResponse> getVlmCalibrationReport(
+            @PathVariable @Positive long projectId,
+            @RequestParam(required = false) @Positive Long sceneId) {
+        return ApiResponse.success(qcService.computeCalibrationReport(
+                projectId, sceneId, SecurityUtils.requireCurrentUserId()));
     }
 }

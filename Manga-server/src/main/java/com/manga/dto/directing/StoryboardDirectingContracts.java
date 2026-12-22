@@ -172,8 +172,31 @@ public final class StoryboardDirectingContracts {
             @Size(max = 6000) String submittedPrompt,
             Map<String, Object> inputSnapshot,
             ShotDependencyRefs dependencyRefs,
-            Boolean adopt
+            Boolean adopt,
+            /** 人工确认已修订上游并显式跳过熔断护栏（默认 false，触发熔断时自动阻断）。 */
+            Boolean bypassBudgetGuard
     ) {
+        /** 兼容十五参构造（默认启用熔断护栏校验）。 */
+        public ShotTakeCreateRequest(
+                String experimentGroup,
+                ShotDriveMode driveMode,
+                String jobId,
+                Long artifactId,
+                String mediaUrl,
+                String providerKey,
+                String modelName,
+                Integer generationSeconds,
+                Integer trimStartMs,
+                Integer trimEndMs,
+                String promptDraft,
+                String submittedPrompt,
+                Map<String, Object> inputSnapshot,
+                ShotDependencyRefs dependencyRefs,
+                Boolean adopt) {
+            this(experimentGroup, driveMode, jobId, artifactId, mediaUrl, providerKey, modelName,
+                    generationSeconds, trimStartMs, trimEndMs, promptDraft, submittedPrompt,
+                    inputSnapshot, dependencyRefs, adopt, false);
+        }
     }
 
     /** 更新单个候选视频的裁切点、审核状态、P0 复盘评估与采用指针。 */
