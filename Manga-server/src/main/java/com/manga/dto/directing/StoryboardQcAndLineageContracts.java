@@ -328,4 +328,15 @@ public final class StoryboardQcAndLineageContracts {
             @Size(max = 1000) String extraDirection
     ) {
     }
+
+    /** AI 自动拆场异步任务受理回执（进入统一 CreativeRun 任务管理器）。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AutoDirectTaskSubmitResponse(
+            String runId,
+            String status,
+            Long chapterId,
+            String chapterTitle,
+            String message
+    ) {
+    }
 }

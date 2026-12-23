@@ -23,6 +23,7 @@ import com.manga.agent.generation.ImageGenerationOption;
 import com.manga.agent.generation.VideoGenerationChange;
 import com.manga.agent.generation.VideoGenerationConfigService;
 import com.manga.agent.generation.VideoGenerationMode;
+import com.manga.agent.generation.VideoOutputOptions;
 import com.manga.agent.generation.VideoOutputSettings;
 import com.manga.agent.prompt.StoryboardVideoPromptCompiler;
 import com.manga.common.enums.ProjectResponseCode;
@@ -142,8 +143,9 @@ public class StoryboardDirectingDispatchService {
                 ? request.promptOverride().strip() : compiled.finalProviderPrompt();
 
         ImageGenerationOption selectedOption = resolveImageOption(userId, request.provider(), request.configId());
-        int width = request.width() != null && request.width() >= 512 ? request.width() : 1024;
-        int height = request.height() != null && request.height() >= 512 ? request.height() : 576;
+        int[] dims = resolveImageDimensions(selectedOption, project.getAspectRatio(), request.width(), request.height());
+        int width = dims[0];
+        int height = dims[1];
         ImageGenerationChange canonical = imageConfigs.canonicalize(new ImageGenerationChange(
                 shotId, selectedOption.provider(), selectedOption.configId(), selectedOption.model(),
                 effectivePrompt, width, height, null), userId);
@@ -221,11 +223,19 @@ public class StoryboardDirectingDispatchService {
                     String.join("；", refPlan.blockingErrors()), HttpStatus.BAD_REQUEST);
         }
 
-        int seconds = request.seconds() != null ? request.seconds()
-                : (shot.getGenerationDurationMs() != null && shot.getGenerationDurationMs() > 0
-                        ? Math.max(4, Math.min(15, Math.round(shot.getGenerationDurationMs() / 1000.0f)))
-                        : Math.max(4, Math.min(15, Objects.requireNonNullElse(shot.getDurationSeconds(), 5))));
-        boolean nativeAudio = Boolean.TRUE.equals(request.nativeAudio());
+        ImageGenerationOption selectedVideoOption = resolveVideoOption(userId, request.configId());
+        VideoOutputOptions videoCaps = selectedVideoOption == null ? null : selectedVideoOption.videoOutput();
+        int minSec = videoCaps != null ? videoCaps.minSeconds() : 4;
+        int maxSec = videoCaps != null ? videoCaps.maxSeconds() : 15;
+        int rawAutoSeconds = shot.getGenerationDurationMs() != null && shot.getGenerationDurationMs() > 0
+                ? Math.round(shot.getGenerationDurationMs() / 1000.0f)
+                : Objects.requireNonNullElse(shot.getDurationSeconds(), 5);
+        int seconds = request.seconds() != null
+                ? request.seconds()
+                : Math.max(minSec, Math.min(maxSec, rawAutoSeconds));
+        Boolean effectiveAudio = (videoCaps != null && !videoCaps.supportsAudio()) ? null : request.nativeAudio();
+        Integer effectiveSeed = (videoCaps != null && !videoCaps.supportsSeed()) ? null : request.seed();
+        boolean nativeAudio = Boolean.TRUE.equals(effectiveAudio);
 
         ShotPromptCompileResponse compiled = sceneService.compileShotPrompt(projectId, shotId, userId,
                 new ShotPromptCompileRequest("VIDEO", driveMode, seconds, request.configId(),
@@ -262,11 +272,14 @@ public class StoryboardDirectingDispatchService {
         String aspectRatio = StringUtils.hasText(request.aspectRatio())
                 ? request.aspectRatio().strip()
                 : (StringUtils.hasText(project.getAspectRatio()) ? project.getAspectRatio().strip() : "16:9");
-        VideoOutputSettings outputSettings = (StringUtils.hasText(request.resolution()) || request.nativeAudio() != null || request.seed() != null)
+        String defaultResolution = (videoCaps != null && videoCaps.resolutions() != null && !videoCaps.resolutions().isEmpty())
+                ? videoCaps.resolutions().get(0)
+                : "720P";
+        VideoOutputSettings outputSettings = (StringUtils.hasText(request.resolution()) || effectiveAudio != null || effectiveSeed != null)
                 ? new VideoOutputSettings(
-                        StringUtils.hasText(request.resolution()) ? request.resolution().strip() : "768P",
-                        request.nativeAudio(),
-                        request.seed(),
+                        StringUtils.hasText(request.resolution()) ? request.resolution().strip() : defaultResolution,
+                        effectiveAudio,
+                        effectiveSeed,
                         null)
                 : null;
 
@@ -430,6 +443,7 @@ public class StoryboardDirectingDispatchService {
                 .instruction(targetLabel)
                 .status(ChangeSetStatus.APPLIED)
                 .baseProjectRevision(project.getRevision())
+                .beforeJson(codec.write(shot))
                 .payloadJson(payloadJson)
                 .createdBy(actor)
                 .updatedBy(actor)
@@ -480,6 +494,77 @@ public class StoryboardDirectingDispatchService {
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ProjectResponseCode.STORYBOARD_DIRECTING_INVALID,
                         "尚未配置可用的生图模型", HttpStatus.BAD_REQUEST));
+    }
+
+    /** 查找目标视频配置对应的能力选项，未指定 configId 时取用户默认首项。 */
+    private ImageGenerationOption resolveVideoOption(long userId, Long configId) {
+        List<ImageGenerationOption> options = videoConfigs.options(userId);
+        if (configId != null) {
+            return options.stream()
+                    .filter(opt -> Objects.equals(opt.configId(), configId))
+                    .findFirst()
+                    .orElse(null);
+        }
+        return options.stream().findFirst().orElse(null);
+    }
+
+    /**
+     * 按所选生图供应商原生支持的尺寸清单与项目画幅自动选取合法宽高，避免传入供应商不支持的默认像素尺寸。
+     */
+    static int[] resolveImageDimensions(
+            ImageGenerationOption option, String projectAspectRatio, Integer requestedWidth, Integer requestedHeight) {
+        if (requestedWidth != null && requestedWidth >= 512 && requestedHeight != null && requestedHeight >= 512) {
+            return new int[]{requestedWidth, requestedHeight};
+        }
+        double targetRatio = parseAspectRatio(projectAspectRatio);
+        int bestW = 1536;
+        int bestH = 1024;
+        double bestDiff = Double.MAX_VALUE;
+        long bestArea = -1L;
+        if (option != null && option.sizes() != null) {
+            for (String token : option.sizes()) {
+                int[] parsed = parseDimensionToken(token);
+                if (parsed == null) continue;
+                double diff = Math.abs((double) parsed[0] / parsed[1] - targetRatio);
+                long area = (long) parsed[0] * parsed[1];
+                if (diff < bestDiff - 1e-6 || (Math.abs(diff - bestDiff) <= 1e-6 && area > bestArea)) {
+                    bestDiff = diff;
+                    bestArea = area;
+                    bestW = parsed[0];
+                    bestH = parsed[1];
+                }
+            }
+        }
+        return new int[]{bestW, bestH};
+    }
+
+    private static double parseAspectRatio(String raw) {
+        if (StringUtils.hasText(raw) && raw.contains(":")) {
+            String[] parts = raw.strip().split(":");
+            if (parts.length == 2) {
+                try {
+                    double w = Double.parseDouble(parts[0].strip());
+                    double h = Double.parseDouble(parts[1].strip());
+                    if (w > 0 && h > 0) return w / h;
+                } catch (NumberFormatException ignored) {
+                    // 回退默认 16:9
+                }
+            }
+        }
+        return 16.0 / 9.0;
+    }
+
+    private static int[] parseDimensionToken(String token) {
+        if (!StringUtils.hasText(token)) return null;
+        String[] parts = token.strip().toLowerCase().split("x");
+        if (parts.length != 2) return null;
+        try {
+            int w = Integer.parseInt(parts[0].strip());
+            int h = Integer.parseInt(parts[1].strip());
+            return (w >= 512 && h >= 512) ? new int[]{w, h} : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     private String resolveStoredFrameUrl(long projectId, Long frameId) {

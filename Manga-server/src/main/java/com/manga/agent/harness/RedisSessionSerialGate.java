@@ -70,12 +70,14 @@ public class RedisSessionSerialGate implements SessionSerialGate {
             }
             return new RedisSessionGateLease(stateSessionId, key, token);
         } catch (DataAccessException exception) {
-            throw unavailable(exception);
+            throw unavailable(stateSessionId, "acquire", exception);
         }
     }
 
-    /** 将 Redis 连接或脚本错误统一转换为可归类的封闭失败。 */
-    private AgentRuntimeException unavailable(DataAccessException cause) {
+    /** 将 Redis 连接或脚本错误统一转换为可归类的封闭失败，并记录脱敏后的根因便于排障。 */
+    private AgentRuntimeException unavailable(String stateSessionId, String operation, DataAccessException cause) {
+        log.warn("Agent state session gate Redis operation failed stateSessionId={} op={} causeType={} message={}",
+                stateSessionId, operation, cause.getClass().getSimpleName(), cause.getMessage());
         return new AgentRuntimeException(
                 CreativeErrorCode.STATE_STORE_UNAVAILABLE,
                 CreativeRuntimeMessages.AGENT_STATE_SESSION_GATE_UNAVAILABLE,
@@ -110,25 +112,40 @@ public class RedisSessionSerialGate implements SessionSerialGate {
             return expiresAt;
         }
 
-        /** 使用持有令牌原子续期；Redis 故障或令牌失效时中止后续执行。 */
+        /** 使用持有令牌原子续期；遇瞬时公网抖动自动重试一次，连续失败或令牌失效时封闭中止。 */
         @Override
         public void renew() {
             if (closed.get()) {
                 throw leaseLost();
             }
-            try {
-                Long renewed = redisTemplate.execute(
-                        RENEW_SCRIPT,
-                        List.of(key),
-                        token,
-                        Long.toString(sessionLease.toMillis()));
-                if (!Long.valueOf(1L).equals(renewed)) {
-                    throw leaseLost();
+            DataAccessException lastFailure = null;
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                try {
+                    Long renewed = redisTemplate.execute(
+                            RENEW_SCRIPT,
+                            List.of(key),
+                            token,
+                            Long.toString(sessionLease.toMillis()));
+                    if (!Long.valueOf(1L).equals(renewed)) {
+                        throw leaseLost();
+                    }
+                    expiresAt = Instant.now().plus(sessionLease);
+                    return;
+                } catch (DataAccessException exception) {
+                    lastFailure = exception;
+                    if (attempt == 1) {
+                        log.warn("Transient Redis error while renewing Agent session gate, retrying once stateSessionId={} cause={}",
+                                stateSessionId, exception.getClass().getSimpleName());
+                        try {
+                            Thread.sleep(250L);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw unavailable(stateSessionId, "renew", exception);
+                        }
+                    }
                 }
-                expiresAt = Instant.now().plus(sessionLease);
-            } catch (DataAccessException exception) {
-                throw unavailable(exception);
             }
+            throw unavailable(stateSessionId, "renew", lastFailure);
         }
 
         /** 幂等释放当前令牌持有的闸门；租约已自然过期时无需补偿。 */

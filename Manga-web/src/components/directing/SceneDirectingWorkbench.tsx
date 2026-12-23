@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Clapperboard, Film, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import { getCreativeRun, listProjectCreativeRuns } from '@/api/creativeRunApi'
 import { createStoryboardShot } from '@/api/projectApi'
+import { openCreativeTask } from '@/components/creativeTaskEvents'
+import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
+import { CREATIVE_OPERATION } from '@/constants/creative'
 import {
   acknowledgeSceneStale,
   attachTakeMotionRef,
@@ -91,7 +95,10 @@ import ShotMotionControlPanel from './ShotMotionControlPanel'
 interface SceneDirectingWorkbenchProps {
   accessToken: string
   projectId: number | string
+  projectAspectRatio?: string | null
   chapterId?: number | null
+  chapters?: Array<{ id: number; title: string }>
+  onSelectChapter?: (chapterId: number | null) => void
   unassignedShots?: Array<{ id: number; shotNumber: string; title: string }>
   onShotsChanged?: () => void
 }
@@ -104,7 +111,10 @@ interface SceneDirectingWorkbenchProps {
 export default function SceneDirectingWorkbench({
   accessToken,
   projectId,
+  projectAspectRatio = '16:9',
   chapterId,
+  chapters = [],
+  onSelectChapter,
   unassignedShots = [],
   onShotsChanged,
 }: SceneDirectingWorkbenchProps) {
@@ -126,6 +136,12 @@ export default function SceneDirectingWorkbench({
   const [timelines, setTimelines] = useState<TimelineView[]>([])
   const [motionRoi, setMotionRoi] = useState<SceneMotionRoiResponse | null>(null)
   const [autoDirecting, setAutoDirecting] = useState(false)
+  const [activeAutoDirectRun, setActiveAutoDirectRun] = useState<{
+    runId: string
+    status: string
+    chapterId?: number | null
+    chapterTitle?: string | null
+  } | null>(null)
   const [newSceneTitle, setNewSceneTitle] = useState('')
   const [newShotTitle, setNewShotTitle] = useState('')
   const [bindShotId, setBindShotId] = useState('')
@@ -155,6 +171,69 @@ export default function SceneDirectingWorkbench({
   useEffect(() => {
     void loadScenesAndAssets()
   }, [loadScenesAndAssets])
+
+  /** 恢复当前项目正在后台运行的 V2 AI 自动拆场任务（刷新页面后仍可无缝接回进度与自动刷新）。 */
+  const syncActiveAutoDirectRun = useCallback(async () => {
+    try {
+      const page: any = await listProjectCreativeRuns(accessToken, projectId)
+      const candidates = [
+        ...(Array.isArray(page?.items) ? page.items : []),
+        ...(page?.activeRun ? [page.activeRun] : []),
+      ]
+      const active = candidates.find(
+        (item: any) =>
+          item?.operationType === CREATIVE_OPERATION.AUTO_DIRECT_CHAPTER
+          && item?.runId
+          && item?.status
+          && !CREATIVE_TERMINAL_STATUSES.has(item.status),
+      )
+      if (active) {
+        setActiveAutoDirectRun({
+          runId: String(active.runId),
+          status: String(active.status),
+          chapterId: active.targetId != null ? Number(active.targetId) : null,
+          chapterTitle: active.targetLabel ?? null,
+        })
+      }
+    } catch {
+      // 静默忽略任务列表初始化读取异常，不阻塞工作台展示
+    }
+  }, [accessToken, projectId])
+
+  useEffect(() => {
+    void syncActiveAutoDirectRun()
+  }, [syncActiveAutoDirectRun])
+
+  // 当存在后台运行的 AI 自动拆场任务时轻量轮询终态，完成后自动刷新导演场次列表
+  useEffect(() => {
+    if (!activeAutoDirectRun?.runId) return
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      void getCreativeRun(accessToken, activeAutoDirectRun.runId)
+        .then(async (snapshot: any) => {
+          if (cancelled || !snapshot?.status) return
+          if (!CREATIVE_TERMINAL_STATUSES.has(snapshot.status)) {
+            setActiveAutoDirectRun((prev) => (prev ? { ...prev, status: snapshot.status } : prev))
+            return
+          }
+          setActiveAutoDirectRun(null)
+          if (snapshot.status === 'COMPLETED') {
+            await loadScenesAndAssets()
+            onShotsChanged?.()
+            toast.success('AI 自动拆场已完成，已刷新 V2 导演场次列表')
+          } else if (snapshot.status === 'FAILED') {
+            toast.error(snapshot.errorMessage || '模型调用或结构化落库失败', 'AI 自动拆场失败')
+          } else if (snapshot.status === 'CANCELLED') {
+            toast.info('AI 自动拆场任务已停止')
+          }
+        })
+        .catch(() => {})
+    }, 3000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [accessToken, activeAutoDirectRun?.runId, loadScenesAndAssets, onShotsChanged])
 
   const selectedScene = scenes.find((s) => s.id === selectedSceneId) ?? scenes[0] ?? null
 
@@ -649,20 +728,31 @@ export default function SceneDirectingWorkbench({
     }
   }
 
-  /** AI 自动拆场生成 V2 导演场次、跨镜对白与分镜三态规格。 */
-  const handleAutoDirectChapter = async () => {
-    if (!chapterId) {
-      toast.warning('请先在顶部选择目标章节后再执行 AI 自动拆场')
+  /** 提交 AI 自动拆场异步任务至统一任务管理器；若已有在途拆场任务则直接定位打开该任务。 */
+  const handleAutoDirectChapter = async (explicitChapterId?: number | null) => {
+    if (activeAutoDirectRun?.runId) {
+      openCreativeTask(activeAutoDirectRun.runId, projectId)
+      return
+    }
+    const targetChapterId = explicitChapterId ?? chapterId ?? chapters[0]?.id ?? null
+    if (!targetChapterId) {
+      toast.warning('当前项目尚未导入剧本章节，请先在「剧本」阶段导入章节或手动新建导演场次')
       return
     }
     setAutoDirecting(true)
     try {
-      const created = await autoDirectChapter(accessToken, projectId, { chapterId })
-      await refreshAll(created[0]?.id)
-      if (created[0]?.id) setSelectedSceneId(created[0].id)
-      toast.success(`AI 已自动拆场并落库 ${created.length} 个导演场次`)
+      const receipt = await autoDirectChapter(accessToken, projectId, { chapterId: targetChapterId })
+      setActiveAutoDirectRun({
+        runId: receipt.runId,
+        status: receipt.status,
+        chapterId: receipt.chapterId,
+        chapterTitle: receipt.chapterTitle,
+      })
+      openCreativeTask(receipt.runId, projectId)
+      toast.success(receipt.message || '已提交 AI 自动拆场任务，可在任务管理器查看实时进度')
     } catch (err) {
-      toast.error(getErrorMessage(err), 'AI 自动拆场失败')
+      await syncActiveAutoDirectRun()
+      toast.error(getErrorMessage(err), '提交 AI 自动拆场失败')
     } finally {
       setAutoDirecting(false)
     }
@@ -673,6 +763,8 @@ export default function SceneDirectingWorkbench({
     frameRole: ShotFrameRole
     provider?: string | null
     configId?: number | null
+    width?: number | null
+    height?: number | null
     adoptImmediately?: boolean
   }) => {
     if (!selectedShot) return
@@ -699,6 +791,8 @@ export default function SceneDirectingWorkbench({
     driveMode: ShotDriveMode
     configId?: number | null
     seconds: number
+    resolution?: string | null
+    aspectRatio?: string | null
     nativeAudio: boolean
     adoptImmediately?: boolean
     bypassBudgetGuard?: boolean
@@ -904,30 +998,50 @@ export default function SceneDirectingWorkbench({
           </Button>
         </div>
 
+        {chapters.length > 0 && (
+          <div className="space-y-1.5">
+            <select
+              value={chapterId != null ? String(chapterId) : ''}
+              onChange={(e) => onSelectChapter?.(e.target.value ? Number(e.target.value) : null)}
+              className="h-8 w-full rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+            >
+              <option value="">全部章节（共 {chapters.length} 章）</option>
+              {chapters.map((c) => (
+                <option key={c.id} value={String(c.id)}>{c.title}</option>
+              ))}
+            </select>
+            <Button
+              variant={activeAutoDirectRun ? 'default' : 'secondary'}
+              size="sm"
+              className="w-full"
+              disabled={autoDirecting || (!activeAutoDirectRun && saving)}
+              onClick={() => { void handleAutoDirectChapter() }}
+            >
+              {autoDirecting || activeAutoDirectRun ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} className="text-amber-300" />}
+              <span>
+                {autoDirecting
+                  ? '正在提交拆场任务…'
+                  : activeAutoDirectRun
+                    ? 'AI 后台拆场中 · 查看任务'
+                    : chapterId != null
+                      ? 'AI 自动拆当前章 (V2)'
+                      : `AI 自动拆首章 (${chapters[0].title})`}
+              </span>
+            </Button>
+          </div>
+        )}
+
         <div className="flex gap-1">
           <Input
-            placeholder="新建场次标题…"
+            placeholder="手动新建场次标题…"
             value={newSceneTitle}
             onChange={(e) => setNewSceneTitle(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') void handleCreateScene() }}
           />
-          <Button size="icon" disabled={saving || !newSceneTitle.trim()} onClick={() => { void handleCreateScene() }}>
+          <Button size="icon" disabled={saving || !newSceneTitle.trim()} onClick={() => { void handleCreateScene() }} title="手动创建场次">
             <Plus size={14} />
           </Button>
         </div>
-
-        {chapterId != null && (
-          <Button
-            variant="secondary"
-            size="sm"
-            className="w-full"
-            disabled={autoDirecting || saving}
-            onClick={() => { void handleAutoDirectChapter() }}
-          >
-            {autoDirecting ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} className="text-amber-300" />}
-            <span>{autoDirecting ? 'AI 正在自动拆场…' : 'AI 一键自动拆场 (V2)'}</span>
-          </Button>
-        )}
 
         {loading ? (
           <div className="flex items-center justify-center py-8 text-xs text-zinc-500">
@@ -1110,6 +1224,7 @@ export default function SceneDirectingWorkbench({
               <>
                 <ShotFramesAndTakesPanel
                   shot={selectedShot}
+                  projectAspectRatio={projectAspectRatio}
                   hasPreviousShot={hasPreviousShot}
                   compiledPrompt={compiledPrompt}
                   budgetGuard={budgetGuard}
@@ -1160,12 +1275,30 @@ export default function SceneDirectingWorkbench({
             />
           </>
         ) : (
-          <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/[0.1] bg-[#111113] p-8 text-center text-xs text-zinc-500">
-            <Clapperboard size={24} className="text-zinc-600" />
-            <p className="text-zinc-300">Manga 2.0 工业化漫剧导演工作台（P0–P5 全链路闭环）</p>
-            <p className="max-w-md text-zinc-500">
-              先在左侧新建或由 AI 自动拆出导演场次，完成 S2.5 预演、一键出帧与视频派发、P3 质量门禁校准、P4 固定音色与 FFmpeg 多轨导出及 P5 3D 白模动作控制。
+          <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/[0.1] bg-[#111113] p-8 text-center text-xs text-zinc-500">
+            <Clapperboard size={26} className="text-amber-300/80" />
+            <p className="text-sm font-medium text-zinc-200">Manga 2.0 工业化漫剧导演工作台（P0–P5 全链路闭环）</p>
+            <p className="max-w-md text-zinc-400">
+              方式 1（推荐）：直接由 AI 读取剧本章节原文与资产清单，自动拆出导演场次、跨镜对白与三态分镜；方式 2：在左侧输入框手动填写场次标题后点「+」创建。
             </p>
+            {chapters.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button
+                  size="sm"
+                  disabled={autoDirecting || (!activeAutoDirectRun && saving)}
+                  onClick={() => { void handleAutoDirectChapter() }}
+                >
+                  {autoDirecting || activeAutoDirectRun ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                  <span>
+                    {autoDirecting
+                      ? '正在提交拆场任务…'
+                      : activeAutoDirectRun
+                        ? 'AI 后台拆场中 · 查看任务进度'
+                        : `AI 一键自动拆场（${(chapters.find((c) => c.id === chapterId) ?? chapters[0]).title}）`}
+                  </span>
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -229,6 +229,19 @@ public class RunAdmissionService {
             assets.admitGeneration(projectId, command.target().resourceId(), command.userId(),
                     ProjectAssetService.resolveAssetPromptLanguage(command.instruction()));
         }
+        if (command.operationType() == CreativeOperationType.AUTO_DIRECT_CHAPTER) {
+            if (command.target().resourceType() != CreativeResourceType.CHAPTER
+                    || !command.permissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES)) {
+                throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
+            }
+            revisions.lock(projectId, command.userId());
+            revisions.chapter(projectId, command.target().resourceId());
+            var latest = runRepository.findLatestManualForTarget(command.userId(), projectId,
+                    command.target().resourceId(), command.operationType(), null);
+            if (latest.filter(run -> !run.getStatus().isTerminal()).isPresent()) {
+                throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
+            }
+        }
         AgentStepConfiguration agentStep = null;
         if (sandbox != null) {
             agentStep = new AgentStepConfiguration(sandbox, identifierGenerator.nextStateSessionId());
@@ -289,6 +302,7 @@ public class RunAdmissionService {
                     case GENERATE_SHOT_VIDEO -> CreativeStepType.VIDEO_PROPOSAL;
                     case GENERATE_ASSET_IMAGE -> CreativeStepType.ASSET_IMAGE_PROPOSAL;
                     case GENERATE_SHOT_IMAGE -> CreativeStepType.SHOT_IMAGE_PROPOSAL;
+                    case AUTO_DIRECT_CHAPTER -> CreativeStepType.AUTO_DIRECT_CHAPTER;
                     default -> CreativeStepType.ROOT_WORKFLOW;
                 } : CreativeStepType.AGENT_INVOCATION)
                 .status(CreativeStepStatus.READY)

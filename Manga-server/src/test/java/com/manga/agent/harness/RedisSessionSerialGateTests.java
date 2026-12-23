@@ -8,12 +8,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -80,5 +82,20 @@ class RedisSessionSerialGateTests {
         assertThatThrownBy(() -> gate.acquire(STATE_SESSION_ID))
                 .isInstanceOfSatisfying(AgentRuntimeException.class, exception ->
                         assertThat(exception.errorCode()).isEqualTo(CreativeErrorCode.STATE_STORE_UNAVAILABLE));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecoverFromSingleTransientRedisErrorDuringRenew() {
+        when(valueOperations.setIfAbsent(eq(GATE_KEY), any(String.class), eq(SESSION_LEASE)))
+                .thenReturn(true);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any()))
+                .thenThrow(new RedisConnectionFailureException("transient blip"))
+                .thenReturn(1L);
+
+        SessionGateLease lease = gate.acquire(STATE_SESSION_ID);
+        lease.renew();
+
+        assertThat(lease.expiresAt()).isAfter(java.time.Instant.now());
     }
 }

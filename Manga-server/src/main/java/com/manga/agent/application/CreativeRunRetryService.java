@@ -129,9 +129,10 @@ public class CreativeRunRetryService {
                     shotImage);
         }
 
-        if (original.getOperationType() == CreativeOperationType.GENERATE_SHOT_VIDEO) {
-            String videoPayload = firstNonBlank(stepInput == null ? null : stepInput.instruction(), acceptedInstruction);
-            if (!StringUtils.hasText(videoPayload)) {
+        if (original.getOperationType() == CreativeOperationType.GENERATE_SHOT_VIDEO
+                || original.getOperationType() == CreativeOperationType.AUTO_DIRECT_CHAPTER) {
+            String structuredPayload = firstNonBlank(stepInput == null ? null : stepInput.instruction(), acceptedInstruction);
+            if (!StringUtils.hasText(structuredPayload)) {
                 throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
             }
             return StartCreativeRunCommand.manual(
@@ -139,11 +140,11 @@ public class CreativeRunRetryService {
                     requestId,
                     null,
                     original.getProjectId(),
-                    CreativeOperationType.GENERATE_SHOT_VIDEO,
+                    original.getOperationType(),
                     target,
                     original.getPermissionPolicy(),
-                    videoPayload,
-                    null);
+                    structuredPayload,
+                    null).withParentAndLabel(original.getParentRunId(), original.getTargetLabel());
         }
 
         String instruction = firstNonBlank(
@@ -227,6 +228,7 @@ public class CreativeRunRetryService {
             case EXTRACT_CHAPTER_ASSETS -> "重新识别当前章节资产并登记。";
             case GENERATE_ASSET_IMAGE -> "生成资产图片";
             case GENERATE_CHAPTER_STORYBOARD -> "重新为当前章节生成分镜并自动保存。";
+            case AUTO_DIRECT_CHAPTER -> "重新为当前章节执行 AI 自动拆场 (V2)。";
             case PARSE_SCRIPT -> "解析项目剧本";
             case GENERATE_SCRIPT_CHAPTER -> "生成项目章节";
             case GENERATE_SHOT_IMAGE -> "生成镜头图片";

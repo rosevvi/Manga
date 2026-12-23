@@ -573,11 +573,25 @@ export interface VlmCalibrationReportResponse {
   dimensions: VlmDimensionCalibration[]
 }
 
+export interface VideoOutputOptionSpec {
+  resolutions: string[]
+  minSeconds: number
+  maxSeconds: number
+  maxReferenceImages: number
+  supportsSeed: boolean
+  supportsAudio: boolean
+  promptExpansionModes?: string[]
+}
+
 export interface GenerationOptionItem {
   provider: string
   configId?: number | null
-  label: string
+  name?: string | null
+  label?: string | null
   model?: string | null
+  sizes?: string[]
+  supportsReferences?: boolean
+  videoOutput?: VideoOutputOptionSpec | null
   defaultSelected?: boolean
   supportsFirstFrame?: boolean
   supportsLastFrame?: boolean
@@ -593,6 +607,14 @@ export interface GenerationOptionItem {
 export interface GenerationOptionsBundleResponse {
   imageOptions: GenerationOptionItem[]
   videoOptions: GenerationOptionItem[]
+}
+
+export interface AutoDirectTaskSubmitResponse {
+  runId: string
+  status: string
+  chapterId: number
+  chapterTitle?: string | null
+  message?: string | null
 }
 
 export interface DialogueTtsSynthesizeResponse {

@@ -37,6 +37,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -127,8 +128,37 @@ public class StoryboardAutoDirectingService {
     private final ChangeSetCodec codec;
     private final ObjectMapper objectMapper;
 
+    /** 拆场执行前短事务加载的不可变上下文快照，避免调用大模型期间长期持有数据库事务与行锁。 */
+    public record AutoDirectingContext(
+            long projectId,
+            long userId,
+            ProjectScriptChapter chapter,
+            List<ProjectAsset> assets,
+            ResolvedAiProviderConfig config,
+            String extraDirection
+    ) {
+    }
+
+    /**
+     * 在短事务内校验项目/章节归属与文本模型配置，并加载拆场所需的章节正文与项目资产目录。
+     *
+     * @param projectId 项目主键
+     * @param userId 当前用户主键
+     * @param request 自动拆场请求
+     * @return 供非事务阶段调用大模型的不可变上下文快照
+     */
+    @Transactional
+    public AutoDirectingContext prepareContext(long projectId, long userId, AutoDirectChapterRequest request) {
+        revisionService.lock(projectId, userId);
+        ProjectScriptChapter chapter = revisionService.chapter(projectId, request.chapterId());
+        List<ProjectAsset> assets = assetRepository.findProject(projectId);
+        ResolvedAiProviderConfig config = resolveTextConfig(userId, request.configId());
+        return new AutoDirectingContext(projectId, userId, chapter, List.copyOf(assets), config, request.extraDirection());
+    }
+
     /**
      * 调用用户配置的文本模型读取指定章节正文与资产目录，自动拆场并原子落库为 V2 导演场次、独立对白与三态分镜。
+     * 注意：不在本方法上持有外层长事务，避免模型推理期间长时间占用数据库连接与项目行锁。
      *
      * @param projectId 项目主键
      * @param userId 当前用户主键
@@ -136,16 +166,11 @@ public class StoryboardAutoDirectingService {
      * @param request 自动拆场请求
      * @return 新创建并装配好的导演场次完整视图列表
      */
-    @Transactional
     public List<SceneView> autoDirectChapter(
             long projectId, long userId, String actor, AutoDirectChapterRequest request) {
-        revisionService.lock(projectId, userId);
-        ProjectScriptChapter chapter = revisionService.chapter(projectId, request.chapterId());
-        List<ProjectAsset> assets = assetRepository.findProject(projectId);
-        ResolvedAiProviderConfig config = resolveTextConfig(userId, request.configId());
-
-        String rawJson = invokeDirectorModel(config, chapter, assets, request.extraDirection());
-        return persistStructuredDirectingJson(projectId, chapter.getId(), userId, actor, rawJson, assets);
+        AutoDirectingContext context = prepareContext(projectId, userId, request);
+        String rawJson = invokeDirectorModel(context, null);
+        return persistStructuredDirectingJson(projectId, context.chapter().getId(), userId, actor, rawJson, context.assets());
     }
 
     /**
@@ -319,12 +344,20 @@ public class StoryboardAutoDirectingService {
         return result;
     }
 
-    /** 调用用户已配置的 OpenAI 兼容聊天端点生成结构化 V2 导演拆场方案。 */
-    private String invokeDirectorModel(
-            ResolvedAiProviderConfig config,
-            ProjectScriptChapter chapter,
-            List<ProjectAsset> assets,
-            String extraDirection) {
+    /**
+     * 在事务外调用用户已配置的 OpenAI 兼容聊天端点生成结构化 V2 导演拆场 JSON。
+     * 当传入 {@code cancelSignal}（如任务管理器触发停止或租约丢失）时，立即中断在途模型 HTTP 请求。
+     *
+     * @param context 预加载的拆场上下文快照
+     * @param cancelSignal 可选取消/失租中断信号
+     * @return 模型返回的结构化拆场 JSON 原文
+     */
+    public String invokeDirectorModel(AutoDirectingContext context, Mono<Void> cancelSignal) {
+        ResolvedAiProviderConfig config = context.config();
+        ProjectScriptChapter chapter = context.chapter();
+        List<ProjectAsset> assets = context.assets();
+        String extraDirection = context.extraDirection();
+
         StringBuilder userPrompt = new StringBuilder();
         userPrompt.append("章节标题：").append(chapter.getTitle()).append("\n\n");
         if (!assets.isEmpty()) {
@@ -345,7 +378,9 @@ public class StoryboardAutoDirectingService {
         userPrompt.append("章节正文：\n").append(content.length() > 12000 ? content.substring(0, 12000) : content);
 
         String endpointBase = normalizeChatBaseUrl(config.baseUrl());
-        Duration timeout = config.callTimeout() == null ? Duration.ofSeconds(90) : config.callTimeout().duration();
+        Duration rawTimeout = config.callTimeout() == null ? Duration.ofMinutes(10) : config.callTimeout().duration();
+        Duration timeout = (rawTimeout == null || rawTimeout.isZero() || rawTimeout.isNegative())
+                ? Duration.ofMinutes(15) : rawTimeout;
         ExternalProxySettings proxy = config.proxyHost() != null && config.proxyPort() != null
                 ? new AiProviderProxySettings(config.proxyType(), config.proxyHost(), config.proxyPort(),
                 config.proxyUsername(), config.proxyPassword()).toExternalProxySettings()
@@ -359,8 +394,10 @@ public class StoryboardAutoDirectingService {
                 Map.of("role", "user", "content", userPrompt.toString())));
 
         WebClient client = httpClientFactory.createBoundedWebClient(endpointBase, proxy, timeout, MAX_RESPONSE_BYTES);
+        log.info("Invoking director LLM for V2 auto-direct projectId={} chapterId={} model={} timeoutSec={}",
+                context.projectId(), chapter.getId(), config.defaultModel(), timeout.toSeconds());
         try {
-            String resp = client.post()
+            Mono<String> responseMono = client.post()
                     .uri("/chat/completions")
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
@@ -371,10 +408,15 @@ public class StoryboardAutoDirectingService {
                     })
                     .bodyValue(body)
                     .retrieve()
-                    .bodyToMono(String.class)
-                    .block(timeout);
+                    .bodyToMono(String.class);
+            if (cancelSignal != null) {
+                responseMono = Mono.firstWithSignal(responseMono, cancelSignal.then(Mono.never()));
+            }
+            String resp = responseMono.block(timeout);
             JsonNode tree = objectMapper.readTree(resp);
             return tree.path("choices").path(0).path("message").path("content").asText("");
+        } catch (com.manga.agent.harness.AgentRuntimeException runtimeException) {
+            throw runtimeException;
         } catch (Exception exception) {
             throw new BusinessException(ProjectResponseCode.STORYBOARD_DIRECTING_INVALID,
                     "AI 自动拆场模型调用失败：" + exception.getMessage(), HttpStatus.BAD_GATEWAY);

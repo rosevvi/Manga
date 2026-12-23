@@ -1,5 +1,13 @@
 package com.manga.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manga.agent.application.CreativeRunStartResult;
+import com.manga.agent.application.CreativeRuntime;
+import com.manga.agent.application.StartCreativeRunCommand;
+import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.domain.CreativeOperationType;
+import com.manga.agent.domain.CreativeResourceReference;
+import com.manga.agent.domain.CreativeResourceType;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.enums.QcTargetType;
 import com.manga.common.security.SecurityUtils;
@@ -22,6 +30,7 @@ import com.manga.dto.directing.StoryboardQcAndLineageContracts.AcknowledgeStaleR
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AnimaticReviewSaveRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AssetDirectingMetaUpdateRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AutoDirectChapterRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AutoDirectTaskSubmitResponse;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.DirectingAssetOption;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.DispatchFrameGenerationRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.DispatchTakeGenerationRequest;
@@ -46,6 +55,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -57,6 +67,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Manga 2.0（P0–P3）导演场次、跨镜对白、首尾帧多版本与末帧接续、版本血缘影响、
@@ -73,6 +84,8 @@ public class StoryboardSceneController {
     private final StoryboardQcService qcService;
     private final StoryboardDirectingDispatchService dispatchService;
     private final StoryboardAutoDirectingService autoDirectingService;
+    private final CreativeRuntime creativeRuntime;
+    private final ObjectMapper objectMapper;
 
     /** 查询项目（及可选章节）下的全部导演场次完整工作台视图。 */
     @GetMapping("/storyboard-scenes")
@@ -359,15 +372,41 @@ public class StoryboardSceneController {
         return ApiResponse.success(dispatchService.listGenerationOptions(SecurityUtils.requireCurrentUserId()));
     }
 
-    /** AI 一键自动拆场并结构化落库 V2 导演场次、跨镜对白与分镜三态规格。 */
+    /** 提交 AI 自动拆场异步任务（进入统一 CreativeRun 任务管理器，支持实时查看进度与停止/重试）。 */
     @PostMapping("/storyboard-scenes/auto-direct")
-    @Operation(summary = "AI 自动拆场生成 V2 导演场次与分镜")
-    public ApiResponse<List<SceneView>> autoDirectChapter(
+    @Operation(summary = "提交 AI 自动拆场异步任务（V2）")
+    public ApiResponse<AutoDirectTaskSubmitResponse> autoDirectChapter(
             @PathVariable @Positive long projectId,
             @Valid @RequestBody AutoDirectChapterRequest request) {
         long userId = SecurityUtils.requireCurrentUserId();
-        String actor = SecurityUtils.requireCurrentUsername();
-        return ApiResponse.success(autoDirectingService.autoDirectChapter(projectId, userId, actor, request));
+        var context = autoDirectingService.prepareContext(projectId, userId, request);
+        String chapterTitle = StringUtils.hasText(context.chapter().getTitle())
+                ? context.chapter().getTitle().strip()
+                : "章节 #" + context.chapter().getId();
+        String payloadJson = serializeAutoDirectRequest(request);
+        StartCreativeRunCommand command = StartCreativeRunCommand.manual(
+                userId,
+                "v2-autodirect-" + UUID.randomUUID(),
+                projectId,
+                CreativeOperationType.AUTO_DIRECT_CHAPTER,
+                new CreativeResourceReference(CreativeResourceType.CHAPTER, request.chapterId()),
+                AgentPermissionPolicy.PROPOSE_CHANGES,
+                payloadJson).withParentAndLabel(null, chapterTitle);
+        CreativeRunStartResult started = creativeRuntime.start(command);
+        return ApiResponse.success(new AutoDirectTaskSubmitResponse(
+                started.runId(),
+                started.status().name(),
+                request.chapterId(),
+                chapterTitle,
+                "已提交《" + chapterTitle + "》AI 自动拆场任务，可在任务管理器查看实时进度"));
+    }
+
+    private String serializeAutoDirectRequest(AutoDirectChapterRequest request) {
+        try {
+            return objectMapper.writeValueAsString(request);
+        } catch (Exception exception) {
+            return "{\"chapterId\":" + request.chapterId() + "}";
+        }
     }
 
     /** 在 V2 工作台一键派发真实首帧/尾帧异步生图作业，并自动挂载新关键帧版本。 */

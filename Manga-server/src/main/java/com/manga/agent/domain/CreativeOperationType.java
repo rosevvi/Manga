@@ -16,6 +16,8 @@ public enum CreativeOperationType {
 
     /** 为指定剧本章节生成分镜方案。 */
     GENERATE_CHAPTER_STORYBOARD,
+    /** 为指定剧本章节执行 V2 AI 自动拆场（生成导演场次、跨镜对白与三态分镜）。 */
+    AUTO_DIRECT_CHAPTER,
     /** 为项目生成待审批的新章节提案。 */
     GENERATE_SCRIPT_CHAPTER,
     /** 为单个镜头提交待审批图片生成提案。 */

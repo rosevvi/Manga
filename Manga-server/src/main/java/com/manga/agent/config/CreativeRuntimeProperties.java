@@ -30,6 +30,8 @@ public record CreativeRuntimeProperties(
 ) {
     /** 按是否使用文本调用选择 Run 的执行期限。 */
     public Duration executionTimeout(CreativeOperationType operation) {
-        return AgentOperationBinding.find(operation).isPresent() ? agentRunTimeout : runTimeout;
+        return operation == CreativeOperationType.AUTO_DIRECT_CHAPTER
+                || AgentOperationBinding.find(operation).isPresent()
+                ? agentRunTimeout : runTimeout;
     }
 }

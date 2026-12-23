@@ -109,6 +109,7 @@ public record StartCreativeRunCommand(
         boolean autoScopeAllowed = triggerSource == CreativeRunTriggerSource.CONVERSATION
                 || operationType.isMediaGeneration()
                 || operationType == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD
+                || operationType == CreativeOperationType.AUTO_DIRECT_CHAPTER
                 || operationType == CreativeOperationType.GENERATE_SCRIPT_CHAPTER;
         if (Objects.nonNull(shotImage) && (triggerSource != CreativeRunTriggerSource.MANUAL
                 || operationType != CreativeOperationType.GENERATE_SHOT_IMAGE)) {
@@ -143,6 +144,7 @@ public record StartCreativeRunCommand(
         boolean allowPropose = permissionPolicy != null && permissionPolicy.allows(AgentPermissionPolicy.PROPOSE_CHANGES);
         boolean autoTask = allowPropose && (operationType.isMediaGeneration()
                 || operationType == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD
+                || operationType == CreativeOperationType.AUTO_DIRECT_CHAPTER
                 || operationType == CreativeOperationType.GENERATE_SCRIPT_CHAPTER
                 || shotImage != null);
         return new StartCreativeRunCommand(userId, requestId, CreativeRunTriggerSource.MANUAL,

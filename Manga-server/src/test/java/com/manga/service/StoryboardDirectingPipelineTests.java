@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.agent.generation.GenerationProviderKey;
+import com.manga.agent.generation.ImageGenerationOption;
 import com.manga.agent.generation.VideoGenerationConfigService;
 import com.manga.agent.generation.VideoOutputOptions;
 import com.manga.agent.prompt.StoryboardVideoPromptCompiler;
@@ -907,6 +909,35 @@ class StoryboardDirectingPipelineTests {
         buf[offset + 1] = (byte) ((value >>> 8) & 0xFF);
         buf[offset + 2] = (byte) ((value >>> 16) & 0xFF);
         buf[offset + 3] = (byte) ((value >>> 24) & 0xFF);
+    }
+
+    @Test
+    void resolveImageDimensionsMatchesProviderNativeSizes() {
+        ImageGenerationOption apiMart = new ImageGenerationOption(
+                GenerationProviderKey.APIMART, 1L, "APIMart", "gemini-image",
+                List.of("1024x1024", "1536x1024", "1024x1536", "1920x1080", "1080x1920", "1440x1080", "1080x1440"), true);
+        assertThat(StoryboardDirectingDispatchService.resolveImageDimensions(apiMart, "16:9", null, null))
+                .containsExactly(1920, 1080);
+        assertThat(StoryboardDirectingDispatchService.resolveImageDimensions(apiMart, "9:16", null, null))
+                .containsExactly(1080, 1920);
+        assertThat(StoryboardDirectingDispatchService.resolveImageDimensions(apiMart, "1:1", null, null))
+                .containsExactly(1024, 1024);
+
+        ImageGenerationOption agnes = new ImageGenerationOption(
+                GenerationProviderKey.AGNES, 2L, "Agnes", "agnes-img",
+                List.of("1024x1024", "1248x832", "832x1248"), true);
+        assertThat(StoryboardDirectingDispatchService.resolveImageDimensions(agnes, "16:9", null, null))
+                .containsExactly(1248, 832);
+        assertThat(StoryboardDirectingDispatchService.resolveImageDimensions(agnes, "9:16", null, null))
+                .containsExactly(832, 1248);
+
+        ImageGenerationOption openai = new ImageGenerationOption(
+                GenerationProviderKey.OPENAI, 3L, "OpenAI", "gpt-image-1",
+                List.of("1024x1024", "1536x1024", "1024x1536"), true);
+        assertThat(StoryboardDirectingDispatchService.resolveImageDimensions(openai, "16:9", null, null))
+                .containsExactly(1536, 1024);
+        assertThat(StoryboardDirectingDispatchService.resolveImageDimensions(openai, "16:9", 1024, 1024))
+                .containsExactly(1024, 1024);
     }
 
     private static DataSource createMigratedH2DataSource() throws Exception {

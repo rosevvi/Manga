@@ -254,6 +254,8 @@ export default function CreativeRunDetails({
           ? '生成资产图片'
           : run.operationType === CREATIVE_OPERATION.GENERATE_CHAPTER_STORYBOARD
             ? '重新为当前章节生成分镜并自动保存。'
+            : run.operationType === CREATIVE_OPERATION.AUTO_DIRECT_CHAPTER
+              ? JSON.stringify({ chapterId: Number(run.targetId) })
             : proposal?.kind === CHANGE_SET_KIND.VIDEO_GENERATION
               ? JSON.stringify(proposal.proposed)
               : proposal?.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed.shotId != null

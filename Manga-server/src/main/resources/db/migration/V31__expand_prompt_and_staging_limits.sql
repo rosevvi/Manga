@@ -1,6 +1,5 @@
 ALTER TABLE manga_asset_visual
-    MODIFY COLUMN prompt TEXT NULL COMMENT '图片正向提示词';
-ALTER TABLE manga_asset_visual
+    MODIFY COLUMN prompt TEXT NULL COMMENT '图片正向提示词',
     MODIFY COLUMN prompt_zh TEXT NULL COMMENT '图片正向提示词中文译文（用于页面双语查看与编辑，切换中文时可直接发送）';
 
 ALTER TABLE manga_storyboard_shot

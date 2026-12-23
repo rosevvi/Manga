@@ -36,6 +36,7 @@ import { cn } from '@/lib/utils'
 
 interface ShotFramesAndTakesPanelProps {
   shot: ShotDirectingView
+  projectAspectRatio?: string | null
   hasPreviousShot: boolean
   compiledPrompt: ShotPromptCompileResponse | null
   budgetGuard: ShotBudgetGuardResponse | null
@@ -46,6 +47,8 @@ interface ShotFramesAndTakesPanelProps {
     frameRole: ShotFrameRole
     provider?: string | null
     configId?: number | null
+    width?: number | null
+    height?: number | null
     adoptImmediately?: boolean
   }) => Promise<void>
   onDispatchTake: (payload: {
@@ -53,6 +56,8 @@ interface ShotFramesAndTakesPanelProps {
     driveMode: ShotDriveMode
     configId?: number | null
     seconds: number
+    resolution?: string | null
+    aspectRatio?: string | null
     nativeAudio: boolean
     adoptImmediately?: boolean
     bypassBudgetGuard?: boolean
@@ -100,12 +105,51 @@ const LIPSYNC_LABEL: Record<LipSyncStatus, { text: string; variant: 'secondary' 
   FAILED: { text: '口型失败', variant: 'destructive' },
 }
 
+const VIDEO_ASPECT_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const
+
+/** 将像素尺寸格式化为带画幅标签的可读选项，便于用户在页面直观挑选。 */
+function formatImageSizeLabel(size: string): string {
+  const [wStr, hStr] = size.toLowerCase().split('x')
+  const w = Number(wStr)
+  const h = Number(hStr)
+  if (!w || !h) return size
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
+  const d = gcd(w, h)
+  return `${w}×${h} (${w / d}:${h / d})`
+}
+
+/** 按项目画幅从所选生图模型原生尺寸中挑选最匹配的默认尺寸。 */
+function pickBestImageSize(sizes: string[] | undefined, projectAspectRatio?: string | null): string {
+  if (!sizes || sizes.length === 0) return ''
+  let targetRatio = 16 / 9
+  if (projectAspectRatio && projectAspectRatio.includes(':')) {
+    const [rw, rh] = projectAspectRatio.split(':').map(Number)
+    if (rw > 0 && rh > 0) targetRatio = rw / rh
+  }
+  let best = sizes[0]
+  let bestDiff = Number.POSITIVE_INFINITY
+  let bestArea = -1
+  for (const token of sizes) {
+    const [w, h] = token.toLowerCase().split('x').map(Number)
+    if (!w || !h) continue
+    const diff = Math.abs(w / h - targetRatio)
+    const area = w * h
+    if (diff < bestDiff - 1e-6 || (Math.abs(diff - bestDiff) <= 1e-6 && area > bestArea)) {
+      bestDiff = diff
+      bestArea = area
+      best = token
+    }
+  }
+  return best
+}
+
 /**
  * 分镜首尾关键帧多版本 + 候选视频 Take 池（集成一键真实异步生图/生视频派发、
- * 独立裁切点、熔断护栏、P4 按需口型同步门禁以及 P0 复盘评估）。
+ * 页面尺寸/分辨率/画幅自选、独立裁切点、熔断护栏、P4 按需口型同步门禁以及 P0 复盘评估）。
  */
 export default function ShotFramesAndTakesPanel({
   shot,
+  projectAspectRatio = '16:9',
   hasPreviousShot,
   compiledPrompt,
   budgetGuard,
@@ -123,7 +167,10 @@ export default function ShotFramesAndTakesPanel({
 }: ShotFramesAndTakesPanelProps) {
   const [dispatchFrameRole, setDispatchFrameRole] = useState<ShotFrameRole>('FIRST')
   const [selectedImageOptKey, setSelectedImageOptKey] = useState('')
+  const [selectedImageSize, setSelectedImageSize] = useState('')
   const [selectedVideoConfigId, setSelectedVideoConfigId] = useState('')
+  const [selectedVideoResolution, setSelectedVideoResolution] = useState('')
+  const [selectedVideoAspectRatio, setSelectedVideoAspectRatio] = useState(projectAspectRatio || '16:9')
   const [dispatchSeconds, setDispatchSeconds] = useState(Math.max(4, Math.round((shot.generationDurationMs ?? 4000) / 1000)))
   const [dispatchNativeAudio, setDispatchNativeAudio] = useState(false)
 
@@ -193,7 +240,38 @@ export default function ShotFramesAndTakesPanel({
 
   const firstFrames = shot.frames.filter((f) => f.frameRole === 'FIRST')
   const lastFrames = shot.frames.filter((f) => f.frameRole === 'LAST')
+  const activeImageOption = imageOptions.find((o) => `${o.provider}:${o.configId ?? ''}` === selectedImageOptKey) ?? imageOptions[0] ?? null
+  const activeImageSizes = activeImageOption?.sizes ?? []
   const activeVideoOption = videoOptions.find((o) => String(o.configId ?? '') === selectedVideoConfigId) ?? videoOptions[0] ?? null
+  const activeVideoResolutions = activeVideoOption?.videoOutput?.resolutions ?? activeVideoOption?.resolutions ?? []
+
+  useEffect(() => {
+    if (activeImageSizes.length === 0) {
+      setSelectedImageSize('')
+      return
+    }
+    setSelectedImageSize((prev) => (prev && activeImageSizes.includes(prev) ? prev : pickBestImageSize(activeImageSizes, projectAspectRatio)))
+  }, [selectedImageOptKey, activeImageSizes.join(','), projectAspectRatio])
+
+  useEffect(() => {
+    if (activeVideoResolutions.length === 0) {
+      setSelectedVideoResolution('')
+      return
+    }
+    setSelectedVideoResolution((prev) => (prev && activeVideoResolutions.includes(prev) ? prev : activeVideoResolutions[0]))
+  }, [selectedVideoConfigId, activeVideoResolutions.join(',')])
+
+  useEffect(() => {
+    if (projectAspectRatio) {
+      setSelectedVideoAspectRatio(projectAspectRatio)
+    }
+  }, [projectAspectRatio])
+
+  useEffect(() => {
+    const minSec = activeVideoOption?.videoOutput?.minSeconds ?? 4
+    const maxSec = activeVideoOption?.videoOutput?.maxSeconds ?? 15
+    setDispatchSeconds((prev) => Math.max(minSec, Math.min(maxSec, prev)))
+  }, [activeVideoOption?.videoOutput?.minSeconds, activeVideoOption?.videoOutput?.maxSeconds])
 
   /** 渲染单个首帧或尾帧版本卡片，将生成状态、审核结论与依赖过期清晰分离。 */
   const renderFrameCard = (frame: ShotFrameView) => (
@@ -300,7 +378,7 @@ export default function ShotFramesAndTakesPanel({
             <Sparkles size={12} />
             <span>一键派发真实生图作业（自动挂载角色/场景参考图与冻结依赖快照）</span>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[88px_1fr_auto]">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[88px_1fr_148px_auto]">
             <select
               value={dispatchFrameRole}
               onChange={(e) => setDispatchFrameRole(e.target.value as ShotFrameRole)}
@@ -312,14 +390,27 @@ export default function ShotFramesAndTakesPanel({
             <select
               value={selectedImageOptKey}
               onChange={(e) => setSelectedImageOptKey(e.target.value)}
-              className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+              className="h-8 min-w-0 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
             >
               {imageOptions.length === 0 ? (
                 <option value="">请先在 AI 设置配置生图模型…</option>
               ) : imageOptions.map((opt) => (
                 <option key={`${opt.provider}:${opt.configId ?? ''}`} value={`${opt.provider}:${opt.configId ?? ''}`}>
-                  {opt.label}{opt.model ? ` (${opt.model})` : ''}
+                  {opt.name || opt.label || opt.provider}{opt.model ? ` (${opt.model})` : ''}
                 </option>
+              ))}
+            </select>
+            <select
+              value={selectedImageSize}
+              onChange={(e) => setSelectedImageSize(e.target.value)}
+              disabled={activeImageSizes.length === 0}
+              title="选择所选生图模型原生支持的分辨率与画幅"
+              className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+            >
+              {activeImageSizes.length === 0 ? (
+                <option value="">自动匹配尺寸</option>
+              ) : activeImageSizes.map((size) => (
+                <option key={size} value={size}>{formatImageSizeLabel(size)}</option>
               ))}
             </select>
             <Button
@@ -327,10 +418,15 @@ export default function ShotFramesAndTakesPanel({
               disabled={saving || imageOptions.length === 0}
               onClick={() => {
                 const [provider, cfgStr] = selectedImageOptKey.split(':')
+                const [wStr, hStr] = selectedImageSize.toLowerCase().split('x')
+                const width = Number(wStr) >= 512 ? Number(wStr) : null
+                const height = Number(hStr) >= 512 ? Number(hStr) : null
                 void onDispatchFrame({
                   frameRole: dispatchFrameRole,
                   provider: provider || null,
                   configId: cfgStr ? Number(cfgStr) : null,
+                  width,
+                  height,
                   adoptImmediately: false,
                 })
               }}
@@ -426,63 +522,103 @@ export default function ShotFramesAndTakesPanel({
             </span>
             {activeVideoOption && (
               <span className="flex flex-wrap gap-1 text-[10px] text-zinc-300">
-                {activeVideoOption.supportsLastFrame && <Badge variant="secondary" className="text-[9px]">支持尾帧</Badge>}
-                {activeVideoOption.supportsNativeAudio && <Badge variant="secondary" className="text-[9px]">原生音频</Badge>}
+                {activeVideoOption.videoOutput?.resolutions?.[0] && (
+                  <Badge variant="secondary" className="text-[9px]">
+                    {activeVideoOption.videoOutput.resolutions[0]} · {activeVideoOption.videoOutput.minSeconds}-{activeVideoOption.videoOutput.maxSeconds}s
+                  </Badge>
+                )}
+                {(activeVideoOption.supportsLastFrame || activeVideoOption.videoOutput) && <Badge variant="secondary" className="text-[9px]">支持首尾帧</Badge>}
+                {(activeVideoOption.videoOutput?.supportsAudio ?? activeVideoOption.supportsNativeAudio) && <Badge variant="secondary" className="text-[9px]">原生音频</Badge>}
                 {activeVideoOption.supportsMotionControl && <Badge variant="secondary" className="text-[9px]">动作参考</Badge>}
               </span>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[1.5fr_76px_72px_auto_auto]">
-            <select
-              value={selectedVideoConfigId}
-              onChange={(e) => setSelectedVideoConfigId(e.target.value)}
-              className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
-            >
-              {videoOptions.length === 0 ? (
-                <option value="">请先在 AI 设置配置视频模型…</option>
-              ) : videoOptions.map((opt) => (
-                <option key={String(opt.configId ?? opt.label)} value={String(opt.configId ?? '')}>
-                  {opt.label}{opt.model ? ` (${opt.model})` : ''}
-                </option>
-              ))}
-            </select>
-            <Input
-              placeholder="实验组"
-              value={newTakeGroup}
-              onChange={(e) => setNewTakeGroup(e.target.value)}
-              className="h-8 text-xs"
-            />
-            <Input
-              type="number"
-              min={4}
-              max={15}
-              value={dispatchSeconds}
-              onChange={(e) => setDispatchSeconds(Number(e.target.value) || 4)}
-              className="h-8 text-xs"
-            />
-            <label className="inline-flex items-center gap-1 px-1 text-[11px] text-zinc-300">
-              <input type="checkbox" checked={dispatchNativeAudio} onChange={(e) => setDispatchNativeAudio(e.target.checked)} />
-              <span>原生音</span>
-            </label>
-            <Button
-              size="sm"
-              disabled={saving || videoOptions.length === 0 || (Boolean(budgetGuard?.circuitTripped) && !bypassCircuit)}
-              onClick={async () => {
-                await onDispatchTake({
-                  experimentGroup: newTakeGroup.trim() || 'PROD',
-                  driveMode: shot.driveMode,
-                  configId: selectedVideoConfigId ? Number(selectedVideoConfigId) : null,
-                  seconds: dispatchSeconds,
-                  nativeAudio: dispatchNativeAudio,
-                  adoptImmediately: false,
-                  bypassBudgetGuard: bypassCircuit,
-                })
-                setBypassCircuit(false)
-              }}
-            >
-              <Rocket size={12} />
-              <span>一键出片</span>
-            </Button>
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[1.5fr_92px_84px]">
+              <select
+                value={selectedVideoConfigId}
+                onChange={(e) => setSelectedVideoConfigId(e.target.value)}
+                className="h-8 min-w-0 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+              >
+                {videoOptions.length === 0 ? (
+                  <option value="">请先在 AI 设置配置视频模型…</option>
+                ) : videoOptions.map((opt) => (
+                  <option key={String(opt.configId ?? opt.name ?? opt.label)} value={String(opt.configId ?? '')}>
+                    {opt.name || opt.label || opt.provider}{opt.model ? ` (${opt.model})` : ''}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedVideoResolution}
+                onChange={(e) => setSelectedVideoResolution(e.target.value)}
+                disabled={activeVideoResolutions.length === 0}
+                title="选择所选视频模型支持的清晰度/分辨率"
+                className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+              >
+                {activeVideoResolutions.length === 0 ? (
+                  <option value="">默认清晰度</option>
+                ) : activeVideoResolutions.map((res) => (
+                  <option key={res} value={res}>{res}</option>
+                ))}
+              </select>
+              <select
+                value={selectedVideoAspectRatio}
+                onChange={(e) => setSelectedVideoAspectRatio(e.target.value)}
+                title="选择输出视频画幅比例"
+                className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+              >
+                {VIDEO_ASPECT_RATIOS.map((ratio) => (
+                  <option key={ratio} value={ratio}>{ratio}</option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[1fr_76px_auto_auto]">
+              <Input
+                placeholder="实验组 (PROD/A-E)"
+                value={newTakeGroup}
+                onChange={(e) => setNewTakeGroup(e.target.value)}
+                className="h-8 text-xs"
+              />
+              <Input
+                type="number"
+                min={activeVideoOption?.videoOutput?.minSeconds ?? 4}
+                max={activeVideoOption?.videoOutput?.maxSeconds ?? 15}
+                value={dispatchSeconds}
+                onChange={(e) => setDispatchSeconds(Number(e.target.value) || (activeVideoOption?.videoOutput?.minSeconds ?? 4))}
+                title="视频时长（秒）"
+                className="h-8 text-xs"
+              />
+              <label className="inline-flex items-center gap-1 px-1 text-[11px] text-zinc-300">
+                <input
+                  type="checkbox"
+                  disabled={activeVideoOption?.videoOutput != null && !activeVideoOption.videoOutput.supportsAudio}
+                  checked={activeVideoOption?.videoOutput?.supportsAudio === false ? false : dispatchNativeAudio}
+                  onChange={(e) => setDispatchNativeAudio(e.target.checked)}
+                />
+                <span>原生音</span>
+              </label>
+              <Button
+                size="sm"
+                disabled={saving || videoOptions.length === 0 || (Boolean(budgetGuard?.circuitTripped) && !bypassCircuit)}
+                onClick={async () => {
+                  await onDispatchTake({
+                    experimentGroup: newTakeGroup.trim() || 'PROD',
+                    driveMode: shot.driveMode,
+                    configId: selectedVideoConfigId ? Number(selectedVideoConfigId) : null,
+                    seconds: dispatchSeconds,
+                    resolution: selectedVideoResolution || null,
+                    aspectRatio: selectedVideoAspectRatio || null,
+                    nativeAudio: activeVideoOption?.videoOutput?.supportsAudio === false ? false : dispatchNativeAudio,
+                    adoptImmediately: false,
+                    bypassBudgetGuard: bypassCircuit,
+                  })
+                  setBypassCircuit(false)
+                }}
+              >
+                <Rocket size={12} />
+                <span>一键出片</span>
+              </Button>
+            </div>
           </div>
         </div>
 

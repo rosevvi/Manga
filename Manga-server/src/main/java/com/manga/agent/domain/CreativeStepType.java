@@ -19,7 +19,9 @@ public enum CreativeStepType {
     /** 从项目资产图片项读取设置并创建提案。 */
     ASSET_IMAGE_PROPOSAL,
     /** 使用页面冻结的镜头生图参数创建提案。 */
-    SHOT_IMAGE_PROPOSAL;
+    SHOT_IMAGE_PROPOSAL,
+    /** 异步调用导演模型拆场并在事务围栏内原子落库 V2 场次、对白与三态分镜。 */
+    AUTO_DIRECT_CHAPTER;
 
     /** 标识审批或作业完成时可直接恢复的服务端媒体步骤。 */
     public boolean usesManualMediaProposal() {

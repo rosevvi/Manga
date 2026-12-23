@@ -15,6 +15,7 @@ import io.agentscope.core.state.VersionedState;
 import io.agentscope.core.util.JsonCodec;
 import io.agentscope.core.util.JsonUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
@@ -32,6 +33,7 @@ import java.util.Set;
  * 将 AgentScope 组件状态持久化到 Manga 数据库，并提供乐观版本围栏。
  */
 @Component
+@Slf4j
 @RequiredArgsConstructor
 public class MangaAgentStateStore implements AgentStateStore {
 
@@ -333,8 +335,11 @@ public class MangaAgentStateStore implements AgentStateStore {
         return new ConcurrentSessionModificationException(userId, sessionId, key, expectedVersion);
     }
 
-    /** 将持久层故障转换为封闭失败，禁止 Harness 使用空状态继续执行。 */
+    /** 将持久层故障转换为封闭失败，禁止 Harness 使用空状态继续执行，同时记录数据库异常摘要便于定位。 */
     private AgentRuntimeException unavailable(Throwable cause) {
+        log.warn("Agent state store database operation failed causeType={} message={}",
+                cause == null ? "null" : cause.getClass().getSimpleName(),
+                cause == null ? null : cause.getMessage());
         return new AgentRuntimeException(
                 CreativeErrorCode.STATE_STORE_UNAVAILABLE,
                 CreativeRuntimeMessages.AGENT_STATE_SESSION_GATE_UNAVAILABLE,

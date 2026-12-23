@@ -16,10 +16,15 @@ spring:
       port: ${MANGA_REDIS_PORT:6379}
       password: ${MANGA_REDIS_PASSWORD:}
       database: ${MANGA_REDIS_DATABASE:0}
-      connect-timeout: 5s
-      timeout: 3s
+      connect-timeout: 10s
+      timeout: 10s
 
 manga:
+  creative:
+    agent:
+      harness:
+        # 本地直连远程 Redis 时放宽会话闸门租约，降低长推理期间公网抖动误杀概率。
+        session-lease: ${MANGA_CREATIVE_AGENT_SESSION_LEASE:60s}
   storage:
     aliyun-oss:
       # 本地开发默认写入磁盘，可通过 MANGA_OSS_ENABLED 显式启用 OSS。

@@ -1,6 +1,7 @@
 import { authorizedRequest } from './authorizedApi'
 import type {
   AnimaticReviewRecord,
+  AutoDirectTaskSubmitResponse,
   DialogueTtsSynthesizeResponse,
   DialogueView,
   DirectingAssetOption,
@@ -53,7 +54,7 @@ export function listStoryboardScenes(
   chapterId?: number | string | null,
 ): Promise<SceneView[]> {
   const query = chapterId != null ? `?chapterId=${encodeURIComponent(String(chapterId))}` : ''
-  return authorizedRequest<SceneView[]>(accessToken, `/api/v1/projects/${projectId}/storyboard-scenes${query}`)
+  return authorizedRequest<SceneView[]>(accessToken, `/projects/${projectId}/storyboard-scenes${query}`)
 }
 
 /** 查询单个导演场次详情。 */
@@ -62,7 +63,7 @@ export function getStoryboardScene(
   projectId: number | string,
   sceneId: number | string,
 ): Promise<SceneView> {
-  return authorizedRequest<SceneView>(accessToken, `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}`)
+  return authorizedRequest<SceneView>(accessToken, `/projects/${projectId}/storyboard-scenes/${sceneId}`)
 }
 
 export interface SceneUpsertPayload {
@@ -87,7 +88,7 @@ export function createStoryboardScene(
   projectId: number | string,
   payload: SceneUpsertPayload,
 ): Promise<SceneView> {
-  return authorizedRequest<SceneView>(accessToken, `/api/v1/projects/${projectId}/storyboard-scenes`, {
+  return authorizedRequest<SceneView>(accessToken, `/projects/${projectId}/storyboard-scenes`, {
     method: 'POST',
     body: JSON.stringify(payload),
   })
@@ -100,7 +101,7 @@ export function updateStoryboardScene(
   sceneId: number | string,
   payload: SceneUpsertPayload,
 ): Promise<SceneView> {
-  return authorizedRequest<SceneView>(accessToken, `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}`, {
+  return authorizedRequest<SceneView>(accessToken, `/projects/${projectId}/storyboard-scenes/${sceneId}`, {
     method: 'PUT',
     body: JSON.stringify(payload),
   })
@@ -118,7 +119,7 @@ export function saveSceneAnimaticReview(
 ): Promise<SceneView> {
   return authorizedRequest<SceneView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/animatic-review`,
+    `/projects/${projectId}/storyboard-scenes/${sceneId}/animatic-review`,
     {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -134,7 +135,7 @@ export function getSceneLineageReport(
 ): Promise<SceneLineageReportResponse> {
   return authorizedRequest<SceneLineageReportResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/lineage`,
+    `/projects/${projectId}/storyboard-scenes/${sceneId}/lineage`,
   )
 }
 
@@ -147,7 +148,7 @@ export function acknowledgeSceneStale(
 ): Promise<SceneLineageReportResponse> {
   return authorizedRequest<SceneLineageReportResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/lineage/acknowledge`,
+    `/projects/${projectId}/storyboard-scenes/${sceneId}/lineage/acknowledge`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -161,7 +162,7 @@ export function deleteStoryboardScene(
   projectId: number | string,
   sceneId: number | string,
 ): Promise<void> {
-  return authorizedRequest<void>(accessToken, `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}`, {
+  return authorizedRequest<void>(accessToken, `/projects/${projectId}/storyboard-scenes/${sceneId}`, {
     method: 'DELETE',
   })
 }
@@ -189,7 +190,7 @@ export function saveSceneDialogues(
 ): Promise<DialogueView[]> {
   return authorizedRequest<DialogueView[]>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/dialogues`,
+    `/projects/${projectId}/storyboard-scenes/${sceneId}/dialogues`,
     {
       method: 'PUT',
       body: JSON.stringify({ dialogues }),
@@ -204,7 +205,7 @@ export function listDirectingAssets(
 ): Promise<DirectingAssetOption[]> {
   return authorizedRequest<DirectingAssetOption[]>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-directing/assets`,
+    `/projects/${projectId}/storyboard-directing/assets`,
   )
 }
 
@@ -217,7 +218,7 @@ export function updateAssetDirectingMeta(
 ): Promise<DirectingAssetOption> {
   return authorizedRequest<DirectingAssetOption>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-directing/assets/${assetId}`,
+    `/projects/${projectId}/storyboard-directing/assets/${assetId}`,
     {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -254,7 +255,7 @@ export function updateShotDirecting(
 ): Promise<ShotDirectingView> {
   return authorizedRequest<ShotDirectingView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/directing`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/directing`,
     {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -271,7 +272,7 @@ export function compileShotPrompt(
 ): Promise<ShotPromptCompileResponse> {
   return authorizedRequest<ShotPromptCompileResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/compile-prompt`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/compile-prompt`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -288,7 +289,7 @@ export function getShotReferencePlan(
 ): Promise<ShotReferencePlanResponse> {
   return authorizedRequest<ShotReferencePlanResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/reference-plan?target=${encodeURIComponent(target)}`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/reference-plan?target=${encodeURIComponent(target)}`,
   )
 }
 
@@ -312,7 +313,7 @@ export function createShotFrame(
 ): Promise<ShotFrameView> {
   return authorizedRequest<ShotFrameView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/frames`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/frames`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -329,7 +330,7 @@ export function carryOverPreviousShotFrame(
 ): Promise<FrameCarryOverResponse> {
   return authorizedRequest<FrameCarryOverResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/frames/carry-over`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/frames/carry-over`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -352,7 +353,7 @@ export function reviewShotFrame(
 ): Promise<ShotFrameView> {
   return authorizedRequest<ShotFrameView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/frames/${frameId}/review`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/frames/${frameId}/review`,
     {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -387,7 +388,7 @@ export function createShotTake(
 ): Promise<ShotTakeView> {
   return authorizedRequest<ShotTakeView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/takes`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/takes`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -413,7 +414,7 @@ export function updateShotTake(
 ): Promise<ShotTakeView> {
   return authorizedRequest<ShotTakeView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/takes/${takeId}`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/takes/${takeId}`,
     {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -429,7 +430,7 @@ export function getSceneExperimentSummary(
 ): Promise<SceneExperimentSummaryResponse> {
   return authorizedRequest<SceneExperimentSummaryResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/experiment-summary`,
+    `/projects/${projectId}/storyboard-scenes/${sceneId}/experiment-summary`,
   )
 }
 
@@ -443,7 +444,7 @@ export function getShotSamplingPlan(
   const query = takeId != null ? `?takeId=${encodeURIComponent(String(takeId))}` : ''
   return authorizedRequest<FrameSamplingPlanResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/sampling-plan${query}`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/qc/sampling-plan${query}`,
   )
 }
 
@@ -455,7 +456,7 @@ export function getShotBudgetGuard(
 ): Promise<ShotBudgetGuardResponse> {
   return authorizedRequest<ShotBudgetGuardResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/budget-guard`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/qc/budget-guard`,
   )
 }
 
@@ -473,7 +474,7 @@ export function listShotQcReviews(
   const suffix = params.toString() ? `?${params.toString()}` : ''
   return authorizedRequest<QcReviewView[]>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/reviews${suffix}`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/qc/reviews${suffix}`,
   )
 }
 
@@ -497,7 +498,7 @@ export function submitHumanQcReview(
 ): Promise<QcReviewView> {
   return authorizedRequest<QcReviewView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/human-reviews`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/qc/human-reviews`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -519,7 +520,7 @@ export function runVlmQcReview(
 ): Promise<QcReviewView> {
   return authorizedRequest<QcReviewView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/qc/vlm-reviews`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/qc/vlm-reviews`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -536,7 +537,7 @@ export function getVlmCalibrationReport(
   const query = sceneId != null ? `?sceneId=${encodeURIComponent(String(sceneId))}` : ''
   return authorizedRequest<VlmCalibrationReportResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-qc/calibration${query}`,
+    `/projects/${projectId}/storyboard-qc/calibration${query}`,
   )
 }
 
@@ -547,19 +548,19 @@ export function listDirectingGenerationOptions(
 ): Promise<GenerationOptionsBundleResponse> {
   return authorizedRequest<GenerationOptionsBundleResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-directing/generation-options`,
+    `/projects/${projectId}/storyboard-directing/generation-options`,
   )
 }
 
-/** AI 一键自动拆场并落库 V2 导演场次、跨镜对白与分镜三态规格。 */
+/** 提交 AI 自动拆场异步任务（进入统一任务管理器，支持查看实时进度、停止与重试）。 */
 export function autoDirectChapter(
   accessToken: string,
   projectId: number | string,
   payload: { chapterId: number; configId?: number | null; extraDirection?: string | null },
-): Promise<SceneView[]> {
-  return authorizedRequest<SceneView[]>(
+): Promise<AutoDirectTaskSubmitResponse> {
+  return authorizedRequest<AutoDirectTaskSubmitResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-scenes/auto-direct`,
+    `/projects/${projectId}/storyboard-scenes/auto-direct`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -586,7 +587,7 @@ export function dispatchShotFrame(
 ): Promise<ShotFrameView> {
   return authorizedRequest<ShotFrameView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/frames/dispatch`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/frames/dispatch`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -619,7 +620,7 @@ export function dispatchShotTake(
 ): Promise<ShotTakeView> {
   return authorizedRequest<ShotTakeView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/takes/dispatch`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/takes/dispatch`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -636,7 +637,7 @@ export function updateCharacterVoiceProfile(
 ): Promise<DirectingAssetOption> {
   return authorizedRequest<DirectingAssetOption>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-directing/assets/${assetId}/voice-profile`,
+    `/projects/${projectId}/storyboard-directing/assets/${assetId}/voice-profile`,
     {
       method: 'PUT',
       body: JSON.stringify({ voiceProfile }),
@@ -661,7 +662,7 @@ export function synthesizeDialogueTts(
 ): Promise<DialogueTtsSynthesizeResponse> {
   return authorizedRequest<DialogueTtsSynthesizeResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-dialogues/${dialogueId}/tts`,
+    `/projects/${projectId}/storyboard-dialogues/${dialogueId}/tts`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -678,7 +679,7 @@ export function backCalculateSceneShotDurations(
 ): Promise<SceneDurationBackCalcResponse> {
   return authorizedRequest<SceneDurationBackCalcResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/back-calculate-durations?apply=${apply}`,
+    `/projects/${projectId}/storyboard-scenes/${sceneId}/back-calculate-durations?apply=${apply}`,
     { method: 'POST' },
   )
 }
@@ -693,7 +694,7 @@ export function evaluateShotLipSyncEligibility(
   const query = dialogueId != null ? `?dialogueId=${encodeURIComponent(String(dialogueId))}` : ''
   return authorizedRequest<TakeLipSyncEligibility>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/lipsync-eligibility${query}`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/lipsync-eligibility${query}`,
   )
 }
 
@@ -712,7 +713,7 @@ export function processTakeLipSync(
 ): Promise<TakeLipSyncResponse> {
   return authorizedRequest<TakeLipSyncResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/takes/${takeId}/lipsync`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/takes/${takeId}/lipsync`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -729,7 +730,7 @@ export function listTimelines(
   const query = sceneId != null ? `?sceneId=${encodeURIComponent(String(sceneId))}` : ''
   return authorizedRequest<TimelineView[]>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-timelines${query}`,
+    `/projects/${projectId}/storyboard-timelines${query}`,
   )
 }
 
@@ -749,7 +750,7 @@ export function buildTimelineFromScene(
 ): Promise<TimelineView> {
   return authorizedRequest<TimelineView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-timelines/build-from-scene`,
+    `/projects/${projectId}/storyboard-timelines/build-from-scene`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -794,7 +795,7 @@ export function saveTimeline(
 ): Promise<TimelineView> {
   return authorizedRequest<TimelineView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-timelines/${timelineId}`,
+    `/projects/${projectId}/storyboard-timelines/${timelineId}`,
     {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -811,7 +812,7 @@ export function exportTimeline(
 ): Promise<TimelineView> {
   return authorizedRequest<TimelineView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-timelines/${timelineId}/export`,
+    `/projects/${projectId}/storyboard-timelines/${timelineId}/export`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -827,7 +828,7 @@ export function deleteTimeline(
 ): Promise<void> {
   return authorizedRequest<void>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-timelines/${timelineId}`,
+    `/projects/${projectId}/storyboard-timelines/${timelineId}`,
     { method: 'DELETE' },
   )
 }
@@ -846,7 +847,7 @@ export function attachTakeMotionRef(
 ): Promise<ShotTakeView> {
   return authorizedRequest<ShotTakeView>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/takes/${takeId}/motion-ref`,
+    `/projects/${projectId}/storyboard-shots/${shotId}/takes/${takeId}/motion-ref`,
     {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -862,6 +863,6 @@ export function getSceneMotionRoi(
 ): Promise<SceneMotionRoiResponse> {
   return authorizedRequest<SceneMotionRoiResponse>(
     accessToken,
-    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/motion-roi`,
+    `/projects/${projectId}/storyboard-scenes/${sceneId}/motion-roi`,
   )
 }

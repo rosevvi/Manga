@@ -16,6 +16,8 @@ public enum CreativeWorkflowType {
 
     /** 针对指定章节生成分镜的工作流。 */
     CHAPTER_STORYBOARD,
+    /** 针对指定章节执行 V2 AI 自动拆场的工作流。 */
+    CHAPTER_AUTO_DIRECT,
     /** 生成章节提案并等待人工批准。 */
     SCRIPT_CHAPTER,
     /** 图片提案、生成审批、外部作业与产物转存。 */
@@ -40,6 +42,7 @@ public enum CreativeWorkflowType {
             case EXTRACT_CHAPTER_ASSETS -> CHAPTER_ASSETS;
             case PARSE_SCRIPT -> SCRIPT_PARSE;
             case GENERATE_CHAPTER_STORYBOARD -> CHAPTER_STORYBOARD;
+            case AUTO_DIRECT_CHAPTER -> CHAPTER_AUTO_DIRECT;
             case GENERATE_SCRIPT_CHAPTER -> SCRIPT_CHAPTER;
             case GENERATE_SHOT_IMAGE -> SHOT_IMAGE;
             case GENERATE_SHOT_VIDEO -> SHOT_VIDEO;

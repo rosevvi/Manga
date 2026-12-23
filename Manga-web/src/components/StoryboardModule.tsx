@@ -951,7 +951,15 @@ export default function StoryboardModule({
         <SceneDirectingWorkbench
           accessToken={accessToken}
           projectId={projectId}
+          projectAspectRatio={project?.aspectRatio ?? '16:9'}
           chapterId={chapterId}
+          chapters={chapters.map((c) => ({ id: Number(c.id), title: String(c.title || `第 ${c.sortOrder ?? ''} 章`) }))}
+          onSelectChapter={(nextChapterId) => {
+            setSelection((prev) => ({
+              ...prev,
+              chapter: nextChapterId != null ? String(nextChapterId) : ALL,
+            }))
+          }}
           unassignedShots={shots
             .filter((s) => !s.sceneId)
             .map((s) => ({ id: s.id, shotNumber: s.shotNumber || '', title: s.title || '未命名镜头' }))}
