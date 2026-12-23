@@ -237,7 +237,7 @@ class ProjectOverviewServiceTests {
 
         assertThat(overview.workflowStage()).isEqualTo(ProjectWorkflowStage.STORYBOARD);
         assertThat(overview.artStyle()).isNotNull();
-        assertThat(overview.artStyle().name()).isEqualTo("国漫");
+        assertThat(overview.artStyle().name()).isEqualTo("国漫2D厚涂");
         assertThat(overview.artStyle().custom()).isFalse();
         assertThat(overview.artStyle().referenceImageUrl()).contains("anime_cn");
 

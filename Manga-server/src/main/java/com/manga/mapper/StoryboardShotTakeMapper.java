@@ -1,6 +1,8 @@
 package com.manga.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.manga.common.enums.LipSyncStatus;
+import com.manga.common.enums.ShotDriveMode;
 import com.manga.common.enums.ShotMediaReviewStatus;
 import com.manga.entity.StoryboardShotTake;
 import org.apache.ibatis.annotations.Param;
@@ -115,5 +117,43 @@ public interface StoryboardShotTakeMapper extends BaseMapper<StoryboardShotTake>
     int clearStaleByIds(
             @Param("projectId") long projectId,
             @Param("takeIds") List<Long> takeIds,
+            @Param("actor") String actor);
+
+    /**
+     * 更新候选视频按需口型同步结果（含自动跳过原因或新生成的口型视频产物）。
+     *
+     * @param projectId 项目主键
+     * @param takeId 候选视频主键
+     * @param lipsyncArtifactId 口型同步产物主键（可为空）
+     * @param lipsyncMediaUrl 口型同步视频地址（可为空）
+     * @param lipsyncStatus 口型状态
+     * @param actor 操作者标识
+     * @return 受影响行数
+     */
+    int updateLipSync(
+            @Param("projectId") long projectId,
+            @Param("takeId") long takeId,
+            @Param("lipsyncArtifactId") Long lipsyncArtifactId,
+            @Param("lipsyncMediaUrl") String lipsyncMediaUrl,
+            @Param("lipsyncStatus") LipSyncStatus lipsyncStatus,
+            @Param("actor") String actor);
+
+    /**
+     * 挂载 P5 动作/运镜参考视频、姿态关键帧或 3D 白模预演元数据，并可选更新驱动模式。
+     *
+     * @param projectId 项目主键
+     * @param takeId 候选视频主键
+     * @param driveMode 可选更新的驱动模式（为空保持原值）
+     * @param motionRefUrl 动作参考视频或白模导出地址
+     * @param motionRefMetaJson 结构化动作/白模元数据 JSON
+     * @param actor 操作者标识
+     * @return 受影响行数
+     */
+    int updateMotionRef(
+            @Param("projectId") long projectId,
+            @Param("takeId") long takeId,
+            @Param("driveMode") ShotDriveMode driveMode,
+            @Param("motionRefUrl") String motionRefUrl,
+            @Param("motionRefMetaJson") String motionRefMetaJson,
             @Param("actor") String actor);
 }

@@ -2,6 +2,7 @@ package com.manga.agent.generation;
 
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.exception.BusinessException;
+import com.manga.dto.VideoCapabilityOverride;
 import com.manga.integration.ai.MiniMaxEndpoint;
 
 import java.util.List;
@@ -105,6 +106,22 @@ public record VideoOutputOptions(
                 ApiMartConstants.DEFAULT_VIDEO_MAX_SECONDS,
                 ApiMartConstants.DEFAULT_VIDEO_MAX_REFERENCE_IMAGES,
                 true, true, List.of());
+    }
+
+    /** 将用户显式声明的自定义视频能力覆盖叠加在内置能力之上，避免未知模型被前缀规则误拦。 */
+    public VideoOutputOptions withOverride(VideoCapabilityOverride override) {
+        if (override == null) {
+            return this;
+        }
+        List<String> nextRes = override.resolutions() != null && !override.resolutions().isEmpty()
+                ? override.resolutions() : resolutions;
+        int nextMin = override.minSeconds() != null && override.minSeconds() > 0 ? override.minSeconds() : minSeconds;
+        int nextMax = override.maxSeconds() != null && override.maxSeconds() >= nextMin ? override.maxSeconds() : maxSeconds;
+        int nextMaxImages = override.maxReferenceImages() != null && override.maxReferenceImages() >= 0
+                ? override.maxReferenceImages() : maxReferenceImages;
+        boolean nextSeed = override.supportsSeed() != null ? override.supportsSeed() : supportsSeed;
+        boolean nextAudio = override.supportsAudio() != null ? override.supportsAudio() : supportsAudio;
+        return new VideoOutputOptions(nextRes, nextMin, nextMax, nextMaxImages, nextSeed, nextAudio, promptExpansionModes);
     }
 
     void validate(VideoGenerationChange change) {

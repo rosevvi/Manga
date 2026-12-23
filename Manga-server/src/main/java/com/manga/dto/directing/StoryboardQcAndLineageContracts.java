@@ -1,11 +1,15 @@
 package com.manga.dto.directing;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.manga.agent.generation.GenerationProviderKey;
+import com.manga.agent.generation.ImageGenerationOption;
 import com.manga.common.enums.QcDimension;
 import com.manga.common.enums.QcReviewerType;
 import com.manga.common.enums.QcRollbackStage;
 import com.manga.common.enums.QcTargetType;
 import com.manga.common.enums.QcVerdict;
+import com.manga.common.enums.ShotDriveMode;
+import com.manga.common.enums.ShotFrameRole;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotFrameView;
 import com.manga.dto.directing.StoryboardDirectingModels.AnimaticReviewRecord;
 import com.manga.dto.directing.StoryboardDirectingModels.QcBudgetPolicy;
@@ -15,6 +19,7 @@ import com.manga.dto.directing.StoryboardDirectingModels.ReferenceAnchorItem;
 import com.manga.dto.directing.StoryboardDirectingModels.SampledFramePoint;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotDependencyRefs;
 import com.manga.dto.directing.StoryboardDirectingModels.SpatialSlot;
+import com.manga.dto.directing.StoryboardDirectingModels.VoiceProfile;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -106,7 +111,7 @@ public final class StoryboardQcAndLineageContracts {
     ) {
     }
 
-    /** 导演工作台使用的项目资产摘要（含角色多态衣橱视觉与场景可站位槽位）。 */
+    /** 导演工作台使用的项目资产摘要（含角色多态衣橱视觉、固定音色档案与场景可站位槽位）。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record DirectingAssetOption(
             Long assetId,
@@ -115,8 +120,20 @@ public final class StoryboardQcAndLineageContracts {
             String overview,
             Long primaryVisualId,
             List<SpatialSlot> spatialSlots,
-            List<DirectingVisualOption> visuals
+            List<DirectingVisualOption> visuals,
+            VoiceProfile voiceProfile
     ) {
+        /** 兼容七参构造（未绑定固定音色档案）。 */
+        public DirectingAssetOption(
+                Long assetId,
+                String assetKind,
+                String displayName,
+                String overview,
+                Long primaryVisualId,
+                List<SpatialSlot> spatialSlots,
+                List<DirectingVisualOption> visuals) {
+            this(assetId, assetKind, displayName, overview, primaryVisualId, spatialSlots, visuals, null);
+        }
     }
 
     /** 更新资产多态衣橱标签或场景可站位槽位请求。 */
@@ -258,6 +275,57 @@ public final class StoryboardQcAndLineageContracts {
             Double overallFalseNegativeRate,
             QcBudgetPolicy policy,
             List<VlmDimensionCalibration> dimensions
+    ) {
+    }
+
+    /** V2 工作台一键派发可用的生图与生视频模型配置选项汇总。 */
+    public record GenerationOptionsBundleResponse(
+            List<ImageGenerationOption> imageOptions,
+            List<ImageGenerationOption> videoOptions
+    ) {
+    }
+
+    /** V2 工作台一键派发真实首帧/尾帧异步生图作业请求。 */
+    public record DispatchFrameGenerationRequest(
+            @NotNull ShotFrameRole frameRole,
+            GenerationProviderKey provider,
+            @Positive Long configId,
+            @Min(512) Integer width,
+            @Min(512) Integer height,
+            @Size(max = 6000) String promptOverride,
+            Boolean chinese,
+            Boolean adoptImmediately,
+            Boolean ignoreBlockingWarnings
+    ) {
+    }
+
+    /** V2 工作台一键派发真实候选视频异步生成作业请求。 */
+    public record DispatchTakeGenerationRequest(
+            @Size(max = 32) String experimentGroup,
+            ShotDriveMode driveMode,
+            @Positive Long configId,
+            @Min(4) Integer seconds,
+            @Size(max = 16) String aspectRatio,
+            @Size(max = 24) String resolution,
+            Boolean nativeAudio,
+            Integer seed,
+            @Min(0) Integer trimStartMs,
+            @Min(100) Integer trimEndMs,
+            @Size(max = 6000) String promptOverride,
+            Boolean chinese,
+            Boolean adoptImmediately,
+            Boolean bypassBudgetGuard,
+            Boolean ignoreBlockingWarnings
+    ) {
+    }
+
+    /** AI 自动拆场生成 V2 导演场次、跨镜对白与分镜三态规格请求。 */
+    public record AutoDirectChapterRequest(
+            @NotNull @Positive Long chapterId,
+            /** 可选指定文本模型配置主键，为空时取用户默认文本配置。 */
+            @Positive Long configId,
+            /** 可选导演补充要求（如偏重第三视角对峙、禁止虚空符文等）。 */
+            @Size(max = 1000) String extraDirection
     ) {
     }
 }

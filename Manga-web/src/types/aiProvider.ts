@@ -13,6 +13,19 @@ export type AiWebSearchMode =
   | 'OPENAI_WEB_SEARCH_OPTIONS'
   | 'ENABLE_SEARCH_FLAG'
 
+/** 用户显式声明的自定义视频模型能力覆盖（优先级高于模型名前缀推断，与后端 VideoCapabilityOverride 1:1 对齐）。 */
+export interface VideoCapabilityOverride {
+  resolutions?: string[] | null
+  minSeconds?: number | null
+  maxSeconds?: number | null
+  maxReferenceImages?: number | null
+  supportsSeed?: boolean | null
+  supportsAudio?: boolean | null
+  supportsLastFrame?: boolean | null
+  supportsMotionRef?: boolean | null
+  preferredLanguage?: string | null
+}
+
 export interface AiProviderOption {
   value: string
   providerType?: string
@@ -52,6 +65,7 @@ export interface AiProviderConfig {
   enabled: boolean
   defaultConfig: boolean
   remark?: string | null
+  capabilityOverride?: VideoCapabilityOverride | null
 }
 
 export interface AiProviderConfigPayload {
@@ -72,6 +86,7 @@ export interface AiProviderConfigPayload {
   enabled: boolean
   defaultConfig: boolean
   remark: string
+  capabilityOverride?: VideoCapabilityOverride | null
 }
 
 export interface AiProviderDraftTestPayload {

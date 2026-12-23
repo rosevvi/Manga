@@ -63,8 +63,34 @@ public record AiProviderConfigUpdateRequest(
         Boolean defaultConfig,
         /** 配置备注。 */
         @Size(max = AI_REMARK_MAX_LENGTH, message = AI_REMARK_TOO_LONG)
-        String remark
+        String remark,
+        /** 可选：自定义视频模型能力显式声明（支持首尾帧、原生音频、参考图上限与合法时长区间）。 */
+        VideoCapabilityOverride capabilityOverride
 ) {
+    /** 兼容未指定自定义能力声明的调用方构造。 */
+    public AiProviderConfigUpdateRequest(
+            String name,
+            AiProviderType providerType,
+            String baseUrl,
+            String defaultModel,
+            AiModelType modelType,
+            ModelCallTimeout callTimeout,
+            ModelWebSearchMode webSearchMode,
+            String apiKey,
+            AiProxyType proxyType,
+            String proxyHost,
+            Integer proxyPort,
+            String proxyUsername,
+            String proxyPassword,
+            Boolean removeProxyPassword,
+            Boolean enabled,
+            Boolean defaultConfig,
+            String remark) {
+        this(name, providerType, baseUrl, defaultModel, modelType, callTimeout, webSearchMode,
+                apiKey, proxyType, proxyHost, proxyPort, proxyUsername, proxyPassword,
+                removeProxyPassword, enabled, defaultConfig, remark, null);
+    }
+
     /** 兼容未指定联网搜索模式的旧调用方构造。 */
     public AiProviderConfigUpdateRequest(
             String name,
@@ -85,7 +111,7 @@ public record AiProviderConfigUpdateRequest(
             String remark) {
         this(name, providerType, baseUrl, defaultModel, modelType, callTimeout, null,
                 apiKey, proxyType, proxyHost, proxyPort, proxyUsername, proxyPassword,
-                removeProxyPassword, enabled, defaultConfig, remark);
+                removeProxyPassword, enabled, defaultConfig, remark, null);
     }
 
     /** 返回不包含密钥明文的日志字符串。 */

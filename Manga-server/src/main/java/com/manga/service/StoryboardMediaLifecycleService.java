@@ -1,6 +1,7 @@
 package com.manga.service;
 
 import com.manga.agent.changeset.ChangeSetCodec;
+import com.manga.common.enums.LipSyncStatus;
 import com.manga.common.enums.ProjectResponseCode;
 import com.manga.common.enums.ShotDriveMode;
 import com.manga.common.enums.ShotFrameRole;
@@ -13,11 +14,13 @@ import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeCreateReques
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeUpdateRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
 import com.manga.dto.directing.StoryboardDirectingModels.CharacterShotState;
+import com.manga.dto.directing.StoryboardDirectingModels.MotionRefMeta;
 import com.manga.dto.directing.StoryboardDirectingModels.ReferenceAnchorItem;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotContinuityState;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotDependencyRefs;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotTakeEvaluation;
 import com.manga.dto.directing.StoryboardDirectingModels.SpatialSlot;
+import com.manga.dto.directing.StoryboardDirectingModels.VoiceProfile;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AssetDirectingMetaUpdateRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.DirectingAssetOption;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.DirectingVisualOption;
@@ -251,6 +254,7 @@ public class StoryboardMediaLifecycleService {
                 .dependencyRefsJson(codec.write(refs))
                 .reviewStatus(ShotMediaReviewStatus.PENDING)
                 .stale(false)
+                .lipsyncStatus(LipSyncStatus.NOT_REQUIRED)
                 .createdBy(actor)
                 .updatedBy(actor)
                 .build();
@@ -641,7 +645,8 @@ public class StoryboardMediaLifecycleService {
                     asset.getOverview(),
                     asset.getPrimaryVisualId(),
                     parseSpatialSlots(asset.getSpatialSlotsJson()),
-                    visualOptions);
+                    visualOptions,
+                    parseJson(asset.getVoiceProfileJson(), VoiceProfile.class));
         }).toList();
     }
 
@@ -764,6 +769,14 @@ public class StoryboardMediaLifecycleService {
                         ? mediaStorageService.previewGeneratedMedia(resolvedUrl)
                         : mediaStorageService.previewUserImage(resolvedUrl, projectOwnerId))
                 : null;
+        String lipsyncPreviewUrl = StringUtils.hasText(take.getLipsyncMediaUrl())
+                ? (take.getLipsyncArtifactId() != null
+                        ? mediaStorageService.previewGeneratedMedia(take.getLipsyncMediaUrl())
+                        : mediaStorageService.previewUserImage(take.getLipsyncMediaUrl(), projectOwnerId))
+                : null;
+        String motionRefPreviewUrl = StringUtils.hasText(take.getMotionRefUrl())
+                ? mediaStorageService.previewUserImage(take.getMotionRefUrl(), projectOwnerId)
+                : null;
         return new ShotTakeView(
                 take.getId(),
                 take.getShotId(),
@@ -792,6 +805,13 @@ public class StoryboardMediaLifecycleService {
                 Boolean.TRUE.equals(take.getStale()),
                 take.getStaleReason(),
                 Objects.equals(shot.getAdoptedTakeId(), take.getId()),
+                take.getLipsyncArtifactId(),
+                take.getLipsyncMediaUrl(),
+                lipsyncPreviewUrl,
+                Objects.requireNonNullElse(take.getLipsyncStatus(), LipSyncStatus.NOT_REQUIRED),
+                take.getMotionRefUrl(),
+                motionRefPreviewUrl,
+                parseJson(take.getMotionRefMetaJson(), MotionRefMeta.class),
                 take.getCreatedAt(),
                 take.getUpdatedAt());
     }

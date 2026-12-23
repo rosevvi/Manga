@@ -87,7 +87,7 @@ class AiProviderModelListTests {
                 .doesNotContain(AiProviderType.ANTHROPIC, AiProviderType.GEMINI, AiProviderType.OLLAMA,
                         AiProviderType.KLING, AiProviderType.JIMENG, AiProviderType.COMFYUI);
         assertThat(options).filteredOn(option -> option.capabilities().contains("VIDEO"))
-                .extracting(option -> option.label()).containsExactlyInAnyOrder("MiniMax", "Agnes AI", "vectronMiniMax");
+                .extracting(option -> option.label()).containsExactlyInAnyOrder("MiniMax", "Agnes AI", "vectronMiniMax", "APIMart");
     }
 
     @Test

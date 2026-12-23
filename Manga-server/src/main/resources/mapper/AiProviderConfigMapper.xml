@@ -13,6 +13,7 @@
         <result property="modelType" column="model_type"/>
         <result property="callTimeout" column="call_timeout"/>
         <result property="webSearchMode" column="web_search_mode"/>
+        <result property="capabilityOverrideJson" column="capability_override_json"/>
         <result property="defaultModel" column="default_model"/>
         <result property="apiKeyCiphertext" column="api_key_ciphertext"/>
         <result property="apiKeyHint" column="api_key_hint"/>
@@ -33,7 +34,7 @@
 
     <select id="findAllOwnedBy" resultMap="aiProviderConfigResultMap">
         SELECT id, owner_user_id, name, provider_type, base_url, default_model, model_type, call_timeout, web_search_mode,
-               api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
+               capability_override_json, api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
                proxy_username, proxy_password_ciphertext, proxy_password_hint,
                enabled, default_config, remark, created_at, updated_at, created_by, updated_by
         FROM manga_ai_provider_config
@@ -43,7 +44,7 @@
 
     <select id="findOwnedById" resultMap="aiProviderConfigResultMap">
         SELECT id, owner_user_id, name, provider_type, base_url, default_model, model_type, call_timeout, web_search_mode,
-               api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
+               capability_override_json, api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
                proxy_username, proxy_password_ciphertext, proxy_password_hint,
                enabled, default_config, remark, created_at, updated_at, created_by, updated_by
         FROM manga_ai_provider_config
@@ -53,7 +54,7 @@
 
     <select id="findDefaultOwnedBy" resultMap="aiProviderConfigResultMap">
         SELECT id, owner_user_id, name, provider_type, base_url, default_model, model_type, call_timeout, web_search_mode,
-               api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
+               capability_override_json, api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
                proxy_username, proxy_password_ciphertext, proxy_password_hint,
                enabled, default_config, remark, created_at, updated_at, created_by, updated_by
         FROM manga_ai_provider_config
@@ -84,6 +85,7 @@
             model_type = #{config.modelType},
             call_timeout = #{config.callTimeout},
             web_search_mode = #{config.webSearchMode},
+            capability_override_json = #{config.capabilityOverrideJson},
             api_key_ciphertext = #{config.apiKeyCiphertext},
             api_key_hint = #{config.apiKeyHint},
             proxy_type = #{config.proxyType},

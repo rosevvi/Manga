@@ -60,4 +60,54 @@ describe('aiProviderHelpers webSearchMode', () => {
     expect(formFromConfig(config).webSearchMode).toBe('ENABLE_SEARCH_FLAG')
     expect(formFromConfig({ ...config, webSearchMode: undefined }).webSearchMode).toBe('DISABLED')
   })
+
+  it('serializes and restores custom VIDEO capability overrides cleanly', () => {
+    const payload = buildConfigPayload({
+      ...EMPTY_AI_FORM,
+      name: 'Custom Video Gateway',
+      providerType: 'CUSTOM',
+      modelType: 'VIDEO',
+      baseUrl: 'https://video.example.com',
+      defaultModel: 'my-flf2v-motion-v3',
+      enableCapabilityOverride: true,
+      capResolutions: '720P,1080P',
+      capMinSeconds: '4',
+      capMaxSeconds: '10',
+      capMaxRefImages: '4',
+      capSupportsSeed: true,
+      capSupportsAudio: true,
+      capSupportsLastFrame: true,
+      capSupportsMotionRef: true,
+      capPreferredLanguage: 'zh',
+    })
+    expect(payload.capabilityOverride).toEqual({
+      resolutions: ['720P', '1080P'],
+      minSeconds: 4,
+      maxSeconds: 10,
+      maxReferenceImages: 4,
+      supportsSeed: true,
+      supportsAudio: true,
+      supportsLastFrame: true,
+      supportsMotionRef: true,
+      preferredLanguage: 'zh',
+    })
+
+    const roundTripped = formFromConfig({
+      id: 9,
+      name: 'Custom Video Gateway',
+      providerType: 'CUSTOM',
+      baseUrl: 'https://video.example.com',
+      defaultModel: 'my-flf2v-motion-v3',
+      modelType: 'VIDEO',
+      enabled: true,
+      defaultConfig: false,
+      capabilityOverride: payload.capabilityOverride,
+    })
+    expect(roundTripped.enableCapabilityOverride).toBe(true)
+    expect(roundTripped.capSupportsLastFrame).toBe(true)
+    expect(roundTripped.capSupportsMotionRef).toBe(true)
+    expect(roundTripped.capResolutions).toBe('720P,1080P')
+    expect(roundTripped.capMaxSeconds).toBe('10')
+    expect(roundTripped.capMaxRefImages).toBe('4')
+  })
 })

@@ -21,6 +21,7 @@ import com.manga.dto.AiProviderConfigUpdateRequest;
 import com.manga.dto.AiProviderModelOptionResponse;
 import com.manga.dto.AiProviderOptionResponse;
 import com.manga.dto.ResolvedAiProviderConfig;
+import com.manga.dto.VideoCapabilityOverride;
 import com.manga.entity.AiProviderConfig;
 import com.manga.integration.ai.AiProviderHttpClient;
 import com.manga.integration.ai.AiProviderProxySettings;
@@ -119,6 +120,7 @@ public class AiProviderConfigService {
                 .modelType(modelType)
                 .callTimeout(ModelCallTimeout.resolve(request.callTimeout()))
                 .webSearchMode(resolveWebSearchMode(modelType, request.webSearchMode(), null))
+                .capabilityOverrideJson(serializeCapabilityOverride(modelType, request.capabilityOverride()))
                 .apiKeyCiphertext(apiKey == null ? null : secretCipher.encrypt(apiKey))
                 .apiKeyHint(maskSecret(apiKey))
                 .proxyType(proxyFields.proxyType())
@@ -181,6 +183,9 @@ public class AiProviderConfigService {
                 .modelType(modelType)
                 .callTimeout(ModelCallTimeout.resolve(request.callTimeout() == null ? current.getCallTimeout() : request.callTimeout()))
                 .webSearchMode(resolveWebSearchMode(modelType, request.webSearchMode(), current.getWebSearchMode()))
+                .capabilityOverrideJson(request.capabilityOverride() != null
+                        ? serializeCapabilityOverride(modelType, request.capabilityOverride())
+                        : current.getCapabilityOverrideJson())
                 .apiKeyCiphertext(newApiKey == null ? current.getApiKeyCiphertext() : secretCipher.encrypt(newApiKey))
                 .apiKeyHint(newApiKey == null ? current.getApiKeyHint() : maskSecret(newApiKey))
                 .proxyType(proxyFields.proxyType())
@@ -549,7 +554,32 @@ public class AiProviderConfigService {
                 AiProxyType.normalize(config.getProxyType()), config.getProxyHost(), config.getProxyPort(),
                 config.getProxyUsername(), config.getProxyPasswordCiphertext() != null, config.getProxyPasswordHint(),
                 Boolean.TRUE.equals(config.getEnabled()), Boolean.TRUE.equals(config.getDefaultConfig()),
-                config.getRemark(), config.getCreatedAt(), config.getUpdatedAt());
+                config.getRemark(), config.getCreatedAt(), config.getUpdatedAt(),
+                parseCapabilityOverride(config.getCapabilityOverrideJson()));
+    }
+
+    /** 仅视频/多模态配置保存用户显式声明的自定义能力覆盖 JSON。 */
+    private String serializeCapabilityOverride(AiModelType modelType, VideoCapabilityOverride override) {
+        if (override == null || modelType != AiModelType.VIDEO) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(override);
+        } catch (Exception exception) {
+            return null;
+        }
+    }
+
+    /** 解析用户声明的自定义模型能力覆盖 JSON，异常时安全返回 null 回退内置目录。 */
+    public VideoCapabilityOverride parseCapabilityOverride(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, VideoCapabilityOverride.class);
+        } catch (Exception exception) {
+            return null;
+        }
     }
 
     private void requireGatewayKeyOnChange(AiProviderConfig saved, AiProviderType provider, String address, String key) {

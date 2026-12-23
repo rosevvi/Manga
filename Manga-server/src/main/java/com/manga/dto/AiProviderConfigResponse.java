@@ -60,6 +60,21 @@ public record AiProviderConfigResponse(
         /** 创建时间。 */
         LocalDateTime createdAt,
         /** 最后更新时间。 */
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        /** 用户显式声明的自定义视频模型能力覆盖（为空表示使用内置目录）。 */
+        VideoCapabilityOverride capabilityOverride
 ) {
+    /** 兼容旧构造器。 */
+    public AiProviderConfigResponse(
+            Long id, String name, AiProviderType providerType, String baseUrl, String defaultModel,
+            AiModelType modelType, ModelCallTimeout callTimeout, ModelWebSearchMode webSearchMode,
+            boolean hasApiKey, String apiKeyHint, String providerLabel, String providerDescription,
+            boolean apiKeyRequired, List<String> capabilities, AiProxyType proxyType, String proxyHost,
+            Integer proxyPort, String proxyUsername, boolean hasProxyPassword, String proxyPasswordHint,
+            boolean enabled, boolean defaultConfig, String remark, LocalDateTime createdAt, LocalDateTime updatedAt) {
+        this(id, name, providerType, baseUrl, defaultModel, modelType, callTimeout, webSearchMode,
+                hasApiKey, apiKeyHint, providerLabel, providerDescription, apiKeyRequired, capabilities,
+                proxyType, proxyHost, proxyPort, proxyUsername, hasProxyPassword, proxyPasswordHint,
+                enabled, defaultConfig, remark, createdAt, updatedAt, null);
+    }
 }

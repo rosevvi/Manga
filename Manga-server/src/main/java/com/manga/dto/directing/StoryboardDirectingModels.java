@@ -366,4 +366,116 @@ public final class StoryboardDirectingModels {
             String message
     ) {
     }
+
+    /**
+     * P4 角色固定音色档案（持久化于 {@code manga_project_asset.voice_profile_json}）。
+     *
+     * @param provider 语音合成协议类型：OPENAI_TTS / MINIMAX_T2A / CUSTOM
+     * @param configId 复用的 AI 服务配置主键（复用其 API Key、BaseUrl 与代理设置）
+     * @param voiceId 音色编码（如 alloy / male-qn-qingse / female-yujie 等）
+     * @param model 语音合成模型名（如 tts-1 / speech-02-hd）
+     * @param referenceAudioUrl 可选克隆/参考干声地址
+     * @param speed 语速倍率（0.5–2.0，默认 1.0）
+     * @param pitch 音高偏移（-12 至 +12，默认 0）
+     * @param defaultEmotionStrength 默认情感强度（0.10–0.50，默认 0.30，避免情绪过曝失真）
+     * @param styleNote 音色与表演腔调备忘
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record VoiceProfile(
+            String provider,
+            Long configId,
+            String voiceId,
+            String model,
+            String referenceAudioUrl,
+            Double speed,
+            Integer pitch,
+            Double defaultEmotionStrength,
+            String styleNote
+    ) {
+        /** 校验并裁剪为安全参数范围。 */
+        public VoiceProfile normalized() {
+            double safeSpeed = speed == null ? 1.0 : Math.max(0.5, Math.min(2.0, speed));
+            int safePitch = pitch == null ? 0 : Math.max(-12, Math.min(12, pitch));
+            double safeEmotion = defaultEmotionStrength == null
+                    ? 0.30 : Math.max(0.10, Math.min(0.50, defaultEmotionStrength));
+            return new VoiceProfile(
+                    provider == null || provider.isBlank() ? "OPENAI_TTS" : provider.trim().toUpperCase(),
+                    configId,
+                    voiceId == null ? null : voiceId.trim(),
+                    model == null ? null : model.trim(),
+                    referenceAudioUrl == null || referenceAudioUrl.isBlank() ? null : referenceAudioUrl.trim(),
+                    safeSpeed,
+                    safePitch,
+                    safeEmotion,
+                    styleNote == null || styleNote.isBlank() ? null : styleNote.trim());
+        }
+    }
+
+    /**
+     * P4 多轨时间线混音、响度归一化与字幕压制参数（持久化于 {@code manga_timeline.mix_config_json}）。
+     *
+     * @param targetLufs 目标集成响度（默认 -16.0 LUFS，契合流媒体漫剧播放标准）
+     * @param truePeakDb 真峰值上限（默认 -1.5 dBTP）
+     * @param loudnessRange 响度范围 LRA（默认 11.0）
+     * @param bgmDuckingDb 对白出现时 BGM 自动压低幅度（dB，默认 -8.0）
+     * @param burnSubtitles 导出成片时是否硬烧录 SRT 字幕（默认 true）
+     * @param videoCrf H.264 编码质量系数（默认 18，越小越清晰）
+     * @param audioBitrateKbps AAC 音频码率（默认 192 kbps）
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record TimelineMixConfig(
+            Double targetLufs,
+            Double truePeakDb,
+            Double loudnessRange,
+            Double bgmDuckingDb,
+            Boolean burnSubtitles,
+            Integer videoCrf,
+            Integer audioBitrateKbps
+    ) {
+        /** 返回工业标准默认混音与压制参数。 */
+        public static TimelineMixConfig defaults() {
+            return new TimelineMixConfig(-16.0, -1.5, 11.0, -8.0, true, 18, 192);
+        }
+
+        /** 返回兜底填充后的有效配置。 */
+        public TimelineMixConfig normalized() {
+            TimelineMixConfig def = defaults();
+            return new TimelineMixConfig(
+                    targetLufs != null ? Math.max(-30.0, Math.min(-6.0, targetLufs)) : def.targetLufs(),
+                    truePeakDb != null ? Math.max(-6.0, Math.min(0.0, truePeakDb)) : def.truePeakDb(),
+                    loudnessRange != null ? Math.max(2.0, Math.min(20.0, loudnessRange)) : def.loudnessRange(),
+                    bgmDuckingDb != null ? Math.max(-24.0, Math.min(0.0, bgmDuckingDb)) : def.bgmDuckingDb(),
+                    burnSubtitles != null ? burnSubtitles : def.burnSubtitles(),
+                    videoCrf != null ? Math.max(12, Math.min(30, videoCrf)) : def.videoCrf(),
+                    audioBitrateKbps != null ? Math.max(96, Math.min(320, audioBitrateKbps)) : def.audioBitrateKbps());
+        }
+    }
+
+    /**
+     * P5 L4/L5 复杂动作参考、姿态关键帧与轻量 3D 白模预演元数据（持久化于 {@code motion_ref_meta_json}）。
+     *
+     * @param sourceType 控制源类型：REFERENCE_VIDEO / POSE_SEQUENCE / WHITEBOX_3D
+     * @param controlWeight 动作/姿态控制强度（0.1–1.0，默认 0.75）
+     * @param cameraControlSource 运镜来源声明（REFERENCE_MOTION / TEXT_PROMPT，二者互斥防止冲突）
+     * @param startPoseImageUrl 3D 白模或姿态提取导出的起势参考图地址
+     * @param endPoseImageUrl 3D 白模或姿态提取导出的落势参考图地址
+     * @param cameraRigJson 3D 白模虚拟摄像机参数快照（yaw/pitch/distance/fov）
+     * @param actorRigJson 3D 白模角色站位与道具（剑/手部）关键帧快照
+     * @param note 导演动作控制备注
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record MotionRefMeta(
+            String sourceType,
+            Double controlWeight,
+            String cameraControlSource,
+            String startPoseImageUrl,
+            String endPoseImageUrl,
+            String cameraRigJson,
+            String actorRigJson,
+            String note
+    ) {
+    }
 }

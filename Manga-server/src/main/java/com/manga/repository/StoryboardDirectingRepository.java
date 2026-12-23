@@ -1,7 +1,10 @@
 package com.manga.repository;
 
+import com.manga.common.enums.LipSyncStatus;
+import com.manga.common.enums.ShotDriveMode;
 import com.manga.common.enums.ShotFrameRole;
 import com.manga.common.enums.ShotMediaReviewStatus;
+import com.manga.common.enums.TtsSynthesisStatus;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.GenerationJob;
 import com.manga.entity.StoryboardDialogue;
@@ -95,6 +98,18 @@ public class StoryboardDirectingRepository {
     /** 更新单条场次对白。 */
     public void updateDialogue(StoryboardDialogue dialogue, long projectId) {
         dialogueMapper.updateInProject(dialogue, projectId);
+    }
+
+    /** 查询单条场次对白。 */
+    public Optional<StoryboardDialogue> findDialogue(long projectId, long dialogueId) {
+        return Optional.ofNullable(dialogueMapper.findByProjectAndId(projectId, dialogueId));
+    }
+
+    /** 回写单条对白的 TTS 干声结果与实测时长。 */
+    public boolean updateDialogueTts(long projectId, long dialogueId, Long audioArtifactId, String audioUrl,
+            Integer actualDurationMs, Integer endOffsetMs, TtsSynthesisStatus status, String actor) {
+        return dialogueMapper.updateTtsResult(projectId, dialogueId, audioArtifactId, audioUrl,
+                actualDurationMs, endOffsetMs, status, actor) > 0;
     }
 
     /** 删除场次下不在保留列表中的对白。 */
@@ -248,6 +263,18 @@ public class StoryboardDirectingRepository {
             return 0;
         }
         return takeMapper.clearStaleByIds(projectId, takeIds, actor);
+    }
+
+    /** 更新候选视频按需口型同步状态及结果地址。 */
+    public boolean updateTakeLipSync(long projectId, long takeId, Long artifactId, String mediaUrl,
+            LipSyncStatus status, String actor) {
+        return takeMapper.updateLipSync(projectId, takeId, artifactId, mediaUrl, status, actor) > 0;
+    }
+
+    /** 挂载候选视频 P5 动作/运镜参考视频与 3D 白模元数据。 */
+    public boolean updateTakeMotionRef(long projectId, long takeId, ShotDriveMode driveMode,
+            String motionRefUrl, String motionRefMetaJson, String actor) {
+        return takeMapper.updateMotionRef(projectId, takeId, driveMode, motionRefUrl, motionRefMetaJson, actor) > 0;
     }
 
     /** 按数据库 BIGINT 主键批量读取生成作业状态摘要，避免 JOIN 与大字段加载。 */

@@ -887,6 +887,64 @@ export default function AiProviderEditorDialog({
                   </div>
                 )}
 
+                {form.modelType === 'VIDEO' && (
+                  <div className="space-y-2 rounded-xl border border-sky-500/25 bg-sky-500/[0.05] p-2.5 sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <strong className="block text-xs font-medium text-sky-100">自定义视频模型能力声明（可选覆盖）</strong>
+                        <small className="block text-[10px] text-zinc-400">
+                          适用于新上线模型或私有网关，开启后精确控制首尾帧、多图参考、原生音频与动作参考支持，不再依赖模型名猜测。
+                        </small>
+                      </div>
+                      <Switch
+                        checked={form.enableCapabilityOverride}
+                        onCheckedChange={(checked) => updateForm('enableCapabilityOverride', checked)}
+                        aria-label="启用自定义视频能力声明"
+                      />
+                    </div>
+                    {form.enableCapabilityOverride && (
+                      <div className="space-y-2 border-t border-white/[0.08] pt-2">
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px] text-zinc-200 sm:grid-cols-4">
+                          <label className="inline-flex items-center gap-1.5">
+                            <input type="checkbox" checked={form.capSupportsLastFrame} onChange={(e) => updateForm('capSupportsLastFrame', e.target.checked)} />
+                            <span>支持尾帧 (FLF2V)</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5">
+                            <input type="checkbox" checked={form.capSupportsAudio} onChange={(e) => updateForm('capSupportsAudio', e.target.checked)} />
+                            <span>支持音频生成</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5">
+                            <input type="checkbox" checked={form.capSupportsSeed} onChange={(e) => updateForm('capSupportsSeed', e.target.checked)} />
+                            <span>支持固定 Seed</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5">
+                            <input type="checkbox" checked={form.capSupportsMotionRef} onChange={(e) => updateForm('capSupportsMotionRef', e.target.checked)} />
+                            <span>支持动作参考 (P5)</span>
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                          <div className="space-y-0.5 sm:col-span-2">
+                            <Label className="text-[10px] text-zinc-400">支持分辨率 (逗号分隔)</Label>
+                            <Input value={form.capResolutions} onChange={(e) => updateForm('capResolutions', e.target.value)} placeholder="720P,1080P" className="h-7 text-xs" />
+                          </div>
+                          <div className="space-y-0.5">
+                            <Label className="text-[10px] text-zinc-400">最短秒数</Label>
+                            <Input type="number" min={1} max={30} value={form.capMinSeconds} onChange={(e) => updateForm('capMinSeconds', e.target.value)} placeholder="4" className="h-7 text-xs" />
+                          </div>
+                          <div className="space-y-0.5">
+                            <Label className="text-[10px] text-zinc-400">最长秒数</Label>
+                            <Input type="number" min={1} max={60} value={form.capMaxSeconds} onChange={(e) => updateForm('capMaxSeconds', e.target.value)} placeholder="12" className="h-7 text-xs" />
+                          </div>
+                          <div className="space-y-0.5">
+                            <Label className="text-[10px] text-zinc-400">最大参考图数</Label>
+                            <Input type="number" min={0} max={12} value={form.capMaxRefImages} onChange={(e) => updateForm('capMaxRefImages', e.target.value)} placeholder="4" className="h-7 text-xs" />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-1 sm:col-span-2">
                   <Label htmlFor="ai-config-remark" className="text-xs">{t('aiConfig.field.remark')}</Label>
                   <Textarea

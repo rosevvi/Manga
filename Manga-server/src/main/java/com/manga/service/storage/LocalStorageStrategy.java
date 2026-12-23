@@ -83,6 +83,46 @@ public class LocalStorageStrategy implements StorageStrategy {
         return normalizePublicPath();
     }
 
+    /**
+     * 安全解析站内公开路径对应的本地常规文件路径（用于服务端 FFmpeg 合片或探测，拒绝路径穿越与软链）。
+     *
+     * @param publicReference 站内公开相对路径（如 /uploads/generated/xxx.mp4）
+     * @return 本地存在的常规文件路径，越界或不存在返回 empty
+     */
+    public java.util.Optional<Path> resolveLocalMediaPath(String publicReference) {
+        if (publicReference == null || publicReference.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        String prefix = normalizePublicPath() + "/";
+        if (!publicReference.startsWith(prefix)
+                || publicReference.contains("..")
+                || publicReference.contains("\\")
+                || publicReference.indexOf('?') >= 0
+                || publicReference.indexOf('#') >= 0
+                || publicReference.indexOf('\0') >= 0) {
+            return java.util.Optional.empty();
+        }
+        String relative = publicReference.substring(prefix.length());
+        if (relative.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        Path baseDirectory = resolveBaseDirectory();
+        Path target = baseDirectory.resolve(relative).normalize().toAbsolutePath();
+        if (!target.startsWith(baseDirectory) || target.equals(baseDirectory)) {
+            return java.util.Optional.empty();
+        }
+        Path cursor = baseDirectory;
+        for (Path part : baseDirectory.relativize(target)) {
+            cursor = cursor.resolve(part);
+            if (Files.isSymbolicLink(cursor)) {
+                return java.util.Optional.empty();
+            }
+        }
+        return Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+                ? java.util.Optional.of(target)
+                : java.util.Optional.empty();
+    }
+
     /** 读取本地上传目录内经过路径边界、无软链和扩展名校验的媒体文件，用于转码发送给外部模型。 */
     public byte[] readStoredMedia(String publicReference, Set<String> allowedExtensions, int byteLimit) {
         if (publicReference == null || publicReference.isBlank() || byteLimit <= 0) {

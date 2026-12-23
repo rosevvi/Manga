@@ -2,23 +2,37 @@ import { describe, expect, it, vi } from 'vitest'
 import * as authorizedApi from './authorizedApi'
 import {
   acknowledgeSceneStale,
+  attachTakeMotionRef,
+  autoDirectChapter,
+  backCalculateSceneShotDurations,
+  buildTimelineFromScene,
   carryOverPreviousShotFrame,
   compileShotPrompt,
   createShotFrame,
   createShotTake,
   createStoryboardScene,
+  dispatchShotFrame,
+  dispatchShotTake,
+  evaluateShotLipSyncEligibility,
+  exportTimeline,
   getSceneExperimentSummary,
   getSceneLineageReport,
+  getSceneMotionRoi,
   getShotBudgetGuard,
   getShotReferencePlan,
   getShotSamplingPlan,
   getVlmCalibrationReport,
   listDirectingAssets,
+  listDirectingGenerationOptions,
   listStoryboardScenes,
+  listTimelines,
+  processTakeLipSync,
   runVlmQcReview,
   saveSceneAnimaticReview,
   saveSceneDialogues,
   submitHumanQcReview,
+  synthesizeDialogueTts,
+  updateCharacterVoiceProfile,
   updateShotDirecting,
   updateShotTake,
 } from './storyboardSceneApi'
@@ -139,6 +153,92 @@ describe('storyboardSceneApi', () => {
 
     await getSceneExperimentSummary('tok', 10, 3)
     expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-scenes/3/experiment-summary')
+
+    // P3.5 + P4 + P5 endpoints
+    await listDirectingGenerationOptions('tok', 10)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-directing/generation-options')
+
+    await autoDirectChapter('tok', 10, { chapterId: 2 })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-scenes/auto-direct',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await dispatchShotFrame('tok', 10, 88, { frameRole: 'FIRST' })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/frames/dispatch',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await dispatchShotTake('tok', 10, 88, { experimentGroup: 'PROD', seconds: 4 })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/takes/dispatch',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await updateCharacterVoiceProfile('tok', 10, 101, { provider: 'OPENAI_TTS', voiceId: 'alloy', defaultEmotionStrength: 0.3 })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-directing/assets/101/voice-profile',
+      expect.objectContaining({ method: 'PUT' }),
+    )
+
+    await synthesizeDialogueTts('tok', 10, 7, { pronunciationText: '重(chong)剑', emotionStrength: 0.35 })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-dialogues/7/tts',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await backCalculateSceneShotDurations('tok', 10, 3, true)
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-scenes/3/back-calculate-durations?apply=true',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await evaluateShotLipSyncEligibility('tok', 10, 88)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-shots/88/lipsync-eligibility')
+
+    await processTakeLipSync('tok', 10, 88, 9, {})
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/takes/9/lipsync',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await listTimelines('tok', 10, 3)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-timelines?sceneId=3')
+
+    await buildTimelineFromScene('tok', 10, { sceneId: 3 })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-timelines/build-from-scene',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await exportTimeline('tok', 10, 5, { scriptOnly: true })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-timelines/5/export',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await attachTakeMotionRef('tok', 10, 88, 9, {
+      motionRefMeta: { sourceType: 'WHITEBOX_3D', controlWeight: 0.8, cameraControlSource: 'REFERENCE_MOTION' },
+      switchToMotionRefMode: true,
+    })
+    expect(spy).toHaveBeenLastCalledWith(
+      'tok',
+      '/api/v1/projects/10/storyboard-shots/88/takes/9/motion-ref',
+      expect.objectContaining({ method: 'PUT' }),
+    )
+
+    await getSceneMotionRoi('tok', 10, 3)
+    expect(spy).toHaveBeenLastCalledWith('tok', '/api/v1/projects/10/storyboard-scenes/3/motion-roi')
 
     spy.mockRestore()
   })

@@ -1,11 +1,14 @@
 import { authorizedRequest } from './authorizedApi'
 import type {
   AnimaticReviewRecord,
+  DialogueTtsSynthesizeResponse,
   DialogueView,
   DirectingAssetOption,
   FrameCarryOverResponse,
   FrameSamplingPlanResponse,
+  GenerationOptionsBundleResponse,
   MotionDifficulty,
+  MotionRefMeta,
   NarrativeRealityMode,
   QcBudgetPolicy,
   QcEventCheckItem,
@@ -16,8 +19,10 @@ import type {
   QcVerdict,
   SampledFramePoint,
   SceneDirectingNotes,
+  SceneDurationBackCalcResponse,
   SceneExperimentSummaryResponse,
   SceneLineageReportResponse,
+  SceneMotionRoiResponse,
   SceneView,
   ShotBudgetGuardResponse,
   ShotContinuityState,
@@ -32,7 +37,13 @@ import type {
   ShotTakeEvaluation,
   ShotTakeView,
   SpatialSlot,
+  TakeLipSyncEligibility,
+  TakeLipSyncResponse,
+  TimelineMixConfig,
+  TimelineTrackType,
+  TimelineView,
   VlmCalibrationReportResponse,
+  VoiceProfile,
 } from '@/types/storyboardScene'
 
 /** 查询项目（及可选章节）下的全部导演场次完整工作台数据。 */
@@ -165,6 +176,8 @@ export interface DialogueItemPayload {
   deliveryTone?: string | null
   startOffsetMs?: number | null
   endOffsetMs?: number | null
+  pronunciationText?: string | null
+  emotionStrength?: number | null
 }
 
 /** 批量保存场次独立对白时间线（支持跨镜落点）。 */
@@ -524,5 +537,331 @@ export function getVlmCalibrationReport(
   return authorizedRequest<VlmCalibrationReportResponse>(
     accessToken,
     `/api/v1/projects/${projectId}/storyboard-qc/calibration${query}`,
+  )
+}
+
+/** 查询 V2 导演工作台一键派发可用的生图与生视频模型选项。 */
+export function listDirectingGenerationOptions(
+  accessToken: string,
+  projectId: number | string,
+): Promise<GenerationOptionsBundleResponse> {
+  return authorizedRequest<GenerationOptionsBundleResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-directing/generation-options`,
+  )
+}
+
+/** AI 一键自动拆场并落库 V2 导演场次、跨镜对白与分镜三态规格。 */
+export function autoDirectChapter(
+  accessToken: string,
+  projectId: number | string,
+  payload: { chapterId: number; configId?: number | null; extraDirection?: string | null },
+): Promise<SceneView[]> {
+  return authorizedRequest<SceneView[]>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-scenes/auto-direct`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 在 V2 工作台一键派发真实首帧/尾帧异步生图作业并自动挂载新版本。 */
+export function dispatchShotFrame(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  payload: {
+    frameRole: ShotFrameRole
+    provider?: string | null
+    configId?: number | null
+    width?: number | null
+    height?: number | null
+    promptOverride?: string | null
+    chinese?: boolean
+    adoptImmediately?: boolean
+    ignoreBlockingWarnings?: boolean
+  },
+): Promise<ShotFrameView> {
+  return authorizedRequest<ShotFrameView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/frames/dispatch`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 在 V2 工作台一键派发真实候选视频异步生成作业并自动挂载新 Take 版本。 */
+export function dispatchShotTake(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  payload: {
+    experimentGroup?: string | null
+    driveMode?: ShotDriveMode
+    configId?: number | null
+    seconds?: number | null
+    aspectRatio?: string | null
+    resolution?: string | null
+    nativeAudio?: boolean
+    seed?: number | null
+    trimStartMs?: number | null
+    trimEndMs?: number | null
+    promptOverride?: string | null
+    chinese?: boolean
+    adoptImmediately?: boolean
+    bypassBudgetGuard?: boolean
+    ignoreBlockingWarnings?: boolean
+  },
+): Promise<ShotTakeView> {
+  return authorizedRequest<ShotTakeView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/takes/dispatch`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 更新角色资产固定音色档案（P4）。 */
+export function updateCharacterVoiceProfile(
+  accessToken: string,
+  projectId: number | string,
+  assetId: number | string,
+  voiceProfile: VoiceProfile,
+): Promise<DirectingAssetOption> {
+  return authorizedRequest<DirectingAssetOption>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-directing/assets/${assetId}/voice-profile`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ voiceProfile }),
+    },
+  )
+}
+
+/** 合成单条对白 TTS 干声或绑定外部录音并测量精确时长（P4）。 */
+export function synthesizeDialogueTts(
+  accessToken: string,
+  projectId: number | string,
+  dialogueId: number | string,
+  payload: {
+    pronunciationText?: string | null
+    emotionStrength?: number | null
+    configId?: number | null
+    voiceId?: string | null
+    model?: string | null
+    uploadedAudioUrl?: string | null
+    explicitDurationMs?: number | null
+  } = {},
+): Promise<DialogueTtsSynthesizeResponse> {
+  return authorizedRequest<DialogueTtsSynthesizeResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-dialogues/${dialogueId}/tts`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 按场次对白干声实测时长反推并应用各镜头剪辑/生成时长（P4）。 */
+export function backCalculateSceneShotDurations(
+  accessToken: string,
+  projectId: number | string,
+  sceneId: number | string,
+  apply = true,
+): Promise<SceneDurationBackCalcResponse> {
+  return authorizedRequest<SceneDurationBackCalcResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/back-calculate-durations?apply=${apply}`,
+    { method: 'POST' },
+  )
+}
+
+/** 评估单镜按需口型同步资格（P4）。 */
+export function evaluateShotLipSyncEligibility(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  dialogueId?: number | null,
+): Promise<TakeLipSyncEligibility> {
+  const query = dialogueId != null ? `?dialogueId=${encodeURIComponent(String(dialogueId))}` : ''
+  return authorizedRequest<TakeLipSyncEligibility>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/lipsync-eligibility${query}`,
+  )
+}
+
+/** 执行候选视频按需口型同步门禁或绑定口型视频（P4）。 */
+export function processTakeLipSync(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  takeId: number | string,
+  payload: {
+    dialogueId?: number | null
+    lipsyncMediaUrl?: string | null
+    lipsyncArtifactId?: number | null
+    forceOverride?: boolean
+  } = {},
+): Promise<TakeLipSyncResponse> {
+  return authorizedRequest<TakeLipSyncResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/takes/${takeId}/lipsync`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 查询多轨时间线列表（P4）。 */
+export function listTimelines(
+  accessToken: string,
+  projectId: number | string,
+  sceneId?: number | null,
+): Promise<TimelineView[]> {
+  const query = sceneId != null ? `?sceneId=${encodeURIComponent(String(sceneId))}` : ''
+  return authorizedRequest<TimelineView[]>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-timelines${query}`,
+  )
+}
+
+/** 从导演场次一键自动装配 5 轨时间线（P4）。 */
+export function buildTimelineFromScene(
+  accessToken: string,
+  projectId: number | string,
+  payload: {
+    sceneId: number
+    title?: string | null
+    fps?: number
+    width?: number
+    height?: number
+    bgmMediaUrl?: string | null
+    mixConfig?: TimelineMixConfig | null
+  },
+): Promise<TimelineView> {
+  return authorizedRequest<TimelineView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-timelines/build-from-scene`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 保存多轨时间线精剪布局与混音配置（P4）。 */
+export function saveTimeline(
+  accessToken: string,
+  projectId: number | string,
+  timelineId: number | string,
+  payload: {
+    title: string
+    fps?: number
+    width?: number
+    height?: number
+    mixConfig?: TimelineMixConfig | null
+    tracks: Array<{
+      trackType: TimelineTrackType
+      name: string
+      volumeDb?: number
+      muted?: boolean
+      duckingEnabled?: boolean
+      clips: Array<{
+        shotId?: number | null
+        takeId?: number | null
+        dialogueId?: number | null
+        artifactId?: number | null
+        mediaUrl?: string | null
+        timelineStartMs: number
+        timelineEndMs: number
+        sourceTrimStartMs?: number
+        sourceTrimEndMs?: number | null
+        gainDb?: number
+        fadeInMs?: number
+        fadeOutMs?: number
+        textContent?: string | null
+      }>
+    }>
+  },
+): Promise<TimelineView> {
+  return authorizedRequest<TimelineView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-timelines/${timelineId}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 执行时间线服务端 FFmpeg 成片渲染或生成导出脚本与 SRT 字幕（P4）。 */
+export function exportTimeline(
+  accessToken: string,
+  projectId: number | string,
+  timelineId: number | string,
+  payload: { mixConfig?: TimelineMixConfig | null; scriptOnly?: boolean } = {},
+): Promise<TimelineView> {
+  return authorizedRequest<TimelineView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-timelines/${timelineId}/export`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** 删除指定时间线（P4）。 */
+export function deleteTimeline(
+  accessToken: string,
+  projectId: number | string,
+  timelineId: number | string,
+): Promise<void> {
+  return authorizedRequest<void>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-timelines/${timelineId}`,
+    { method: 'DELETE' },
+  )
+}
+
+/** P5 为候选视频挂载动作参考视频、姿态关键帧或 3D 白模预演结果。 */
+export function attachTakeMotionRef(
+  accessToken: string,
+  projectId: number | string,
+  shotId: number | string,
+  takeId: number | string,
+  payload: {
+    motionRefUrl?: string | null
+    motionRefMeta: MotionRefMeta
+    switchToMotionRefMode?: boolean
+  },
+): Promise<ShotTakeView> {
+  return authorizedRequest<ShotTakeView>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-shots/${shotId}/takes/${takeId}/motion-ref`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  )
+}
+
+/** P5 查询场次 L4/L5 动作控制投入产出比（ROI）对比报表。 */
+export function getSceneMotionRoi(
+  accessToken: string,
+  projectId: number | string,
+  sceneId: number | string,
+): Promise<SceneMotionRoiResponse> {
+  return authorizedRequest<SceneMotionRoiResponse>(
+    accessToken,
+    `/api/v1/projects/${projectId}/storyboard-scenes/${sceneId}/motion-roi`,
   )
 }

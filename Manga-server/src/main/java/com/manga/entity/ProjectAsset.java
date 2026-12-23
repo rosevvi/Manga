@@ -49,6 +49,8 @@ public class ProjectAsset {
     private String spatialRelation;
     /** 场景资产可站位槽位表 JSON（仅场景资产使用，提供稳定停留锚点而不锁死移动镜头）。 */
     private String spatialSlotsJson;
+    /** 角色固定音色档案 JSON（仅角色资产使用，锁定跨集音色、语速与情感偏好）。 */
+    private String voiceProfileJson;
     /** 创建时间。 */
     private LocalDateTime createdAt;
     /** 更新时间。 */

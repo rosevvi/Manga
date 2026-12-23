@@ -1,8 +1,12 @@
 package com.manga.service;
 
+import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.changeset.StoryboardChangeSet;
+import com.manga.common.enums.MotionDifficulty;
+import com.manga.common.enums.NarrativeRealityMode;
 import com.manga.common.enums.ProjectResponseCode;
 import com.manga.common.enums.ProjectWorkflowStage;
+import com.manga.common.enums.ShotDriveMode;
 import com.manga.common.enums.StoryboardShotStatus;
 import com.manga.common.exception.BusinessException;
 import com.manga.common.security.SecurityUtils;
@@ -13,17 +17,25 @@ import com.manga.dto.StoryboardShotUpdateRequest;
 import com.manga.dto.StoryboardImageSnapshot;
 import com.manga.dto.StoryboardVideoArtifact;
 import com.manga.agent.changeset.ChangeSetResponseCode;
+import com.manga.dto.directing.StoryboardDirectingModels.SceneDirectingNotes;
+import com.manga.dto.directing.StoryboardDirectingModels.ShotContinuityState;
+import com.manga.dto.directing.StoryboardDirectingModels.ShotRequiredEvent;
+import com.manga.entity.StoryboardDialogue;
+import com.manga.entity.StoryboardScene;
 import com.manga.entity.StoryboardShot;
 import com.manga.repository.GenerationJobRepository;
+import com.manga.repository.StoryboardDirectingRepository;
 import com.manga.repository.StoryboardShotRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,6 +56,21 @@ public class StoryboardShotService {
     private final ProjectRevisionService revisionService;
     private final MediaStorageService mediaStorageService;
     private final GenerationJobRepository generationJobs;
+
+    /** 可选 V2 导演场次持久化组件，审批含 V2 导演字段的分镜提案时自动落库场次与跨镜对白。 */
+    private StoryboardDirectingRepository directingRepository;
+    private StoryboardSemanticFingerprint semanticFingerprint;
+    private ChangeSetCodec codec;
+
+    @Autowired(required = false)
+    void setV2DirectingComponents(
+            StoryboardDirectingRepository directingRepository,
+            StoryboardSemanticFingerprint semanticFingerprint,
+            ChangeSetCodec codec) {
+        this.directingRepository = directingRepository;
+        this.semanticFingerprint = semanticFingerprint;
+        this.codec = codec;
+    }
     /** 预览采用时读取同一项目版本下的当前图片，客户端不能自行指定原图。 */
     @Transactional
     public StoryboardImageSnapshot imageSnapshot(long projectId, long shotId, long userId) {
@@ -243,26 +270,141 @@ public class StoryboardShotService {
         }
     }
 
-    /** 在审批事务中批量追加草稿；整批任一写入失败时全部回滚。 */
+    /** 在审批事务中批量追加草稿；若提案含 V2 导演场次或三态字段则自动同步落库导演场次与跨镜对白。 */
     @Transactional
     public List<Long> applyApproved(long projectId, long userId, String actor, StoryboardChangeSet proposal) {
         revisionService.edit(projectId, userId, proposal.chapterId(), actor);
+
+        Map<String, Long> sceneIdByCodeOrTitle = new LinkedHashMap<>();
+        if (directingRepository != null && codec != null && semanticFingerprint != null
+                && proposal.scenes() != null && !proposal.scenes().isEmpty()) {
+            int nextSceneOrder = directingRepository.nextSceneSortOrder(projectId, proposal.chapterId());
+            for (StoryboardChangeSet.SceneCard card : proposal.scenes()) {
+                int sortOrder = nextSceneOrder++;
+                String code = normalize(card.sceneCode()) != null
+                        ? normalize(card.sceneCode()) : "SCENE-%03d".formatted(sortOrder);
+                SceneDirectingNotes notes = new SceneDirectingNotes(
+                        normalize(card.allowedAdaptation()),
+                        card.audienceFocusPoints() == null ? List.of() : card.audienceFocusPoints(),
+                        card.explicitExclusions() == null ? List.of() : card.explicitExclusions(),
+                        List.of());
+                StoryboardScene scene = StoryboardScene.builder()
+                        .projectId(projectId)
+                        .chapterId(proposal.chapterId())
+                        .sortOrder(sortOrder)
+                        .sceneCode(code)
+                        .title(card.title().trim())
+                        .realityMode(Objects.requireNonNullElse(card.realityMode(), NarrativeRealityMode.PHYSICAL))
+                        .coreConflict(normalize(card.coreConflict()))
+                        .perspective(normalize(card.perspective()))
+                        .emotionalArc(normalize(card.emotionalArc()))
+                        .lightingDirection(normalize(card.lightingDirection()))
+                        .spatialAxis(normalize(card.spatialAxis()))
+                        .directingNotesJson(codec.write(notes))
+                        .contentVersion(1)
+                        .createdBy(actor)
+                        .updatedBy(actor)
+                        .build();
+                scene.setSemanticHash(semanticFingerprint.sceneHash(scene, notes));
+                directingRepository.insertScene(scene);
+                sceneIdByCodeOrTitle.put(code, scene.getId());
+                sceneIdByCodeOrTitle.put(scene.getTitle(), scene.getId());
+
+                if (card.dialogues() != null) {
+                    int dlgOrder = 1;
+                    for (StoryboardChangeSet.DialogueLine line : card.dialogues()) {
+                        if (line == null || normalize(line.spokenText()) == null) continue;
+                        directingRepository.insertDialogue(StoryboardDialogue.builder()
+                                .projectId(projectId)
+                                .sceneId(scene.getId())
+                                .speakerName(normalize(line.speakerName()))
+                                .dialogueType(normalize(line.dialogueType()) != null ? normalize(line.dialogueType()) : "DIALOGUE")
+                                .spokenText(line.spokenText().trim())
+                                .deliveryTone(normalize(line.deliveryTone()))
+                                .startOffsetMs(line.startOffsetMs())
+                                .endOffsetMs(line.endOffsetMs())
+                                .sortOrder(dlgOrder++)
+                                .contentVersion(1)
+                                .createdBy(actor)
+                                .updatedBy(actor)
+                                .build());
+                    }
+                }
+            }
+        }
+
         int firstOrder = storyboardShotRepository.nextSortOrder(projectId);
         List<Long> ids = new ArrayList<>();
         for (StoryboardChangeSet.Shot proposed : proposal.shots()) {
             int order = firstOrder + ids.size();
+            Long resolvedSceneId = null;
+            if (normalize(proposed.sceneCode()) != null) {
+                resolvedSceneId = sceneIdByCodeOrTitle.get(normalize(proposed.sceneCode()));
+            }
+            if (resolvedSceneId == null && normalize(proposed.sceneName()) != null) {
+                resolvedSceneId = sceneIdByCodeOrTitle.get(normalize(proposed.sceneName()));
+            }
+            if (resolvedSceneId == null && sceneIdByCodeOrTitle.size() == 2) {
+                resolvedSceneId = sceneIdByCodeOrTitle.values().iterator().next();
+            }
+
+            List<ShotRequiredEvent> requiredEvents = proposed.requiredEvents() == null ? List.of()
+                    : proposed.requiredEvents().stream()
+                            .filter(ev -> ev != null && normalize(ev.event()) != null)
+                            .map(ev -> new ShotRequiredEvent(ev.event().trim(), ev.startMs(), ev.endMs(),
+                                    !Boolean.FALSE.equals(ev.hardGate())))
+                            .toList();
+            ShotContinuityState continuityState = new ShotContinuityState(
+                    List.of(),
+                    null,
+                    proposed.mustShow() == null ? List.of() : proposed.mustShow(),
+                    null,
+                    proposed.constraints() == null ? List.of() : proposed.constraints(),
+                    requiredEvents,
+                    normalize(proposed.carryOverFromPrev()));
+
+            int durationSec = Objects.requireNonNullElse(proposed.durationSeconds(), 0);
+            Integer editMs = proposed.editDurationMs() != null ? proposed.editDurationMs()
+                    : (durationSec > 0 ? durationSec * 1000 : null);
+            Integer genMs = proposed.generationDurationMs() != null ? proposed.generationDurationMs()
+                    : (editMs != null ? Math.max(4000, editMs) : null);
+
             StoryboardShot shot = StoryboardShot.builder().projectId(projectId).chapterId(proposal.chapterId())
+                    .sceneId(resolvedSceneId)
                     .sortOrder(order).shotNumber(SHOT_NUMBER_FORMAT.formatted(order)).title(proposed.title().trim())
+                    .purpose(normalize(proposed.purpose()))
+                    .realityMode(proposed.realityMode())
                     .sceneName(normalize(proposed.sceneName())).shotType(normalize(proposed.shotType()))
-                    .cameraMovement(normalize(proposed.cameraMovement())).durationSeconds(Objects.requireNonNullElse(proposed.durationSeconds(), 0))
-                    .content(normalize(proposed.content())).dialogue(normalize(proposed.dialogue()))
+                    .cameraMovement(normalize(proposed.cameraMovement())).durationSeconds(durationSec)
+                    .driveMode(Objects.requireNonNullElse(proposed.driveMode(), ShotDriveMode.I2V))
+                    .motionDifficulty(Objects.requireNonNullElse(proposed.motionDifficulty(), MotionDifficulty.L2))
+                    .editDurationMs(editMs)
+                    .generationDurationMs(genMs)
+                    .content(normalize(proposed.content()))
+                    .startState(normalize(proposed.startState()))
+                    .coreChange(normalize(proposed.coreChange()))
+                    .endState(normalize(proposed.endState()))
+                    .continuityStateJson(codec != null && hasContinuityContent(continuityState) ? codec.write(continuityState) : null)
+                    .dialogue(normalize(proposed.dialogue()))
                     .soundEffect(normalize(proposed.soundEffect())).notes(normalize(proposed.notes()))
-                    .status(StoryboardShotStatus.DRAFT).createdBy(actor).updatedBy(actor).build();
+                    .status(StoryboardShotStatus.DRAFT)
+                    .contentVersion(1)
+                    .createdBy(actor).updatedBy(actor).build();
+            if (semanticFingerprint != null) {
+                shot.setSemanticHash(semanticFingerprint.shotHash(shot, continuityState));
+            }
             storyboardShotRepository.create(shot);
             ids.add(shot.getId());
         }
         workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, actor);
         return List.copyOf(ids);
+    }
+
+    private static boolean hasContinuityContent(ShotContinuityState state) {
+        return (state.mustShow() != null && !state.mustShow().isEmpty())
+                || (state.constraints() != null && !state.constraints().isEmpty())
+                || (state.requiredEvents() != null && !state.requiredEvents().isEmpty())
+                || state.carryOverFromPrev() != null;
     }
 
     /** 查询并校验项目内的分镜镜头。 */

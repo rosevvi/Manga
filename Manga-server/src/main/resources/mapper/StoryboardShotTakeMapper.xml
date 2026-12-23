@@ -27,6 +27,11 @@
         <result property="evaluationJson" column="evaluation_json"/>
         <result property="stale" column="stale"/>
         <result property="staleReason" column="stale_reason"/>
+        <result property="lipsyncArtifactId" column="lipsync_artifact_id"/>
+        <result property="lipsyncMediaUrl" column="lipsync_media_url"/>
+        <result property="lipsyncStatus" column="lipsync_status" javaType="com.manga.common.enums.LipSyncStatus"/>
+        <result property="motionRefUrl" column="motion_ref_url"/>
+        <result property="motionRefMetaJson" column="motion_ref_meta_json"/>
         <result property="createdAt" column="created_at"/>
         <result property="updatedAt" column="updated_at"/>
         <result property="createdBy" column="created_by"/>
@@ -37,7 +42,8 @@
         id, project_id, shot_id, take_no, experiment_group, drive_mode, generation_job_id, artifact_id,
         media_url, provider_key, model_name, generation_seconds, trim_start_ms, trim_end_ms,
         prompt_draft, submitted_prompt, input_snapshot_json, dependency_refs_json, review_status,
-        evaluation_json, stale, stale_reason, created_at, updated_at, created_by, updated_by
+        evaluation_json, stale, stale_reason, lipsync_artifact_id, lipsync_media_url, lipsync_status,
+        motion_ref_url, motion_ref_meta_json, created_at, updated_at, created_by, updated_by
     </sql>
 
     <select id="findByShotIds" resultMap="storyboardShotTakeResultMap">
@@ -128,5 +134,27 @@
         <foreach collection="takeIds" item="takeId" open="(" separator="," close=")">
             #{takeId}
         </foreach>
+    </update>
+
+    <update id="updateLipSync">
+        UPDATE manga_storyboard_shot_take
+        SET lipsync_artifact_id = #{lipsyncArtifactId},
+            lipsync_media_url = #{lipsyncMediaUrl},
+            lipsync_status = #{lipsyncStatus},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{takeId}
+    </update>
+
+    <update id="updateMotionRef">
+        UPDATE manga_storyboard_shot_take
+        SET <if test="driveMode != null">drive_mode = #{driveMode},</if>
+            motion_ref_url = #{motionRefUrl},
+            motion_ref_meta_json = #{motionRefMetaJson},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{takeId}
     </update>
 </mapper>

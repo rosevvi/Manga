@@ -13,9 +13,15 @@
         <result property="speakerName" column="speaker_name"/>
         <result property="dialogueType" column="dialogue_type"/>
         <result property="spokenText" column="spoken_text"/>
+        <result property="pronunciationText" column="pronunciation_text"/>
+        <result property="emotionStrength" column="emotion_strength"/>
         <result property="deliveryTone" column="delivery_tone"/>
         <result property="startOffsetMs" column="start_offset_ms"/>
         <result property="endOffsetMs" column="end_offset_ms"/>
+        <result property="audioArtifactId" column="audio_artifact_id"/>
+        <result property="audioUrl" column="audio_url"/>
+        <result property="actualDurationMs" column="actual_duration_ms"/>
+        <result property="ttsStatus" column="tts_status" javaType="com.manga.common.enums.TtsSynthesisStatus"/>
         <result property="sortOrder" column="sort_order"/>
         <result property="contentVersion" column="content_version"/>
         <result property="createdAt" column="created_at"/>
@@ -26,9 +32,17 @@
 
     <sql id="baseColumns">
         id, project_id, scene_id, script_dialogue_id, speaker_asset_id, speaker_name, dialogue_type,
-        spoken_text, delivery_tone, start_offset_ms, end_offset_ms, sort_order, content_version,
+        spoken_text, pronunciation_text, emotion_strength, delivery_tone, start_offset_ms, end_offset_ms,
+        audio_artifact_id, audio_url, actual_duration_ms, tts_status, sort_order, content_version,
         created_at, updated_at, created_by, updated_by
     </sql>
+
+    <select id="findByProjectAndId" resultMap="storyboardDialogueResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_storyboard_dialogue
+        WHERE project_id = #{projectId}
+          AND id = #{dialogueId}
+    </select>
 
     <select id="findBySceneId" resultMap="storyboardDialogueResultMap">
         SELECT <include refid="baseColumns"/>
@@ -56,15 +70,31 @@
             speaker_name = #{dialogue.speakerName},
             dialogue_type = #{dialogue.dialogueType},
             spoken_text = #{dialogue.spokenText},
+            pronunciation_text = #{dialogue.pronunciationText},
+            emotion_strength = #{dialogue.emotionStrength},
             delivery_tone = #{dialogue.deliveryTone},
             start_offset_ms = #{dialogue.startOffsetMs},
             end_offset_ms = #{dialogue.endOffsetMs},
+            tts_status = COALESCE(#{dialogue.ttsStatus}, tts_status),
             sort_order = #{dialogue.sortOrder},
             content_version = #{dialogue.contentVersion},
             updated_by = #{dialogue.updatedBy},
             updated_at = CURRENT_TIMESTAMP
         WHERE project_id = #{projectId}
           AND id = #{dialogue.id}
+    </update>
+
+    <update id="updateTtsResult">
+        UPDATE manga_storyboard_dialogue
+        SET audio_artifact_id = #{audioArtifactId},
+            audio_url = #{audioUrl},
+            actual_duration_ms = #{actualDurationMs},
+            end_offset_ms = COALESCE(#{endOffsetMs}, end_offset_ms),
+            tts_status = #{ttsStatus},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{dialogueId}
     </update>
 
     <delete id="deleteMissingInScene">

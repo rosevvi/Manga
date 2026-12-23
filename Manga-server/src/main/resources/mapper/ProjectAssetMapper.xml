@@ -8,7 +8,7 @@
         SELECT id, project_id, asset_kind, display_name, overview, role_label,
                identity_description, age_group, appearance_description, costume_description,
                location_description, environment_description, lighting_description, material_description,
-               primary_visual_id, parent_asset_id, spatial_relation, spatial_slots_json,
+               primary_visual_id, parent_asset_id, spatial_relation, spatial_slots_json, voice_profile_json,
                created_at, updated_at, created_by, updated_by
         FROM manga_project_asset
         WHERE project_id = #{projectId}
@@ -23,7 +23,7 @@
         SELECT id, project_id, asset_kind, display_name, overview, role_label,
                identity_description, age_group, appearance_description, costume_description,
                location_description, environment_description, lighting_description, material_description,
-               primary_visual_id, parent_asset_id, spatial_relation, spatial_slots_json,
+               primary_visual_id, parent_asset_id, spatial_relation, spatial_slots_json, voice_profile_json,
                created_at, updated_at, created_by, updated_by
         FROM manga_project_asset
         WHERE project_id = #{projectId}
@@ -53,6 +53,15 @@
     <update id="updateSpatialSlots">
         UPDATE manga_project_asset
         SET spatial_slots_json = #{spatialSlotsJson},
+            updated_by = #{updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{assetId}
+    </update>
+
+    <update id="updateVoiceProfile">
+        UPDATE manga_project_asset
+        SET voice_profile_json = #{voiceProfileJson},
             updated_by = #{updatedBy},
             updated_at = CURRENT_TIMESTAMP
         WHERE project_id = #{projectId}

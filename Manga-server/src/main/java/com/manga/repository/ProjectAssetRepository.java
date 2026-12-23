@@ -69,6 +69,11 @@ public class ProjectAssetRepository {
         return assets.updateSpatialSlots(projectId, assetId, spatialSlotsJson, actor);
     }
 
+    /** 更新角色资产的固定音色档案 JSON。 */
+    public int updateVoiceProfile(long projectId, long assetId, String voiceProfileJson, String actor) {
+        return assets.updateVoiceProfile(projectId, assetId, voiceProfileJson, actor);
+    }
+
     /** 更新资产视觉项的多态衣橱/状态变体标签。 */
     public int updateVisualVariantTag(long visualId, String variantTag, String actor) {
         return visuals.updateVariantTag(visualId, variantTag, actor);

@@ -3,11 +3,13 @@ package com.manga.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.manga.common.enums.TtsSynthesisStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
@@ -37,12 +39,24 @@ public class StoryboardDialogue {
     private String dialogueType;
     /** 原台词或旁白文本。 */
     private String spokenText;
+    /** TTS 多音字同音校准稿（为空时直接朗读 spokenText）。 */
+    private String pronunciationText;
+    /** TTS 情感强度（0.10–0.50，控制语气夸张度避免过曝失真）。 */
+    private BigDecimal emotionStrength;
     /** 语气与表演副文本。 */
     private String deliveryTone;
     /** 场次时间线起始偏移（毫秒）。 */
     private Integer startOffsetMs;
     /** 场次时间线结束偏移（毫秒）。 */
     private Integer endOffsetMs;
+    /** TTS 对白干声产物主键。 */
+    private Long audioArtifactId;
+    /** TTS 对白干声播放地址。 */
+    private String audioUrl;
+    /** 实测音频时长（毫秒），用于反推镜头剪辑与视频生成时长。 */
+    private Integer actualDurationMs;
+    /** TTS 合成状态。 */
+    private TtsSynthesisStatus ttsStatus;
     /** 场次内对白顺序。 */
     private Integer sortOrder;
     /** 实质语义版本号（台词文本、说话人或语气变更时递增）。 */

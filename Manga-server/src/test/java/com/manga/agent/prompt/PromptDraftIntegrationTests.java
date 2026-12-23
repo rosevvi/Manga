@@ -77,7 +77,7 @@ class PromptDraftIntegrationTests {
         var result = complete(project, started);
         assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
         assertThat(result.value()).isEqualTo(candidate);
-        assertThat(instruction.get()).contains("视频模型只会收到你写的这一段文字", "夜雨里阿宁跨上渡船", "阿宁：快走", "木桨入水",
+        assertThat(instruction.get()).contains("The downstream video model ONLY sees your compiled prompt", "夜雨里阿宁跨上渡船", "阿宁：快走", "木桨入水",
                 "\"seconds\":8", "\"aspectRatio\":\"9:16\"").doesNotContain("早晨海岸", "旧提示词");
         assertThat(shots.findByProjectAndId(project, shot).orElseThrow().getVideoPrompt()).isEqualTo("旧提示词");
         assertThat(drafts.start(project, USER, request)).isEqualTo(result);
@@ -104,8 +104,9 @@ class PromptDraftIntegrationTests {
         assertThat(result.value()).isEqualTo("阿宁的三视图");
         assertThat(instruction.get()).contains("三视图同一比例", "深蓝斗篷，银色衣扣", "\"width\":1536").doesNotContain("浅色外衣");
         assertThat(assets.findVisuals(List.of(character))).hasSize(1);
+        var foreignFront = front(character(project(), "异域旅人"), "异界披风");
         var wrongReference = new PromptDraftRequest.ImageDraft(AssetVisualKind.TURNAROUND, "", null,
-                List.of(otherFront), 1536, 1024);
+                List.of(foreignFront), 1536, 1024);
         assertThatThrownBy(() -> drafts.start(project, USER, imageRequest(character, wrongReference)))
                 .isInstanceOf(BusinessException.class);
     }

@@ -31,7 +31,13 @@ public enum ProjectResponseCode implements ResponseCode {
     /** 上一镜缺少可用末帧，无法执行跨镜末帧接续。 */
     STORYBOARD_FRAME_CARRYOVER_UNAVAILABLE("STORYBOARD_FRAME_CARRYOVER_UNAVAILABLE", "上一镜尚未采纳可接续的参考关键帧"),
     /** VLM 多模态质检模型不可用或调用失败。 */
-    STORYBOARD_VLM_UNAVAILABLE("STORYBOARD_VLM_UNAVAILABLE", "未配置可用的多模态 VLM 模型或调用失败");
+    STORYBOARD_VLM_UNAVAILABLE("STORYBOARD_VLM_UNAVAILABLE", "未配置可用的多模态 VLM 模型或调用失败"),
+    /** 场次对白记录不存在或无权访问。 */
+    STORYBOARD_DIALOGUE_NOT_FOUND("STORYBOARD_DIALOGUE_NOT_FOUND", "场次对白不存在或无权访问"),
+    /** 多轨时间线记录不存在或无权访问。 */
+    STORYBOARD_TIMELINE_NOT_FOUND("STORYBOARD_TIMELINE_NOT_FOUND", "时间线不存在或无权访问"),
+    /** TTS 语音合成模型未配置或调用失败。 */
+    STORYBOARD_TTS_UNAVAILABLE("STORYBOARD_TTS_UNAVAILABLE", "未配置可用的语音合成服务或合成失败");
 
     /** 稳定业务编码。 */
     private final String code;

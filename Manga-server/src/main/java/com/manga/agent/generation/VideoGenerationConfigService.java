@@ -40,7 +40,8 @@ public class VideoGenerationConfigService {
                 .filter(config -> supports(config.getProviderType(), config.getBaseUrl(), config.getDefaultModel()))
                 .map(config -> new ImageGenerationOption(route(config.getProviderType()), config.getId(),
                         config.getName(), config.getDefaultModel(), List.of(), false,
-                        VideoOutputOptions.forModel(config.getProviderType(), config.getDefaultModel())))
+                        VideoOutputOptions.forModel(config.getProviderType(), config.getDefaultModel())
+                                .withOverride(configs.parseCapabilityOverride(config.getCapabilityOverrideJson()))))
                 .toList();
     }
 
@@ -50,8 +51,12 @@ public class VideoGenerationConfigService {
         Long configId = input.configId() == null ? options(userId).stream().findFirst().map(ImageGenerationOption::configId)
                 .orElseThrow(() -> new BusinessException(GenerationError.INVALID)) : input.configId();
         ResolvedAiProviderConfig config = resolve(configId, userId);
+        var override = repository == null || configs == null ? null : repository.findOwnedById(configId, userId)
+                .map(c -> configs.parseCapabilityOverride(c.getCapabilityOverrideJson()))
+                .orElse(null);
 
-        VideoOutputOptions options = VideoOutputOptions.forModel(config.providerType(), config.defaultModel());
+        VideoOutputOptions options = VideoOutputOptions.forModel(config.providerType(), config.defaultModel())
+                .withOverride(override);
         options.validate(input);
 
         String firstFrame = normalizeMediaRef(input.firstFrameImage(), false);

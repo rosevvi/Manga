@@ -5,9 +5,11 @@ import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.generation.VideoGenerationConfigService;
+import com.manga.agent.generation.VideoOutputOptions;
 import com.manga.agent.prompt.StoryboardVideoPromptCompiler;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiProxyType;
+import com.manga.common.enums.LipSyncStatus;
 import com.manga.common.enums.ModelCallTimeout;
 import com.manga.common.enums.MotionDifficulty;
 import com.manga.common.enums.NarrativeRealityMode;
@@ -20,8 +22,17 @@ import com.manga.common.enums.ShotDriveMode;
 import com.manga.common.enums.ShotFrameRole;
 import com.manga.common.enums.ShotMediaReviewStatus;
 import com.manga.common.enums.StoryboardShotStatus;
+import com.manga.common.enums.TimelineExportStatus;
+import com.manga.common.enums.TtsSynthesisStatus;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.ResolvedAiProviderConfig;
+import com.manga.dto.VideoCapabilityOverride;
+import com.manga.dto.directing.StoryboardAudioMotionContracts.DialogueTtsSynthesizeRequest;
+import com.manga.dto.directing.StoryboardAudioMotionContracts.MotionRefAttachRequest;
+import com.manga.dto.directing.StoryboardAudioMotionContracts.TakeLipSyncRequest;
+import com.manga.dto.directing.StoryboardAudioMotionContracts.TimelineBuildRequest;
+import com.manga.dto.directing.StoryboardAudioMotionContracts.TimelineExportRequest;
+import com.manga.dto.directing.StoryboardAudioMotionContracts.VoiceProfileUpdateRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.DialogueItemRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.SceneDialoguesSaveRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.SceneExperimentSummaryResponse;
@@ -38,6 +49,7 @@ import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeUpdateReques
 import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
 import com.manga.dto.directing.StoryboardDirectingModels.AnimaticReviewRecord;
 import com.manga.dto.directing.StoryboardDirectingModels.CharacterShotState;
+import com.manga.dto.directing.StoryboardDirectingModels.MotionRefMeta;
 import com.manga.dto.directing.StoryboardDirectingModels.QcBudgetPolicy;
 import com.manga.dto.directing.StoryboardDirectingModels.QcEventCheckItem;
 import com.manga.dto.directing.StoryboardDirectingModels.QcIssueItem;
@@ -48,6 +60,8 @@ import com.manga.dto.directing.StoryboardDirectingModels.ShotRequiredEvent;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotTakeEvaluation;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotTrigger;
 import com.manga.dto.directing.StoryboardDirectingModels.SpatialSlot;
+import com.manga.dto.directing.StoryboardDirectingModels.TimelineMixConfig;
+import com.manga.dto.directing.StoryboardDirectingModels.VoiceProfile;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AcknowledgeStaleRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AnimaticReviewSaveRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AssetDirectingMetaUpdateRequest;
@@ -69,9 +83,15 @@ import com.manga.mapper.StoryboardSceneMapper;
 import com.manga.mapper.StoryboardShotFrameMapper;
 import com.manga.mapper.StoryboardShotMapper;
 import com.manga.mapper.StoryboardShotTakeMapper;
+import com.manga.mapper.TimelineClipMapper;
+import com.manga.mapper.TimelineMapper;
+import com.manga.mapper.TimelineTrackMapper;
 import com.manga.repository.ProjectAssetRepository;
 import com.manga.repository.StoryboardDirectingRepository;
 import com.manga.repository.StoryboardQcRepository;
+import com.manga.repository.StoryboardShotRepository;
+import com.manga.repository.TimelineRepository;
+import com.manga.service.storage.LocalStorageStrategy;
 import jakarta.validation.Validation;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
@@ -605,6 +625,290 @@ class StoryboardDirectingPipelineTests {
                 });
     }
 
+    @Test
+    void p35CustomCapabilityAutoDirectP4AudioTimelineAndP5MotionControlClosedLoop() throws Exception {
+        // 1. 验证用户显式自定义视频能力覆盖（突破模型名前缀限制）
+        VideoOutputOptions base = new VideoOutputOptions(
+                List.of("720P"), 4, 5, 1, false, false, List.of());
+        VideoOutputOptions overridden = base.withOverride(new VideoCapabilityOverride(
+                List.of("720P", "1080P"), 4, 10, 4, true, true, true, true, "zh"));
+        assertThat(overridden.resolutions()).containsExactly("720P", "1080P");
+        assertThat(overridden.minSeconds()).isEqualTo(4);
+        assertThat(overridden.maxSeconds()).isEqualTo(10);
+        assertThat(overridden.supportsSeed()).isTrue();
+        assertThat(overridden.supportsAudio()).isTrue();
+        assertThat(overridden.maxReferenceImages()).isEqualTo(4);
+
+        // 2. 验证纯 Java WAV RIFF 头精确时长探测（2400ms 16kHz mono PCM = 76800 bytes）
+        StoryboardAudioDurationProbe durationProbe = new StoryboardAudioDurationProbe();
+        byte[] fakeWav = buildSilentWavBytes(16000, 1, 16, 2400);
+        assertThat(durationProbe.probeDurationMs(fakeWav, "交出功法")).isEqualTo(2400);
+
+        // 3. 启动 V36+V37+V38 全量迁移后的 H2 数据库测试 P4 + P5 全链路
+        DataSource dataSource = createMigratedH2DataSource();
+        seedBaselineRows(dataSource);
+        SqlSessionFactory factory = createSqlSessionFactory(dataSource);
+        SqlSessionTemplate template = new SqlSessionTemplate(factory);
+
+        ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+        ChangeSetCodec codec = new ChangeSetCodec(objectMapper, Validation.buildDefaultValidatorFactory().getValidator());
+
+        StoryboardDirectingRepository directingRepo = new StoryboardDirectingRepository(
+                template.getMapper(StoryboardSceneMapper.class),
+                template.getMapper(StoryboardDialogueMapper.class),
+                template.getMapper(StoryboardShotMapper.class),
+                template.getMapper(StoryboardShotFrameMapper.class),
+                template.getMapper(StoryboardShotTakeMapper.class),
+                template.getMapper(GenerationJobMapper.class),
+                template.getMapper(CreativeArtifactMapper.class));
+        ProjectAssetRepository assetRepo = new ProjectAssetRepository(
+                template.getMapper(ProjectAssetMapper.class),
+                template.getMapper(ScriptChapterAssetRefMapper.class),
+                template.getMapper(AssetVisualMapper.class),
+                template.getMapper(AssetVisualReferenceMapper.class),
+                template.getMapper(CreativeArtifactMapper.class));
+        TimelineRepository timelineRepo = new TimelineRepository(
+                template.getMapper(TimelineMapper.class),
+                template.getMapper(TimelineTrackMapper.class),
+                template.getMapper(TimelineClipMapper.class));
+
+        MangaProject project = MangaProject.builder()
+                .id(PROJECT_ID).ownerUserId(USER_ID).name("玄鉴仙族").artStyle("anime_cn").build();
+        ProjectService projectService = mock(ProjectService.class);
+        when(projectService.requireAccessibleProject(PROJECT_ID, USER_ID)).thenReturn(project);
+        ProjectRevisionService revisionService = mock(ProjectRevisionService.class);
+        when(revisionService.lock(PROJECT_ID, USER_ID)).thenReturn(project);
+        MediaStorageService mediaStorage = mock(MediaStorageService.class);
+        when(mediaStorage.normalizeStoredMediaReference(anyString())).thenAnswer(inv -> inv.getArgument(0));
+        when(mediaStorage.isLocalUploadPath(anyString())).thenAnswer(inv -> {
+            String arg = inv.getArgument(0);
+            return arg != null && arg.startsWith("/uploads/");
+        });
+        when(mediaStorage.readVideoInput(org.mockito.ArgumentMatchers.eq("/uploads/tts/dlg1.wav"),
+                org.mockito.ArgumentMatchers.eq(USER_ID), org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(fakeWav);
+        when(mediaStorage.previewGeneratedMedia(anyString())).thenAnswer(inv -> "signed:" + inv.getArgument(0));
+        when(mediaStorage.previewUserImage(anyString(), org.mockito.ArgumentMatchers.anyLong())).thenAnswer(inv -> "img:" + inv.getArgument(0));
+        when(mediaStorage.previewUserAudio(anyString(), org.mockito.ArgumentMatchers.anyLong())).thenAnswer(inv -> "aud:" + inv.getArgument(0));
+
+        StoryboardSemanticFingerprint fingerprint = new StoryboardSemanticFingerprint(codec);
+        StoryboardLineageService lineageService = new StoryboardLineageService(directingRepo, fingerprint, codec);
+        StoryboardMediaLifecycleService mediaService = new StoryboardMediaLifecycleService(
+                directingRepo, assetRepo, projectService, revisionService, mediaStorage, lineageService, codec, objectMapper);
+        VideoGenerationConfigService videoConfigs = mock(VideoGenerationConfigService.class);
+        when(videoConfigs.options(USER_ID)).thenReturn(List.of());
+        StoryboardSceneService sceneService = new StoryboardSceneService(
+                directingRepo, template.getMapper(ProjectScriptDialogueMapper.class),
+                projectService, revisionService, mediaStorage, fingerprint, new StoryboardContinuityValidator(),
+                lineageService, mediaService, new StoryboardVideoPromptCompiler(videoConfigs), codec);
+
+        // 4. 验证 AI 自动拆场结构化 JSON 落库（V2 导演场次 + 独立对白 + 镜头三态）
+        StoryboardShotRepository shotRepo = new StoryboardShotRepository(template.getMapper(StoryboardShotMapper.class));
+        StoryboardAutoDirectingService autoDirecting = new StoryboardAutoDirectingService(
+                revisionService, assetRepo, directingRepo, shotRepo,
+                sceneService, fingerprint, null, null, codec, objectMapper);
+        String aiJson = """
+                {
+                  "scenes": [
+                    {
+                      "sceneCode": "SCENE-AUTO-01",
+                      "title": "云海高空劫道",
+                      "realityMode": "PHYSICAL",
+                      "coreConflict": "蒙面女修半空拦截李江群逼交功法，李江群决意抵抗",
+                      "perspective": "第三人称客观对峙",
+                      "lightingDirection": "逆光残阳自右上方打下",
+                      "spatialAxis": "李江群居左持剑，蒙面女修居右悬空对峙",
+                      "dialogues": [
+                        {"speakerName": "蒙面女修", "dialogueType": "DIALOGUE", "spokenText": "交出太阴功法，饶你不死。", "deliveryTone": "冷冽压迫", "startOffsetMs": 200, "endOffsetMs": 2600},
+                        {"speakerName": "李江群", "dialogueType": "DIALOGUE", "spokenText": "休想！", "deliveryTone": "决绝低喝", "startOffsetMs": 3200, "endOffsetMs": 4500}
+                      ],
+                      "shots": [
+                        {
+                          "title": "蒙面女修冷声威逼",
+                          "purpose": "交代蒙面反派威逼动机",
+                          "shotType": "中近景",
+                          "cameraMovement": "缓慢推镜",
+                          "driveMode": "I2V",
+                          "motionDifficulty": "L2",
+                          "editDurationMs": 3000,
+                          "generationDurationMs": 4000,
+                          "content": "黑纱蒙面女修悬停云海右侧，冷目逼视发声",
+                          "startState": "黑纱蒙面女修双袖垂立于右半画",
+                          "coreChange": "女修抬指指向左侧，袖摆随风猎猎",
+                          "endState": "手指停在画左方向，目光冷峻",
+                          "triggerDialogueIndex": 0,
+                          "speakerVisible": true
+                        },
+                        {
+                          "title": "李江群听后转头握剑",
+                          "purpose": "展示听者压迫感与抵抗决心",
+                          "shotType": "中景",
+                          "cameraMovement": "固定机位",
+                          "driveMode": "I2V",
+                          "motionDifficulty": "L4",
+                          "editDurationMs": 2800,
+                          "generationDurationMs": 4000,
+                          "content": "李江群在云海左侧听见画外威逼声，右手握紧长剑转头迎视",
+                          "startState": "李江群右手垂握长剑立于左侧",
+                          "coreChange": "听见威逼声后迅速转头抬剑横于胸前",
+                          "endState": "剑锋斜指右上方，眼神坚定",
+                          "triggerDialogueIndex": 0,
+                          "speakerVisible": false
+                        },
+                        {
+                          "title": "李江群正面怒喝回应",
+                          "purpose": "正面露脸发声回击",
+                          "shotType": "特写",
+                          "cameraMovement": "固定机位",
+                          "driveMode": "I2V",
+                          "motionDifficulty": "L2",
+                          "editDurationMs": 2500,
+                          "generationDurationMs": 4000,
+                          "content": "李江群正面特写，目光凛冽吐字铿锵",
+                          "startState": "李江群正对镜头眉头紧锁",
+                          "coreChange": "张口低喝一声，眼神凌厉",
+                          "endState": "下颌紧绷凝视画右",
+                          "triggerDialogueIndex": 1,
+                          "speakerVisible": true
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """;
+        List<SceneView> autoScenes = autoDirecting.persistStructuredDirectingJson(
+                PROJECT_ID, CHAPTER_ID, USER_ID, "test", aiJson, assetRepo.findProject(PROJECT_ID));
+        assertThat(autoScenes).hasSize(1);
+        SceneView autoScene = autoScenes.getFirst();
+        assertThat(autoScene.dialogues()).hasSize(2);
+        assertThat(autoScene.shots()).hasSize(3);
+
+        // 5. P4 角色固定音色档案 + 对白干声绑定实测时长 + 反推镜头时长
+        StoryboardTtsService ttsService = new StoryboardTtsService(
+                directingRepo, assetRepo, projectService, revisionService,
+                null, null, mediaStorage, mediaService, durationProbe, codec, objectMapper);
+        var updatedAsset = ttsService.updateCharacterVoiceProfile(
+                PROJECT_ID, 101L, USER_ID, "test",
+                new VoiceProfileUpdateRequest(new VoiceProfile("MINIMAX_T2A", null, "male-qn-qingse", "speech-02-hd", null, 1.05, 0, 0.35, "沉稳青年剑修")));
+        assertThat(updatedAsset.voiceProfile()).isNotNull();
+        assertThat(updatedAsset.voiceProfile().voiceId()).isEqualTo("male-qn-qingse");
+
+        Long dlg1Id = autoScene.dialogues().get(0).id();
+        var ttsResp = ttsService.synthesizeDialogue(
+                PROJECT_ID, dlg1Id, USER_ID, "test",
+                new DialogueTtsSynthesizeRequest("交出太阴功法，饶你不死。", 0.32, null, null, null, "/uploads/tts/dlg1.wav", null));
+        assertThat(ttsResp.ttsStatus()).isEqualTo(TtsSynthesisStatus.READY);
+        assertThat(ttsResp.actualDurationMs()).isEqualTo(2400);
+
+        var backCalc = ttsService.backCalculateShotDurations(PROJECT_ID, autoScene.id(), USER_ID, "test", true);
+        assertThat(backCalc.updatedShotCount()).isGreaterThanOrEqualTo(1);
+        assertThat(backCalc.items().get(0).recommendedEditDurationMs()).isEqualTo(2800); // 2400 + 400ms 呼吸余量
+        assertThat(backCalc.items().get(0).recommendedGenerationDurationMs()).isEqualTo(4000);
+
+        // 6. P4 按需口型同步门禁：蒙面女修自动 SKIPPED_MASKED、画外听者镜自动 SKIPPED_OFFSCREEN、正面露脸李江群放行并绑定 READY
+        StoryboardLipSyncService lipSyncService = new StoryboardLipSyncService(
+                directingRepo, assetRepo, projectService, revisionService, mediaStorage, codec);
+        Long maskedShotId = autoScene.shots().get(0).id();
+        Long listenerShotId = autoScene.shots().get(1).id();
+        Long frontalShotId = autoScene.shots().get(2).id();
+
+        ShotTakeView maskedTake = mediaService.createTake(PROJECT_ID, maskedShotId, USER_ID, "test",
+                new ShotTakeCreateRequest("PROD", ShotDriveMode.I2V, null, null, "/uploads/s1.mp4", "V", "m", 4, 0, 2800, null, null, null, null, true));
+        ShotTakeView listenerTake = mediaService.createTake(PROJECT_ID, listenerShotId, USER_ID, "test",
+                new ShotTakeCreateRequest("PROD", ShotDriveMode.I2V, null, null, "/uploads/s2.mp4", "V", "m", 4, 200, 2900, null, null, null, null, true));
+        ShotTakeView frontalTake = mediaService.createTake(PROJECT_ID, frontalShotId, USER_ID, "test",
+                new ShotTakeCreateRequest("PROD", ShotDriveMode.I2V, null, null, "/uploads/s3.mp4", "V", "m", 4, 0, 2500, null, null, null, null, true));
+
+        var maskedLip = lipSyncService.processTakeLipSync(PROJECT_ID, maskedShotId, maskedTake.id(), USER_ID, "test", new TakeLipSyncRequest(null, null, null, false));
+        assertThat(maskedLip.skipped()).isTrue();
+        assertThat(maskedLip.lipsyncStatus()).isEqualTo(LipSyncStatus.SKIPPED_MASKED);
+
+        var listenerLip = lipSyncService.processTakeLipSync(PROJECT_ID, listenerShotId, listenerTake.id(), USER_ID, "test", new TakeLipSyncRequest(null, null, null, false));
+        assertThat(listenerLip.skipped()).isTrue();
+        assertThat(listenerLip.lipsyncStatus()).isEqualTo(LipSyncStatus.SKIPPED_OFFSCREEN);
+
+        var frontalLip = lipSyncService.processTakeLipSync(PROJECT_ID, frontalShotId, frontalTake.id(), USER_ID, "test",
+                new TakeLipSyncRequest(null, "/uploads/s3_lipsync.mp4", null, false));
+        assertThat(frontalLip.skipped()).isFalse();
+        assertThat(frontalLip.lipsyncStatus()).isEqualTo(LipSyncStatus.READY);
+
+        // 7. P4 多轨时间线装配（自动优先采纳口型版 + J/L-Cut + BGM 闪避 + EBU R128 + SRT 导出）
+        LocalStorageStrategy localStorage = mock(LocalStorageStrategy.class);
+        when(localStorage.resolveLocalMediaPath(anyString())).thenReturn(Optional.empty());
+        FfmpegTimelineExporter exporter = new FfmpegTimelineExporter(mediaStorage, localStorage);
+        StoryboardTimelineService timelineService = new StoryboardTimelineService(
+                timelineRepo, directingRepo, projectService, revisionService, mediaStorage, exporter, durationProbe, codec);
+
+        var timeline = timelineService.buildFromScene(PROJECT_ID, USER_ID, "test",
+                new TimelineBuildRequest(autoScene.id(), "云海对峙精剪", 24, 1920, 1080, "/uploads/bgm.mp3", TimelineMixConfig.defaults()));
+        assertThat(timeline.tracks()).hasSize(5);
+        // 第 3 镜视频轨自动采用了口型同步后的 /uploads/s3_lipsync.mp4
+        assertThat(timeline.tracks().get(0).clips().get(2).mediaUrl()).isEqualTo("/uploads/s3_lipsync.mp4");
+        // 第 2 镜保留了独立裁切点 trimStart=200ms
+        assertThat(timeline.tracks().get(0).clips().get(1).sourceTrimStartMs()).isEqualTo(200);
+
+        var exported = timelineService.exportTimeline(PROJECT_ID, timeline.id(), USER_ID, "test",
+                new TimelineExportRequest(TimelineMixConfig.defaults(), true));
+        assertThat(exported.exportStatus()).isEqualTo(TimelineExportStatus.SCRIPT_ONLY);
+        assertThat(exported.exportScript()).contains("loudnorm=I=-16.0:TP=-1.5:LRA=11.0");
+        assertThat(exported.exportScript()).contains("sidechaincompress");
+        assertThat(exported.exportScript()).contains("adelay=200|200");
+        assertThat(exported.srtContent()).contains("00:00:00,200 --> 00:00:02,600");
+        assertThat(exported.srtContent()).contains("交出太阴功法，饶你不死。");
+
+        // 8. P5 L4/L5 动作控制（3D 白模挂载）与 ROI 对比报表
+        StoryboardMotionControlService motionService = new StoryboardMotionControlService(
+                directingRepo, projectService, revisionService, mediaStorage, mediaService, codec);
+        ShotTakeView whiteboxTake = mediaService.createTake(PROJECT_ID, listenerShotId, USER_ID, "test",
+                new ShotTakeCreateRequest("WB", ShotDriveMode.I2V, null, null, "/uploads/s2_wb.mp4", "V", "m", 4, 0, 2800, null, null, null, null, true));
+        ShotTakeView attached = motionService.attachMotionReference(PROJECT_ID, listenerShotId, whiteboxTake.id(), USER_ID, "test",
+                new MotionRefAttachRequest("/uploads/whitebox/s2.webm",
+                        new MotionRefMeta("WHITEBOX_3D", 0.80, "REFERENCE_MOTION",
+                                "/uploads/whitebox/start.png", "/uploads/whitebox/end.png", "{}", "{}", "第三视角抬剑"),
+                        true));
+        assertThat(attached.driveMode()).isEqualTo(ShotDriveMode.MOTION_REF);
+        assertThat(attached.motionRefMeta().sourceType()).isEqualTo("WHITEBOX_3D");
+
+        mediaService.updateTake(PROJECT_ID, listenerShotId, listenerTake.id(), USER_ID, "test",
+                new ShotTakeUpdateRequest("BASE", 200, 2900, ShotMediaReviewStatus.REJECTED,
+                        new ShotTakeEvaluation(false, "未抬剑", null, 0, 2, 900, "S4", 200, 30000L, 60000L, null), false, false));
+        mediaService.updateTake(PROJECT_ID, listenerShotId, whiteboxTake.id(), USER_ID, "test",
+                new ShotTakeUpdateRequest("WB", 0, 2800, ShotMediaReviewStatus.APPROVED,
+                        new ShotTakeEvaluation(true, "清晰抬剑", null, 2, 2, null, null, 220, 35000L, 45000L, null), false, true));
+
+        var roi = motionService.summarizeMotionRoi(PROJECT_ID, autoScene.id(), USER_ID);
+        assertThat(roi.l4L5ShotCount()).isEqualTo(1);
+        assertThat(roi.rows()).hasSize(2);
+        assertThat(roi.recommendation()).contains("MOTION_REF/WHITEBOX_3D");
+    }
+
+    /** 构造标准 RIFF PCM WAV 字节数组，用于精确验证无 ffprobe 环境下的时长解析。 */
+    private static byte[] buildSilentWavBytes(int sampleRate, int channels, int bitsPerSample, int durationMs) {
+        int byteRate = sampleRate * channels * (bitsPerSample / 8);
+        int dataSize = (int) Math.round((byteRate * (long) durationMs) / 1000.0);
+        byte[] wav = new byte[44 + dataSize];
+        wav[0] = 'R'; wav[1] = 'I'; wav[2] = 'F'; wav[3] = 'F';
+        writeLeInt(wav, 4, 36 + dataSize);
+        wav[8] = 'W'; wav[9] = 'A'; wav[10] = 'V'; wav[11] = 'E';
+        wav[12] = 'f'; wav[13] = 'm'; wav[14] = 't'; wav[15] = ' ';
+        writeLeInt(wav, 16, 16);
+        wav[20] = 1; wav[22] = (byte) channels;
+        writeLeInt(wav, 24, sampleRate);
+        writeLeInt(wav, 28, byteRate);
+        wav[32] = (byte) (channels * (bitsPerSample / 8));
+        wav[34] = (byte) bitsPerSample;
+        wav[36] = 'd'; wav[37] = 'a'; wav[38] = 't'; wav[39] = 'a';
+        writeLeInt(wav, 40, dataSize);
+        return wav;
+    }
+
+    private static void writeLeInt(byte[] buf, int offset, int value) {
+        buf[offset] = (byte) (value & 0xFF);
+        buf[offset + 1] = (byte) ((value >>> 8) & 0xFF);
+        buf[offset + 2] = (byte) ((value >>> 16) & 0xFF);
+        buf[offset + 3] = (byte) ((value >>> 24) & 0xFF);
+    }
+
     private static DataSource createMigratedH2DataSource() throws Exception {
         DriverManagerDataSource ds = new DriverManagerDataSource(
                 "jdbc:h2:mem:storyboard_v2_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE",
@@ -759,6 +1063,11 @@ class StoryboardDirectingPipelineTests {
                         submitted_at TIMESTAMP NULL,
                         finished_at TIMESTAMP NULL
                     );
+                    CREATE TABLE manga_ai_provider_config (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        owner_user_id BIGINT NOT NULL,
+                        name VARCHAR(120) NOT NULL
+                    );
                     CREATE TABLE manga_creative_artifact (
                         id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                         job_id VARCHAR(64) NOT NULL,
@@ -774,7 +1083,8 @@ class StoryboardDirectingPipelineTests {
                     """);
             for (String migration : List.of(
                     "db/migration/V36__storyboard_v2_directing_and_candidates.sql",
-                    "db/migration/V37__storyboard_v2_qc_and_vlm_calibration.sql")) {
+                    "db/migration/V37__storyboard_v2_qc_and_vlm_calibration.sql",
+                    "db/migration/V38__storyboard_v2_audio_timeline_and_motion.sql")) {
                 String sqlScript = new ClassPathResource(migration).getContentAsString(StandardCharsets.UTF_8);
                 for (String statement : sqlScript.split(";")) {
                     String cleaned = statement.replaceAll("(?m)^--.*$", "").strip();
@@ -840,6 +1150,9 @@ class StoryboardDirectingPipelineTests {
         config.addMapper(AssetVisualMapper.class);
         config.addMapper(AssetVisualReferenceMapper.class);
         config.addMapper(ProjectScriptDialogueMapper.class);
+        config.addMapper(TimelineMapper.class);
+        config.addMapper(TimelineTrackMapper.class);
+        config.addMapper(TimelineClipMapper.class);
         factory.setConfiguration(config);
         factory.setMapperLocations(
                 new ClassPathResource("mapper/StoryboardSceneMapper.xml"),
@@ -853,7 +1166,10 @@ class StoryboardDirectingPipelineTests {
                 new ClassPathResource("mapper/ProjectAssetMapper.xml"),
                 new ClassPathResource("mapper/AssetVisualMapper.xml"),
                 new ClassPathResource("mapper/AssetVisualReferenceMapper.xml"),
-                new ClassPathResource("mapper/ProjectScriptDialogueMapper.xml"));
+                new ClassPathResource("mapper/ProjectScriptDialogueMapper.xml"),
+                new ClassPathResource("mapper/TimelineMapper.xml"),
+                new ClassPathResource("mapper/TimelineTrackMapper.xml"),
+                new ClassPathResource("mapper/TimelineClipMapper.xml"));
         return factory.getObject();
     }
 }

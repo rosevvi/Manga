@@ -2,12 +2,15 @@ package com.manga.dto.directing;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.manga.agent.generation.GenerationJobStatus;
+import com.manga.common.enums.LipSyncStatus;
 import com.manga.common.enums.MotionDifficulty;
 import com.manga.common.enums.NarrativeRealityMode;
 import com.manga.common.enums.ShotDriveMode;
 import com.manga.common.enums.ShotFrameRole;
 import com.manga.common.enums.ShotMediaReviewStatus;
 import com.manga.common.enums.StoryboardShotStatus;
+import com.manga.common.enums.TtsSynthesisStatus;
+import com.manga.dto.directing.StoryboardDirectingModels.MotionRefMeta;
 import com.manga.dto.directing.StoryboardDirectingModels.SceneDirectingNotes;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotContinuityState;
 import com.manga.dto.directing.StoryboardDirectingModels.ShotDependencyRefs;
@@ -62,8 +65,24 @@ public final class StoryboardDirectingContracts {
             @NotBlank @Size(max = 2000) String spokenText,
             @Size(max = 120) String deliveryTone,
             @Min(0) Integer startOffsetMs,
-            @Min(0) Integer endOffsetMs
+            @Min(0) Integer endOffsetMs,
+            @Size(max = 2000) String pronunciationText,
+            Double emotionStrength
     ) {
+        /** 兼容九参构造（不指定多音字校准稿与情感强度）。 */
+        public DialogueItemRequest(
+                Long id,
+                Long scriptDialogueId,
+                Long speakerAssetId,
+                String speakerName,
+                String dialogueType,
+                String spokenText,
+                String deliveryTone,
+                Integer startOffsetMs,
+                Integer endOffsetMs) {
+            this(id, scriptDialogueId, speakerAssetId, speakerName, dialogueType, spokenText,
+                    deliveryTone, startOffsetMs, endOffsetMs, null, null);
+        }
     }
 
     /** 整场独立对白时间线批量保存请求。 */
@@ -211,7 +230,8 @@ public final class StoryboardDirectingContracts {
     ) {
     }
 
-    /** 场次独立对白响应视图。 */
+    /** 场次独立对白响应视图（含 P4 多音字校准稿、情感强度与 TTS 干声实测时长）。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record DialogueView(
             Long id,
             Long sceneId,
@@ -220,9 +240,16 @@ public final class StoryboardDirectingContracts {
             String speakerName,
             String dialogueType,
             String spokenText,
+            String pronunciationText,
+            Double emotionStrength,
             String deliveryTone,
             Integer startOffsetMs,
             Integer endOffsetMs,
+            Long audioArtifactId,
+            String audioUrl,
+            String audioPreviewUrl,
+            Integer actualDurationMs,
+            TtsSynthesisStatus ttsStatus,
             int sortOrder,
             int contentVersion
     ) {
@@ -287,6 +314,13 @@ public final class StoryboardDirectingContracts {
             boolean stale,
             String staleReason,
             boolean adopted,
+            Long lipsyncArtifactId,
+            String lipsyncMediaUrl,
+            String lipsyncPreviewUrl,
+            LipSyncStatus lipsyncStatus,
+            String motionRefUrl,
+            String motionRefPreviewUrl,
+            MotionRefMeta motionRefMeta,
             LocalDateTime createdAt,
             LocalDateTime updatedAt
     ) {

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.TimelineMapper">
+
+    <resultMap id="timelineResultMap" type="com.manga.entity.Timeline">
+        <id property="id" column="id"/>
+        <result property="projectId" column="project_id"/>
+        <result property="sceneId" column="scene_id"/>
+        <result property="chapterId" column="chapter_id"/>
+        <result property="title" column="title"/>
+        <result property="fps" column="fps"/>
+        <result property="width" column="width"/>
+        <result property="height" column="height"/>
+        <result property="totalDurationMs" column="total_duration_ms"/>
+        <result property="mixConfigJson" column="mix_config_json"/>
+        <result property="exportStatus" column="export_status" javaType="com.manga.common.enums.TimelineExportStatus"/>
+        <result property="exportedArtifactId" column="exported_artifact_id"/>
+        <result property="exportedMediaUrl" column="exported_media_url"/>
+        <result property="exportScript" column="export_script"/>
+        <result property="exportError" column="export_error"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="updatedBy" column="updated_by"/>
+    </resultMap>
+
+    <sql id="baseColumns">
+        id, project_id, scene_id, chapter_id, title, fps, width, height, total_duration_ms,
+        mix_config_json, export_status, exported_artifact_id, exported_media_url,
+        export_script, export_error, created_at, updated_at, created_by, updated_by
+    </sql>
+
+    <select id="findByProject" resultMap="timelineResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_timeline
+        WHERE project_id = #{projectId}
+        <if test="sceneId != null">
+          AND scene_id = #{sceneId}
+        </if>
+        ORDER BY updated_at DESC, id DESC
+    </select>
+
+    <select id="findByProjectAndId" resultMap="timelineResultMap">
+        SELECT <include refid="baseColumns"/>
+        FROM manga_timeline
+        WHERE project_id = #{projectId}
+          AND id = #{timelineId}
+    </select>
+
+    <update id="updateMetaInProject">
+        UPDATE manga_timeline
+        SET title = #{timeline.title},
+            fps = #{timeline.fps},
+            width = #{timeline.width},
+            height = #{timeline.height},
+            total_duration_ms = #{timeline.totalDurationMs},
+            mix_config_json = #{timeline.mixConfigJson},
+            updated_by = #{timeline.updatedBy},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{timeline.id}
+    </update>
+
+    <update id="updateExportResult">
+        UPDATE manga_timeline
+        SET export_status = #{exportStatus},
+            exported_artifact_id = #{exportedArtifactId},
+            exported_media_url = #{exportedMediaUrl},
+            export_script = #{exportScript},
+            export_error = #{exportError},
+            updated_by = #{actor},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = #{projectId}
+          AND id = #{timelineId}
+    </update>
+
+    <delete id="deleteInProject">
+        DELETE FROM manga_timeline
+        WHERE project_id = #{projectId}
+          AND id = #{timelineId}
+    </delete>
+</mapper>

@@ -1,4 +1,4 @@
-/** Manga 2.0（P0–P3）导演场次、跨镜对白、关键帧多版本、版本血缘、动态预演与质量校准前端强类型契约。 */
+/** Manga 2.0（P0–P5）导演场次、跨镜对白、关键帧多版本、版本血缘、动态预演、质量校准、音频时间线与动作控制前端强类型契约。 */
 
 export type NarrativeRealityMode =
   | 'PHYSICAL'
@@ -150,6 +150,54 @@ export interface ShotValidationIssue {
   message: string
 }
 
+export type TtsSynthesisStatus = 'PENDING' | 'READY' | 'FAILED'
+
+export type LipSyncStatus =
+  | 'NOT_REQUIRED'
+  | 'SKIPPED_MASKED'
+  | 'SKIPPED_OFFSCREEN'
+  | 'SKIPPED_WIDE_SHOT'
+  | 'PENDING'
+  | 'READY'
+  | 'FAILED'
+
+export type TimelineTrackType = 'VIDEO' | 'DIALOGUE' | 'SFX' | 'BGM' | 'SUBTITLE'
+
+export type TimelineExportStatus = 'DRAFT' | 'EXPORTING' | 'READY' | 'SCRIPT_ONLY' | 'FAILED'
+
+export interface VoiceProfile {
+  provider?: string | null
+  configId?: number | null
+  voiceId?: string | null
+  model?: string | null
+  referenceAudioUrl?: string | null
+  speed?: number | null
+  pitch?: number | null
+  defaultEmotionStrength?: number | null
+  styleNote?: string | null
+}
+
+export interface TimelineMixConfig {
+  targetLufs?: number | null
+  truePeakDb?: number | null
+  loudnessRange?: number | null
+  bgmDuckingDb?: number | null
+  burnSubtitles?: boolean | null
+  videoCrf?: number | null
+  audioBitrateKbps?: number | null
+}
+
+export interface MotionRefMeta {
+  sourceType: 'REFERENCE_VIDEO' | 'POSE_SEQUENCE' | 'WHITEBOX_3D' | string
+  controlWeight?: number | null
+  cameraControlSource?: 'REFERENCE_MOTION' | 'TEXT_PROMPT' | string | null
+  startPoseImageUrl?: string | null
+  endPoseImageUrl?: string | null
+  cameraRigJson?: string | null
+  actorRigJson?: string | null
+  note?: string | null
+}
+
 export interface DialogueView {
   id: number
   sceneId: number
@@ -158,9 +206,16 @@ export interface DialogueView {
   speakerName?: string | null
   dialogueType: string
   spokenText: string
+  pronunciationText?: string | null
+  emotionStrength?: number | null
   deliveryTone?: string | null
   startOffsetMs?: number | null
   endOffsetMs?: number | null
+  audioArtifactId?: number | null
+  audioUrl?: string | null
+  audioPreviewUrl?: string | null
+  actualDurationMs?: number | null
+  ttsStatus?: TtsSynthesisStatus
   sortOrder: number
   contentVersion: number
 }
@@ -219,6 +274,13 @@ export interface ShotTakeView {
   stale: boolean
   staleReason?: string | null
   adopted: boolean
+  lipsyncArtifactId?: number | null
+  lipsyncMediaUrl?: string | null
+  lipsyncPreviewUrl?: string | null
+  lipsyncStatus?: LipSyncStatus
+  motionRefUrl?: string | null
+  motionRefPreviewUrl?: string | null
+  motionRefMeta?: MotionRefMeta | null
   createdAt?: string
   updatedAt?: string
 }
@@ -378,6 +440,7 @@ export interface DirectingAssetOption {
   primaryVisualId?: number | null
   spatialSlots: SpatialSlot[]
   visuals: DirectingVisualOption[]
+  voiceProfile?: VoiceProfile | null
 }
 
 export interface ReferenceAnchorItem {
@@ -508,4 +571,152 @@ export interface VlmCalibrationReportResponse {
   overallFalseNegativeRate?: number | null
   policy: QcBudgetPolicy
   dimensions: VlmDimensionCalibration[]
+}
+
+export interface GenerationOptionItem {
+  provider: string
+  configId?: number | null
+  label: string
+  model?: string | null
+  defaultSelected?: boolean
+  supportsFirstFrame?: boolean
+  supportsLastFrame?: boolean
+  supportsReferenceImages?: boolean
+  supportsAudio?: boolean
+  supportsNativeAudio?: boolean
+  supportsMotionControl?: boolean
+  durations?: number[]
+  aspectRatios?: string[]
+  resolutions?: string[]
+}
+
+export interface GenerationOptionsBundleResponse {
+  imageOptions: GenerationOptionItem[]
+  videoOptions: GenerationOptionItem[]
+}
+
+export interface DialogueTtsSynthesizeResponse {
+  dialogueId: number
+  sceneId: number
+  ttsStatus: TtsSynthesisStatus
+  audioUrl?: string | null
+  audioPreviewUrl?: string | null
+  actualDurationMs?: number | null
+  startOffsetMs?: number | null
+  endOffsetMs?: number | null
+  providerUsed?: string | null
+  voiceIdUsed?: string | null
+  message?: string | null
+}
+
+export interface ShotDurationBackCalcItem {
+  shotId: number
+  shotNumber: string
+  previousEditDurationMs?: number | null
+  recommendedEditDurationMs?: number | null
+  previousGenerationDurationMs?: number | null
+  recommendedGenerationDurationMs?: number | null
+  matchedDialogueDurationMs?: number | null
+  applied: boolean
+  reason: string
+}
+
+export interface SceneDurationBackCalcResponse {
+  sceneId: number
+  applied: boolean
+  updatedShotCount: number
+  items: ShotDurationBackCalcItem[]
+}
+
+export interface TakeLipSyncEligibility {
+  eligible: boolean
+  status: LipSyncStatus
+  reason: string
+  matchedDialogueId?: number | null
+  matchedDialogueAudioUrl?: string | null
+}
+
+export interface TakeLipSyncResponse {
+  takeId: number
+  shotId: number
+  lipsyncStatus: LipSyncStatus
+  skipped: boolean
+  reason: string
+  lipsyncMediaUrl?: string | null
+  lipsyncPreviewUrl?: string | null
+}
+
+export interface TimelineClipView {
+  id: number
+  trackId: number
+  shotId?: number | null
+  takeId?: number | null
+  dialogueId?: number | null
+  artifactId?: number | null
+  mediaUrl?: string | null
+  previewUrl?: string | null
+  timelineStartMs: number
+  timelineEndMs: number
+  sourceTrimStartMs: number
+  sourceTrimEndMs?: number | null
+  gainDb: number
+  fadeInMs: number
+  fadeOutMs: number
+  textContent?: string | null
+  sortOrder: number
+}
+
+export interface TimelineTrackView {
+  id: number
+  trackType: TimelineTrackType
+  name: string
+  sortOrder: number
+  volumeDb: number
+  muted: boolean
+  duckingEnabled: boolean
+  clips: TimelineClipView[]
+}
+
+export interface TimelineView {
+  id: number
+  projectId: number
+  sceneId?: number | null
+  chapterId?: number | null
+  title: string
+  fps: number
+  width: number
+  height: number
+  totalDurationMs: number
+  mixConfig: TimelineMixConfig
+  exportStatus: TimelineExportStatus
+  exportedArtifactId?: number | null
+  exportedMediaUrl?: string | null
+  exportedPreviewUrl?: string | null
+  exportScript?: string | null
+  srtContent?: string | null
+  exportError?: string | null
+  serverFfmpegAvailable: boolean
+  tracks: TimelineTrackView[]
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface MotionModeRoiRow {
+  modeBucket: string
+  totalTakes: number
+  adoptedTakes: number
+  adoptionRate?: number | null
+  silentReadableRate?: number | null
+  actionCompletionRate?: number | null
+  totalCostCents: number
+  costPerAdoptedSecondCents?: number | null
+  avgManualDurationMs: number
+}
+
+export interface SceneMotionRoiResponse {
+  sceneId: number
+  sceneTitle: string
+  l4L5ShotCount: number
+  rows: MotionModeRoiRow[]
+  recommendation: string
 }

@@ -3,6 +3,7 @@ package com.manga.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.manga.common.enums.LipSyncStatus;
 import com.manga.common.enums.ShotDriveMode;
 import com.manga.common.enums.ShotMediaReviewStatus;
 import lombok.AllArgsConstructor;
@@ -68,6 +69,16 @@ public class StoryboardShotTake {
     private Boolean stale;
     /** 依赖过期说明。 */
     private String staleReason;
+    /** 按需口型同步后的视频产物主键。 */
+    private Long lipsyncArtifactId;
+    /** 按需口型同步后的视频播放地址。 */
+    private String lipsyncMediaUrl;
+    /** 按需口型同步状态与自动跳过原因。 */
+    private LipSyncStatus lipsyncStatus;
+    /** P5 动作/运镜参考视频或 3D 白模导出的参考地址。 */
+    private String motionRefUrl;
+    /** P5 动作参考、姿态关键帧与 3D 白模预演元数据 JSON。 */
+    private String motionRefMetaJson;
     /** 创建时间。 */
     private LocalDateTime createdAt;
     /** 更新时间。 */

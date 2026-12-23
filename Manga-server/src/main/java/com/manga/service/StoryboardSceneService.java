@@ -7,6 +7,7 @@ import com.manga.common.enums.MotionDifficulty;
 import com.manga.common.enums.NarrativeRealityMode;
 import com.manga.common.enums.ProjectResponseCode;
 import com.manga.common.enums.ShotDriveMode;
+import com.manga.common.enums.TtsSynthesisStatus;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.directing.StoryboardDirectingContracts.DialogueItemRequest;
 import com.manga.dto.directing.StoryboardDirectingContracts.DialogueView;
@@ -50,6 +51,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -419,7 +422,7 @@ public class StoryboardSceneService {
     @Transactional
     public List<DialogueView> saveDialogues(
             long projectId, long sceneId, long userId, String actor, SceneDialoguesSaveRequest request) {
-        revisionService.lock(projectId, userId);
+        MangaProject project = revisionService.lock(projectId, userId);
         requireScene(projectId, sceneId);
 
         List<StoryboardDialogue> existingList = repository.findDialogues(projectId, sceneId);
@@ -438,6 +441,12 @@ public class StoryboardSceneService {
                 throw new BusinessException(ProjectResponseCode.STORYBOARD_DIRECTING_INVALID, HttpStatus.BAD_REQUEST);
             }
             String dialogueType = StringUtils.hasText(item.dialogueType()) ? item.dialogueType().strip() : "DIALOGUE";
+            String pronunciation = item.pronunciationText() != null
+                    ? normalizeOptional(item.pronunciationText())
+                    : (existing == null ? null : existing.getPronunciationText());
+            BigDecimal emotionStrength = item.emotionStrength() != null
+                    ? BigDecimal.valueOf(Math.max(0.10, Math.min(0.50, item.emotionStrength()))).setScale(2, RoundingMode.HALF_UP)
+                    : (existing == null ? null : existing.getEmotionStrength());
             StoryboardDialogue candidate = StoryboardDialogue.builder()
                     .id(existing == null ? null : existing.getId())
                     .projectId(projectId)
@@ -447,6 +456,8 @@ public class StoryboardSceneService {
                     .speakerName(normalizeOptional(item.speakerName()))
                     .dialogueType(dialogueType)
                     .spokenText(item.spokenText().strip())
+                    .pronunciationText(pronunciation)
+                    .emotionStrength(emotionStrength)
                     .deliveryTone(normalizeOptional(item.deliveryTone()))
                     .startOffsetMs(item.startOffsetMs())
                     .endOffsetMs(item.endOffsetMs())
@@ -457,12 +468,16 @@ public class StoryboardSceneService {
 
             if (existing == null) {
                 candidate.setContentVersion(1);
+                candidate.setTtsStatus(TtsSynthesisStatus.PENDING);
                 repository.insertDialogue(candidate);
                 keepIds.add(candidate.getId());
             } else {
                 boolean changed = fingerprint.dialogueSemanticallyChanged(existing, candidate);
+                boolean ttsTextChanged = !Objects.equals(existing.getSpokenText(), candidate.getSpokenText())
+                        || !Objects.equals(existing.getPronunciationText(), candidate.getPronunciationText());
                 int nextVersion = Objects.requireNonNullElse(existing.getContentVersion(), 1) + (changed ? 1 : 0);
                 candidate.setContentVersion(nextVersion);
+                candidate.setTtsStatus(ttsTextChanged ? TtsSynthesisStatus.PENDING : existing.getTtsStatus());
                 repository.updateDialogue(candidate, projectId);
                 keepIds.add(existing.getId());
                 if (changed) {
@@ -485,7 +500,8 @@ public class StoryboardSceneService {
             lineageService.markStaleOnDialogueChanged(projectId, sceneShotIds, changedVersions,
                     "场次对白文本、语气或落点已修改，引用该对白的视频待复核", actor);
         }
-        return repository.findDialogues(projectId, sceneId).stream().map(this::toDialogueView).toList();
+        return repository.findDialogues(projectId, sceneId).stream()
+                .map(d -> toDialogueView(d, project.getOwnerUserId())).toList();
     }
 
     /**
@@ -703,7 +719,7 @@ public class StoryboardSceneService {
                             issuesByShot.getOrDefault(shot.getId(), List.of())))
                     .toList();
             List<DialogueView> dialogueViews = dialoguesByScene.getOrDefault(scene.getId(), List.of()).stream()
-                    .map(this::toDialogueView).toList();
+                    .map(d -> toDialogueView(d, project.getOwnerUserId())).toList();
 
             result.add(new SceneView(
                     scene.getId(),
@@ -851,6 +867,7 @@ public class StoryboardSceneService {
                     .speakerName(normalizeOptional(item.getSpeaker()))
                     .dialogueType(StringUtils.hasText(item.getDialogueType()) ? item.getDialogueType().strip() : "DIALOGUE")
                     .spokenText(item.getText().strip())
+                    .ttsStatus(TtsSynthesisStatus.PENDING)
                     .sortOrder(sortOrder++)
                     .contentVersion(1)
                     .createdBy(actor)
@@ -859,7 +876,12 @@ public class StoryboardSceneService {
         }
     }
 
-    private DialogueView toDialogueView(StoryboardDialogue dialogue) {
+    private DialogueView toDialogueView(StoryboardDialogue dialogue, long projectOwnerId) {
+        String audioPreview = StringUtils.hasText(dialogue.getAudioUrl())
+                ? (dialogue.getAudioArtifactId() != null
+                        ? mediaStorageService.previewGeneratedMedia(dialogue.getAudioUrl())
+                        : mediaStorageService.previewUserAudio(dialogue.getAudioUrl(), projectOwnerId))
+                : null;
         return new DialogueView(
                 dialogue.getId(),
                 dialogue.getSceneId(),
@@ -868,9 +890,16 @@ public class StoryboardSceneService {
                 dialogue.getSpeakerName(),
                 dialogue.getDialogueType(),
                 dialogue.getSpokenText(),
+                dialogue.getPronunciationText(),
+                dialogue.getEmotionStrength() == null ? null : dialogue.getEmotionStrength().doubleValue(),
                 dialogue.getDeliveryTone(),
                 dialogue.getStartOffsetMs(),
                 dialogue.getEndOffsetMs(),
+                dialogue.getAudioArtifactId(),
+                dialogue.getAudioUrl(),
+                audioPreview,
+                dialogue.getActualDurationMs(),
+                Objects.requireNonNullElse(dialogue.getTtsStatus(), TtsSynthesisStatus.PENDING),
                 Objects.requireNonNullElse(dialogue.getSortOrder(), 1),
                 Objects.requireNonNullElse(dialogue.getContentVersion(), 1));
     }

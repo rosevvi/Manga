@@ -21,10 +21,14 @@ import com.manga.dto.directing.StoryboardDirectingContracts.ShotTakeView;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AcknowledgeStaleRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AnimaticReviewSaveRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.AssetDirectingMetaUpdateRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.AutoDirectChapterRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.DirectingAssetOption;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.DispatchFrameGenerationRequest;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.DispatchTakeGenerationRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameCarryOverRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameCarryOverResponse;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.FrameSamplingPlanResponse;
+import com.manga.dto.directing.StoryboardQcAndLineageContracts.GenerationOptionsBundleResponse;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.QcHumanReviewRequest;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.QcReviewView;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.QcVlmReviewRequest;
@@ -32,6 +36,8 @@ import com.manga.dto.directing.StoryboardQcAndLineageContracts.SceneLineageRepor
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.ShotBudgetGuardResponse;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.ShotReferencePlanResponse;
 import com.manga.dto.directing.StoryboardQcAndLineageContracts.VlmCalibrationReportResponse;
+import com.manga.service.StoryboardAutoDirectingService;
+import com.manga.service.StoryboardDirectingDispatchService;
 import com.manga.service.StoryboardMediaLifecycleService;
 import com.manga.service.StoryboardQcService;
 import com.manga.service.StoryboardSceneService;
@@ -65,6 +71,8 @@ public class StoryboardSceneController {
     private final StoryboardSceneService sceneService;
     private final StoryboardMediaLifecycleService mediaLifecycle;
     private final StoryboardQcService qcService;
+    private final StoryboardDirectingDispatchService dispatchService;
+    private final StoryboardAutoDirectingService autoDirectingService;
 
     /** 查询项目（及可选章节）下的全部导演场次完整工作台视图。 */
     @GetMapping("/storyboard-scenes")
@@ -342,6 +350,48 @@ public class StoryboardSceneController {
         long userId = SecurityUtils.requireCurrentUserId();
         String actor = SecurityUtils.requireCurrentUsername();
         return ApiResponse.success(qcService.runVlmAssistedReview(projectId, shotId, userId, actor, request));
+    }
+
+    /** 查询 V2 导演工作台一键派发可用的生图与生视频模型配置选项（含自定义视频能力声明）。 */
+    @GetMapping("/storyboard-directing/generation-options")
+    @Operation(summary = "查询导演工作台可用生图与生视频模型配置")
+    public ApiResponse<GenerationOptionsBundleResponse> listGenerationOptions(@PathVariable @Positive long projectId) {
+        return ApiResponse.success(dispatchService.listGenerationOptions(SecurityUtils.requireCurrentUserId()));
+    }
+
+    /** AI 一键自动拆场并结构化落库 V2 导演场次、跨镜对白与分镜三态规格。 */
+    @PostMapping("/storyboard-scenes/auto-direct")
+    @Operation(summary = "AI 自动拆场生成 V2 导演场次与分镜")
+    public ApiResponse<List<SceneView>> autoDirectChapter(
+            @PathVariable @Positive long projectId,
+            @Valid @RequestBody AutoDirectChapterRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(autoDirectingService.autoDirectChapter(projectId, userId, actor, request));
+    }
+
+    /** 在 V2 工作台一键派发真实首帧/尾帧异步生图作业，并自动挂载新关键帧版本。 */
+    @PostMapping("/storyboard-shots/{shotId}/frames/dispatch")
+    @Operation(summary = "一键派发真实首帧/尾帧异步生图作业")
+    public ApiResponse<ShotFrameView> dispatchFrameGeneration(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @Valid @RequestBody DispatchFrameGenerationRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(dispatchService.dispatchFrame(projectId, shotId, userId, actor, request));
+    }
+
+    /** 在 V2 工作台一键派发真实候选视频异步生成作业（带参考图门禁与熔断护栏），自动挂载新 Take 版本。 */
+    @PostMapping("/storyboard-shots/{shotId}/takes/dispatch")
+    @Operation(summary = "一键派发真实候选视频异步生成作业")
+    public ApiResponse<ShotTakeView> dispatchTakeGeneration(
+            @PathVariable @Positive long projectId,
+            @PathVariable @Positive long shotId,
+            @Valid @RequestBody DispatchTakeGenerationRequest request) {
+        long userId = SecurityUtils.requireCurrentUserId();
+        String actor = SecurityUtils.requireCurrentUsername();
+        return ApiResponse.success(dispatchService.dispatchTake(projectId, shotId, userId, actor, request));
     }
 
     /** 统计项目（或单场）VLM 相对人工真值的混淆矩阵、误判/漏判率与分维度自动预警准入资格。 */

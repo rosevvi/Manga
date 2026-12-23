@@ -253,6 +253,7 @@ class WorldVisualBibleServiceTests {
                     parent_asset_id BIGINT NULL,
                     spatial_relation VARCHAR(300) NULL,
                     spatial_slots_json TEXT NULL,
+                    voice_profile_json TEXT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     created_by VARCHAR(128) NOT NULL DEFAULT 'user:15',

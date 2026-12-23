@@ -11,6 +11,7 @@ import type {
   AiProviderOption,
   AiProxyType,
   AiWebSearchMode,
+  VideoCapabilityOverride,
 } from '@/types/aiProvider'
 
 export const DEFAULT_PROVIDER = AI_PROVIDER_OPTIONS[0] as unknown as AiProviderOption
@@ -59,6 +60,16 @@ export interface AiProviderFormState {
   enabled: boolean
   defaultConfig: boolean
   remark: string
+  enableCapabilityOverride: boolean
+  capResolutions: string
+  capMinSeconds: string
+  capMaxSeconds: string
+  capMaxRefImages: string
+  capSupportsSeed: boolean
+  capSupportsAudio: boolean
+  capSupportsLastFrame: boolean
+  capSupportsMotionRef: boolean
+  capPreferredLanguage: string
 }
 
 export const EMPTY_AI_FORM: AiProviderFormState = {
@@ -79,6 +90,16 @@ export const EMPTY_AI_FORM: AiProviderFormState = {
   enabled: true,
   defaultConfig: false,
   remark: '',
+  enableCapabilityOverride: false,
+  capResolutions: '720P,1080P',
+  capMinSeconds: '4',
+  capMaxSeconds: '12',
+  capMaxRefImages: '4',
+  capSupportsSeed: true,
+  capSupportsAudio: true,
+  capSupportsLastFrame: true,
+  capSupportsMotionRef: false,
+  capPreferredLanguage: 'zh',
 }
 
 export function normalizeProviderOption(
@@ -127,6 +148,30 @@ export function isProxyInvalid(form: AiProviderFormState): boolean {
   )
 }
 
+function parseVideoCapabilityOverride(form: AiProviderFormState): VideoCapabilityOverride | null {
+  if (form.modelType !== 'VIDEO' || !form.enableCapabilityOverride) {
+    return null
+  }
+  const resolutions = form.capResolutions
+    .split(/[,，\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const minSec = Number(form.capMinSeconds)
+  const maxSec = Number(form.capMaxSeconds)
+  const maxRef = Number(form.capMaxRefImages)
+  return {
+    resolutions: resolutions.length > 0 ? resolutions : null,
+    minSeconds: Number.isInteger(minSec) && minSec >= 1 ? minSec : null,
+    maxSeconds: Number.isInteger(maxSec) && maxSec >= 1 ? maxSec : null,
+    maxReferenceImages: Number.isInteger(maxRef) && maxRef >= 0 ? maxRef : null,
+    supportsSeed: form.capSupportsSeed,
+    supportsAudio: form.capSupportsAudio,
+    supportsLastFrame: form.capSupportsLastFrame,
+    supportsMotionRef: form.capSupportsMotionRef,
+    preferredLanguage: form.capPreferredLanguage.trim() || null,
+  }
+}
+
 export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigPayload {
   const proxyEnabled = form.proxyType !== 'NONE'
   return {
@@ -147,10 +192,12 @@ export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigP
     enabled: form.enabled,
     defaultConfig: form.defaultConfig,
     remark: form.remark,
+    capabilityOverride: parseVideoCapabilityOverride(form),
   }
 }
 
 export function formFromConfig(config: AiProviderConfig): AiProviderFormState {
+  const cap = config.capabilityOverride
   return {
     name: config.name,
     providerType: config.providerType,
@@ -169,6 +216,16 @@ export function formFromConfig(config: AiProviderConfig): AiProviderFormState {
     enabled: config.enabled,
     defaultConfig: config.defaultConfig,
     remark: config.remark ?? '',
+    enableCapabilityOverride: Boolean(cap),
+    capResolutions: cap?.resolutions?.length ? cap.resolutions.join(',') : '720P,1080P',
+    capMinSeconds: cap?.minSeconds != null ? String(cap.minSeconds) : '4',
+    capMaxSeconds: cap?.maxSeconds != null ? String(cap.maxSeconds) : '12',
+    capMaxRefImages: cap?.maxReferenceImages != null ? String(cap.maxReferenceImages) : '4',
+    capSupportsSeed: cap?.supportsSeed ?? true,
+    capSupportsAudio: cap?.supportsAudio ?? true,
+    capSupportsLastFrame: cap?.supportsLastFrame ?? true,
+    capSupportsMotionRef: cap?.supportsMotionRef ?? false,
+    capPreferredLanguage: cap?.preferredLanguage ?? 'zh',
   }
 }
 

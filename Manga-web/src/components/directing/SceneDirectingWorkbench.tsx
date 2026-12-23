@@ -1,29 +1,43 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Clapperboard, Film, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { AlertTriangle, Clapperboard, Film, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { createStoryboardShot } from '@/api/projectApi'
 import {
   acknowledgeSceneStale,
+  attachTakeMotionRef,
+  autoDirectChapter,
+  backCalculateSceneShotDurations,
+  buildTimelineFromScene,
   carryOverPreviousShotFrame,
   compileShotPrompt,
   createShotFrame,
   createShotTake,
   createStoryboardScene,
   deleteStoryboardScene,
+  dispatchShotFrame,
+  dispatchShotTake,
+  exportTimeline,
   getSceneExperimentSummary,
   getSceneLineageReport,
+  getSceneMotionRoi,
   getShotBudgetGuard,
   getShotReferencePlan,
   getShotSamplingPlan,
   getVlmCalibrationReport,
   listDirectingAssets,
+  listDirectingGenerationOptions,
   listShotQcReviews,
   listStoryboardScenes,
+  listTimelines,
+  processTakeLipSync,
   reviewShotFrame,
   runVlmQcReview,
   saveSceneAnimaticReview,
   saveSceneDialogues,
+  saveTimeline,
   submitHumanQcReview,
+  synthesizeDialogueTts,
   updateAssetDirectingMeta,
+  updateCharacterVoiceProfile,
   updateShotDirecting,
   updateShotTake,
   updateStoryboardScene,
@@ -36,6 +50,8 @@ import { toast } from '@/stores/toastStore'
 import type {
   AnimaticReviewRecord,
   DirectingAssetOption,
+  GenerationOptionsBundleResponse,
+  MotionRefMeta,
   QcBudgetPolicy,
   QcEventCheckItem,
   QcIssueItem,
@@ -46,6 +62,7 @@ import type {
   SampledFramePoint,
   SceneExperimentSummaryResponse,
   SceneLineageReportResponse,
+  SceneMotionRoiResponse,
   SceneView,
   ShotBudgetGuardResponse,
   ShotDriveMode,
@@ -55,7 +72,10 @@ import type {
   ShotReferencePlanResponse,
   ShotTakeEvaluation,
   SpatialSlot,
+  TimelineMixConfig,
+  TimelineView,
   VlmCalibrationReportResponse,
+  VoiceProfile,
 } from '@/types/storyboardScene'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -65,6 +85,8 @@ import ShotDirectingEditor from './ShotDirectingEditor'
 import ShotFramesAndTakesPanel from './ShotFramesAndTakesPanel'
 import SceneAnimaticPlayer from './SceneAnimaticPlayer'
 import ShotQcReviewPanel from './ShotQcReviewPanel'
+import SceneAudioAndTimelinePanel from './SceneAudioAndTimelinePanel'
+import ShotMotionControlPanel from './ShotMotionControlPanel'
 
 interface SceneDirectingWorkbenchProps {
   accessToken: string
@@ -100,6 +122,10 @@ export default function SceneDirectingWorkbench({
   const [budgetGuard, setBudgetGuard] = useState<ShotBudgetGuardResponse | null>(null)
   const [qcReviews, setQcReviews] = useState<QcReviewView[]>([])
   const [calibration, setCalibration] = useState<VlmCalibrationReportResponse | null>(null)
+  const [genOptions, setGenOptions] = useState<GenerationOptionsBundleResponse>({ imageOptions: [], videoOptions: [] })
+  const [timelines, setTimelines] = useState<TimelineView[]>([])
+  const [motionRoi, setMotionRoi] = useState<SceneMotionRoiResponse | null>(null)
+  const [autoDirecting, setAutoDirecting] = useState(false)
   const [newSceneTitle, setNewSceneTitle] = useState('')
   const [newShotTitle, setNewShotTitle] = useState('')
   const [bindShotId, setBindShotId] = useState('')
@@ -107,12 +133,14 @@ export default function SceneDirectingWorkbench({
   const loadScenesAndAssets = useCallback(async () => {
     setLoading(true)
     try {
-      const [sceneList, assetList] = await Promise.all([
+      const [sceneList, assetList, optionBundle] = await Promise.all([
         listStoryboardScenes(accessToken, projectId, chapterId ?? null),
         listDirectingAssets(accessToken, projectId).catch(() => []),
+        listDirectingGenerationOptions(accessToken, projectId).catch(() => ({ imageOptions: [], videoOptions: [] })),
       ])
       setScenes(sceneList)
       setAssets(assetList)
+      setGenOptions(optionBundle)
       setSelectedSceneId((prev) => {
         if (prev && sceneList.some((s) => s.id === prev)) return prev
         return sceneList[0]?.id ?? null
@@ -132,14 +160,18 @@ export default function SceneDirectingWorkbench({
 
   const loadSceneTelemetry = useCallback(
     async (sceneId: number) => {
-      const [exp, lineage, calib] = await Promise.all([
+      const [exp, lineage, calib, tlList, roi] = await Promise.all([
         getSceneExperimentSummary(accessToken, projectId, sceneId).catch(() => null),
         getSceneLineageReport(accessToken, projectId, sceneId).catch(() => null),
         getVlmCalibrationReport(accessToken, projectId, sceneId).catch(() => null),
+        listTimelines(accessToken, projectId, sceneId).catch(() => []),
+        getSceneMotionRoi(accessToken, projectId, sceneId).catch(() => null),
       ])
       setExperimentSummary(exp)
       setLineageReport(lineage)
       setCalibration(calib)
+      setTimelines(tlList)
+      setMotionRoi(roi)
     },
     [accessToken, projectId],
   )
@@ -187,6 +219,21 @@ export default function SceneDirectingWorkbench({
     }
     void loadShotQcTelemetry(selectedShot.id)
   }, [selectedShot?.id, loadShotQcTelemetry])
+
+  // 当当前镜头存在进行中的真实异步生图/生视频作业时自动轻量轮询刷新
+  useEffect(() => {
+    if (!selectedShot) return
+    const activeStatuses = new Set(['PENDING_SUBMISSION', 'SUBMITTED', 'RUNNING', 'POLLING', 'MATERIALIZING'])
+    const hasInFlight = selectedShot.frames.some((f) => f.generationStatus && activeStatuses.has(f.generationStatus))
+      || selectedShot.takes.some((t) => t.generationStatus && activeStatuses.has(t.generationStatus))
+    if (!hasInFlight) return
+    const timer = window.setInterval(() => {
+      void listStoryboardScenes(accessToken, projectId, chapterId ?? null)
+        .then((next) => setScenes(next))
+        .catch(() => {})
+    }, 4500)
+    return () => window.clearInterval(timer)
+  }, [accessToken, projectId, chapterId, selectedShot])
 
   const refreshAll = async (sceneId?: number, shotId?: number) => {
     await loadScenesAndAssets()
@@ -602,6 +649,245 @@ export default function SceneDirectingWorkbench({
     }
   }
 
+  /** AI 自动拆场生成 V2 导演场次、跨镜对白与分镜三态规格。 */
+  const handleAutoDirectChapter = async () => {
+    if (!chapterId) {
+      toast.warning('请先在顶部选择目标章节后再执行 AI 自动拆场')
+      return
+    }
+    setAutoDirecting(true)
+    try {
+      const created = await autoDirectChapter(accessToken, projectId, { chapterId })
+      await refreshAll(created[0]?.id)
+      if (created[0]?.id) setSelectedSceneId(created[0].id)
+      toast.success(`AI 已自动拆场并落库 ${created.length} 个导演场次`)
+    } catch (err) {
+      toast.error(getErrorMessage(err), 'AI 自动拆场失败')
+    } finally {
+      setAutoDirecting(false)
+    }
+  }
+
+  /** 在 V2 工作台一键派发真实首帧/尾帧异步生图作业。 */
+  const handleDispatchFrame = async (payload: {
+    frameRole: ShotFrameRole
+    provider?: string | null
+    configId?: number | null
+    adoptImmediately?: boolean
+  }) => {
+    if (!selectedShot) return
+    setSaving(true)
+    try {
+      await dispatchShotFrame(accessToken, projectId, selectedShot.id, {
+        ...payload,
+        promptOverride: compiledPrompt?.target === (payload.frameRole === 'FIRST' ? 'FIRST_FRAME' : 'LAST_FRAME')
+          ? compiledPrompt.compiledDraft : null,
+        chinese: true,
+      })
+      await refreshAll(selectedScene?.id, selectedShot.id)
+      toast.success(`已派发${payload.frameRole === 'FIRST' ? '首帧' : '尾帧'}异步生图作业，完成后将自动回填`)
+    } catch (err) {
+      toast.error(getErrorMessage(err), '派发关键帧生图失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** 在 V2 工作台一键派发真实候选视频异步生成作业。 */
+  const handleDispatchTake = async (payload: {
+    experimentGroup: string
+    driveMode: ShotDriveMode
+    configId?: number | null
+    seconds: number
+    nativeAudio: boolean
+    adoptImmediately?: boolean
+    bypassBudgetGuard?: boolean
+  }) => {
+    if (!selectedShot) return
+    setSaving(true)
+    try {
+      await dispatchShotTake(accessToken, projectId, selectedShot.id, {
+        ...payload,
+        promptOverride: compiledPrompt?.target === 'VIDEO' ? compiledPrompt.compiledDraft : null,
+        chinese: true,
+      })
+      await refreshAll(selectedScene?.id, selectedShot.id)
+      toast.success('已派发真实视频生成作业，完成后将自动挂载至候选 Take 池')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '派发视频生成失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** P4 执行候选视频按需口型同步门禁或绑定口型视频。 */
+  const handleRunTakeLipSync = async (takeId: number, lipsyncMediaUrl?: string | null, forceOverride = false) => {
+    if (!selectedShot) return
+    setSaving(true)
+    try {
+      const res = await processTakeLipSync(accessToken, projectId, selectedShot.id, takeId, {
+        lipsyncMediaUrl,
+        forceOverride,
+      })
+      await refreshAll(selectedScene?.id, selectedShot.id)
+      toast.info(res.reason, res.skipped ? '按需口型已自动跳过（省成本）' : `口型状态：${res.lipsyncStatus}`)
+    } catch (err) {
+      toast.error(getErrorMessage(err), '执行口型门禁失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** P4 保存角色固定音色档案。 */
+  const handleSaveVoiceProfile = async (assetId: number, profile: VoiceProfile) => {
+    setSaving(true)
+    try {
+      await updateCharacterVoiceProfile(accessToken, projectId, assetId, profile)
+      await refreshAll(selectedScene?.id)
+      toast.success('角色固定音色档案已保存')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '保存音色档案失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** P4 单条对白 TTS 合成或外部干声绑定测时。 */
+  const handleSynthesizeDialogue = async (
+    dialogueId: number,
+    payload: { pronunciationText?: string | null; emotionStrength?: number | null; uploadedAudioUrl?: string | null },
+  ) => {
+    setSaving(true)
+    try {
+      const res = await synthesizeDialogueTts(accessToken, projectId, dialogueId, payload)
+      await refreshAll(selectedScene?.id)
+      toast.success(res.message || `对白干声就绪（${res.actualDurationMs ?? 0}ms）`)
+    } catch (err) {
+      toast.error(getErrorMessage(err), '合成对白干声失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** P4 按对白实测时长反推整场镜头时长。 */
+  const handleBackCalculateDurations = async (apply: boolean) => {
+    if (!selectedScene) return null
+    setSaving(true)
+    try {
+      const res = await backCalculateSceneShotDurations(accessToken, projectId, selectedScene.id, apply)
+      await refreshAll(selectedScene.id, selectedShot?.id)
+      toast.success(`已按干声时长更新 ${res.updatedShotCount} 个镜头的剪辑与生成时长`)
+      return res
+    } catch (err) {
+      toast.error(getErrorMessage(err), '反推镜头时长失败')
+      return null
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** P4 从当前场次一键装配多轨时间线。 */
+  const handleBuildTimeline = async (bgmMediaUrl?: string | null) => {
+    if (!selectedScene) return
+    setSaving(true)
+    try {
+      await buildTimelineFromScene(accessToken, projectId, {
+        sceneId: selectedScene.id,
+        bgmMediaUrl,
+      })
+      await loadSceneTelemetry(selectedScene.id)
+      toast.success('已装配 5 轨精剪时间线（视频/对白/音效/闪避BGM/字幕）')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '装配多轨时间线失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** P4 保存多轨时间线精剪布局与混音配置。 */
+  const handleSaveTimeline = async (timeline: TimelineView, mixConfig: TimelineMixConfig) => {
+    setSaving(true)
+    try {
+      await saveTimeline(accessToken, projectId, timeline.id, {
+        title: timeline.title,
+        fps: timeline.fps,
+        width: timeline.width,
+        height: timeline.height,
+        mixConfig,
+        tracks: timeline.tracks.map((tr) => ({
+          trackType: tr.trackType,
+          name: tr.name,
+          volumeDb: tr.volumeDb,
+          muted: tr.muted,
+          duckingEnabled: tr.duckingEnabled,
+          clips: tr.clips.map((c) => ({
+            shotId: c.shotId,
+            takeId: c.takeId,
+            dialogueId: c.dialogueId,
+            artifactId: c.artifactId,
+            mediaUrl: c.mediaUrl,
+            timelineStartMs: c.timelineStartMs,
+            timelineEndMs: c.timelineEndMs,
+            sourceTrimStartMs: c.sourceTrimStartMs,
+            sourceTrimEndMs: c.sourceTrimEndMs,
+            gainDb: c.gainDb,
+            fadeInMs: c.fadeInMs,
+            fadeOutMs: c.fadeOutMs,
+            textContent: c.textContent,
+          })),
+        })),
+      })
+      if (selectedScene) await loadSceneTelemetry(selectedScene.id)
+      toast.success('多轨时间线布局已保存')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '保存时间线失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** P4 执行服务端 FFmpeg 成片渲染或脚本+SRT 导出。 */
+  const handleExportTimeline = async (timelineId: number, mixConfig: TimelineMixConfig, scriptOnly: boolean) => {
+    setSaving(true)
+    try {
+      const exported = await exportTimeline(accessToken, projectId, timelineId, { mixConfig, scriptOnly })
+      if (selectedScene) await loadSceneTelemetry(selectedScene.id)
+      if (exported.exportStatus === 'READY') {
+        toast.success('服务端 FFmpeg 成片已导出完成')
+      } else {
+        toast.info(exported.exportError || '已生成完整 FFmpeg 导出命令与 SRT 字幕', `导出状态：${exported.exportStatus}`)
+      }
+    } catch (err) {
+      toast.error(getErrorMessage(err), '导出时间线失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** P5 挂载动作参考视频或 3D 白模预演结果至候选视频。 */
+  const handleAttachMotionRef = async (
+    takeId: number,
+    motionRefUrl: string | null,
+    motionRefMeta: MotionRefMeta,
+    switchToMotionRefMode: boolean,
+  ) => {
+    if (!selectedShot) return
+    setSaving(true)
+    try {
+      await attachTakeMotionRef(accessToken, projectId, selectedShot.id, takeId, {
+        motionRefUrl,
+        motionRefMeta,
+        switchToMotionRefMode,
+      })
+      await refreshAll(selectedScene?.id, selectedShot.id)
+      toast.success('已挂载 P5 动作参考控制配置')
+    } catch (err) {
+      toast.error(getErrorMessage(err), '挂载动作参考失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const boundSceneAsset = assets.find((a) => a.assetId === selectedScene?.sceneAssetId) ?? null
 
   return (
@@ -629,6 +915,19 @@ export default function SceneDirectingWorkbench({
             <Plus size={14} />
           </Button>
         </div>
+
+        {chapterId != null && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full"
+            disabled={autoDirecting || saving}
+            onClick={() => { void handleAutoDirectChapter() }}
+          >
+            {autoDirecting ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} className="text-amber-300" />}
+            <span>{autoDirecting ? 'AI 正在自动拆场…' : 'AI 一键自动拆场 (V2)'}</span>
+          </Button>
+        )}
 
         {loading ? (
           <div className="flex items-center justify-center py-8 text-xs text-zinc-500">
@@ -814,12 +1113,17 @@ export default function SceneDirectingWorkbench({
                   hasPreviousShot={hasPreviousShot}
                   compiledPrompt={compiledPrompt}
                   budgetGuard={budgetGuard}
+                  imageOptions={genOptions.imageOptions}
+                  videoOptions={genOptions.videoOptions}
                   saving={saving}
+                  onDispatchFrame={handleDispatchFrame}
+                  onDispatchTake={handleDispatchTake}
                   onCreateFrame={handleCreateFrame}
                   onCarryOverPreviousFrame={handleCarryOverPreviousFrame}
                   onReviewFrame={handleReviewFrame}
                   onCreateTake={handleCreateTake}
                   onUpdateTake={handleUpdateTake}
+                  onRunTakeLipSync={handleRunTakeLipSync}
                 />
 
                 <ShotQcReviewPanel
@@ -831,15 +1135,36 @@ export default function SceneDirectingWorkbench({
                   onSubmitHumanReview={handleSubmitHumanQc}
                   onRunVlmReview={handleRunVlmQc}
                 />
+
+                <ShotMotionControlPanel
+                  accessToken={accessToken}
+                  shot={selectedShot}
+                  motionRoi={motionRoi}
+                  saving={saving}
+                  onAttachMotionRef={handleAttachMotionRef}
+                />
               </>
             )}
+
+            <SceneAudioAndTimelinePanel
+              scene={selectedScene}
+              assets={assets}
+              timelines={timelines}
+              saving={saving}
+              onSaveVoiceProfile={handleSaveVoiceProfile}
+              onSynthesizeDialogue={handleSynthesizeDialogue}
+              onBackCalculateDurations={handleBackCalculateDurations}
+              onBuildTimeline={handleBuildTimeline}
+              onSaveTimeline={handleSaveTimeline}
+              onExportTimeline={handleExportTimeline}
+            />
           </>
         ) : (
           <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/[0.1] bg-[#111113] p-8 text-center text-xs text-zinc-500">
             <Clapperboard size={24} className="text-zinc-600" />
-            <p className="text-zinc-300">Manga 2.0 导演工作台（P0–P3 全链路闭环）</p>
+            <p className="text-zinc-300">Manga 2.0 工业化漫剧导演工作台（P0–P5 全链路闭环）</p>
             <p className="max-w-md text-zinc-500">
-              先在左侧创建导演场次（绑定场景槽位、冲突、轴线与跨镜对白），通过 S2.5 三遍动态预演后再审核首尾帧、对比候选视频并启用 P3 硬门禁与 VLM 校准。
+              先在左侧新建或由 AI 自动拆出导演场次，完成 S2.5 预演、一键出帧与视频派发、P3 质量门禁校准、P4 固定音色与 FFmpeg 多轨导出及 P5 3D 白模动作控制。
             </p>
           </div>
         )}

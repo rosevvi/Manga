@@ -1,7 +1,24 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, CheckCircle2, ChevronDown, Copy, Film, Image as ImageIcon, Plus, Scissors, ShieldAlert, XCircle } from 'lucide-react'
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  Film,
+  Image as ImageIcon,
+  LoaderCircle,
+  Mic,
+  Plus,
+  Rocket,
+  Scissors,
+  ShieldAlert,
+  Sparkles,
+  XCircle,
+} from 'lucide-react'
 import { resolveMediaUrl } from '@/api/mediaUrl'
 import type {
+  GenerationOptionItem,
+  LipSyncStatus,
   ShotBudgetGuardResponse,
   ShotDirectingView,
   ShotDriveMode,
@@ -22,7 +39,24 @@ interface ShotFramesAndTakesPanelProps {
   hasPreviousShot: boolean
   compiledPrompt: ShotPromptCompileResponse | null
   budgetGuard: ShotBudgetGuardResponse | null
+  imageOptions: GenerationOptionItem[]
+  videoOptions: GenerationOptionItem[]
   saving: boolean
+  onDispatchFrame: (payload: {
+    frameRole: ShotFrameRole
+    provider?: string | null
+    configId?: number | null
+    adoptImmediately?: boolean
+  }) => Promise<void>
+  onDispatchTake: (payload: {
+    experimentGroup: string
+    driveMode: ShotDriveMode
+    configId?: number | null
+    seconds: number
+    nativeAudio: boolean
+    adoptImmediately?: boolean
+    bypassBudgetGuard?: boolean
+  }) => Promise<void>
   onCreateFrame: (role: ShotFrameRole, mediaUrl: string, jobId: string, adopt: boolean) => Promise<void>
   onCarryOverPreviousFrame: (allowFirstFallback: boolean) => Promise<void>
   onReviewFrame: (frameId: number, status: ShotMediaReviewStatus, note: string, clearStale: boolean, adopt: boolean) => Promise<void>
@@ -47,6 +81,7 @@ interface ShotFramesAndTakesPanelProps {
     clearStale?: boolean
     adopt?: boolean
   }) => Promise<void>
+  onRunTakeLipSync: (takeId: number, lipsyncMediaUrl?: string | null, forceOverride?: boolean) => Promise<void>
 }
 
 const REVIEW_LABEL: Record<ShotMediaReviewStatus, string> = {
@@ -55,29 +90,54 @@ const REVIEW_LABEL: Record<ShotMediaReviewStatus, string> = {
   REJECTED: '已驳回',
 }
 
-/** 分镜首尾关键帧多版本 + 候选视频 Take 池（独立保存裁切点、审核结论、过期提示与 P0 复盘评估）。 */
+const LIPSYNC_LABEL: Record<LipSyncStatus, { text: string; variant: 'secondary' | 'success' | 'warning' | 'destructive' }> = {
+  NOT_REQUIRED: { text: '无需口型', variant: 'secondary' },
+  SKIPPED_MASKED: { text: '蒙面自动跳过', variant: 'success' },
+  SKIPPED_OFFSCREEN: { text: '画外音自动跳过', variant: 'success' },
+  SKIPPED_WIDE_SHOT: { text: '远景/背影跳过', variant: 'success' },
+  PENDING: { text: '待口型同步', variant: 'warning' },
+  READY: { text: '口型已就绪', variant: 'success' },
+  FAILED: { text: '口型失败', variant: 'destructive' },
+}
+
+/**
+ * 分镜首尾关键帧多版本 + 候选视频 Take 池（集成一键真实异步生图/生视频派发、
+ * 独立裁切点、熔断护栏、P4 按需口型同步门禁以及 P0 复盘评估）。
+ */
 export default function ShotFramesAndTakesPanel({
   shot,
   hasPreviousShot,
   compiledPrompt,
   budgetGuard,
+  imageOptions,
+  videoOptions,
   saving,
+  onDispatchFrame,
+  onDispatchTake,
   onCreateFrame,
   onCarryOverPreviousFrame,
   onReviewFrame,
   onCreateTake,
   onUpdateTake,
+  onRunTakeLipSync,
 }: ShotFramesAndTakesPanelProps) {
+  const [dispatchFrameRole, setDispatchFrameRole] = useState<ShotFrameRole>('FIRST')
+  const [selectedImageOptKey, setSelectedImageOptKey] = useState('')
+  const [selectedVideoConfigId, setSelectedVideoConfigId] = useState('')
+  const [dispatchSeconds, setDispatchSeconds] = useState(Math.max(4, Math.round((shot.generationDurationMs ?? 4000) / 1000)))
+  const [dispatchNativeAudio, setDispatchNativeAudio] = useState(false)
+
   const [newFrameRole, setNewFrameRole] = useState<ShotFrameRole>('FIRST')
   const [newFrameUrl, setNewFrameUrl] = useState('')
   const [newFrameJobId, setNewFrameJobId] = useState('')
   const [bypassCircuit, setBypassCircuit] = useState(false)
 
-  const [newTakeGroup, setNewTakeGroup] = useState('D')
+  const [newTakeGroup, setNewTakeGroup] = useState('PROD')
   const [newTakeUrl, setNewTakeUrl] = useState('')
   const [newTakeJobId, setNewTakeJobId] = useState('')
   const [newTakeModel, setNewTakeModel] = useState('')
   const [newTakeSeconds, setNewTakeSeconds] = useState(4)
+  const [lipSyncUrlDraft, setLipSyncUrlDraft] = useState('')
 
   const [selectedTakeId, setSelectedTakeId] = useState<number | null>(shot.adoptedTakeId ?? shot.takes[0]?.id ?? null)
   const selectedTake = shot.takes.find((t) => t.id === selectedTakeId) ?? shot.takes[0] ?? null
@@ -96,8 +156,23 @@ export default function ShotFramesAndTakesPanel({
   const [evalNote, setEvalNote] = useState('')
 
   useEffect(() => {
+    if (!selectedImageOptKey && imageOptions.length > 0) {
+      const def = imageOptions.find((o) => o.defaultSelected) ?? imageOptions[0]
+      setSelectedImageOptKey(`${def.provider}:${def.configId ?? ''}`)
+    }
+  }, [imageOptions, selectedImageOptKey])
+
+  useEffect(() => {
+    if (!selectedVideoConfigId && videoOptions.length > 0) {
+      const def = videoOptions.find((o) => o.defaultSelected) ?? videoOptions[0]
+      if (def.configId != null) setSelectedVideoConfigId(String(def.configId))
+    }
+  }, [videoOptions, selectedVideoConfigId])
+
+  useEffect(() => {
+    setDispatchSeconds(Math.max(4, Math.min(12, Math.round((shot.generationDurationMs ?? (shot.durationSeconds || 4) * 1000) / 1000))))
     setSelectedTakeId(shot.adoptedTakeId ?? shot.takes[0]?.id ?? null)
-  }, [shot.id, shot.adoptedTakeId, shot.takes.length])
+  }, [shot.id, shot.adoptedTakeId, shot.takes.length, shot.generationDurationMs, shot.durationSeconds])
 
   useEffect(() => {
     if (!selectedTake) return
@@ -113,10 +188,12 @@ export default function ShotFramesAndTakesPanel({
     setRollbackStage(selectedTake.evaluation?.rollbackStage ?? '')
     setCostCents(selectedTake.evaluation?.costCents != null ? String(selectedTake.evaluation.costCents) : '')
     setEvalNote(selectedTake.evaluation?.note ?? '')
+    setLipSyncUrlDraft(selectedTake.lipsyncMediaUrl ?? '')
   }, [selectedTake?.id, selectedTake?.updatedAt])
 
   const firstFrames = shot.frames.filter((f) => f.frameRole === 'FIRST')
   const lastFrames = shot.frames.filter((f) => f.frameRole === 'LAST')
+  const activeVideoOption = videoOptions.find((o) => String(o.configId ?? '') === selectedVideoConfigId) ?? videoOptions[0] ?? null
 
   /** 渲染单个首帧或尾帧版本卡片，将生成状态、审核结论与依赖过期清晰分离。 */
   const renderFrameCard = (frame: ShotFrameView) => (
@@ -173,6 +250,9 @@ export default function ShotFramesAndTakesPanel({
           <span>{frame.staleReason}（仍可继续查看，确认无误可点“通过并采纳”消除待复核）</span>
         </p>
       )}
+      {frame.generationError && (
+        <p className="text-[11px] text-red-300">作业错误：{frame.generationError}</p>
+      )}
 
       {frame.previewUrl ? (
         <img
@@ -181,8 +261,11 @@ export default function ShotFramesAndTakesPanel({
           className="aspect-video w-full rounded-md border border-white/[0.06] object-cover"
         />
       ) : (
-        <div className="flex aspect-video items-center justify-center rounded-md border border-dashed border-white/[0.08] text-[11px] text-zinc-500">
-          {frame.generationStatus ? `生成中 (${frame.generationProgress ?? 0}%)` : '暂无图片地址'}
+        <div className="flex aspect-video items-center justify-center gap-1.5 rounded-md border border-dashed border-white/[0.08] text-[11px] text-zinc-500">
+          {frame.generationStatus && !['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(frame.generationStatus) && (
+            <LoaderCircle size={13} className="animate-spin text-sky-400" />
+          )}
+          <span>{frame.generationStatus ? `异步生成中 (${frame.generationProgress ?? 0}%)` : '暂无图片地址'}</span>
         </div>
       )}
     </div>
@@ -190,7 +273,7 @@ export default function ShotFramesAndTakesPanel({
 
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-      {/* 左：首帧 / 尾帧多版本审核区 */}
+      {/* 左：首帧 / 尾帧多版本审核与一键派发区 */}
       <section className="space-y-3 rounded-xl border border-white/[0.08] bg-[#141417] p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -211,30 +294,81 @@ export default function ShotFramesAndTakesPanel({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-2 rounded-lg border border-white/[0.06] bg-[#0e0e11] p-2.5 sm:grid-cols-[92px_1fr_1fr_auto]">
-          <select
-            value={newFrameRole}
-            onChange={(e) => setNewFrameRole(e.target.value as ShotFrameRole)}
-            className="h-9 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
-          >
-            <option value="FIRST">首帧</option>
-            <option value="LAST">尾帧</option>
-          </select>
-          <Input placeholder="图片 URL (/uploads/...)" value={newFrameUrl} onChange={(e) => setNewFrameUrl(e.target.value)} />
-          <Input placeholder="或绑定生图 jobId" value={newFrameJobId} onChange={(e) => setNewFrameJobId(e.target.value)} />
-          <Button
-            size="sm"
-            disabled={saving || (!newFrameUrl.trim() && !newFrameJobId.trim())}
-            onClick={async () => {
-              await onCreateFrame(newFrameRole, newFrameUrl.trim(), newFrameJobId.trim(), true)
-              setNewFrameUrl('')
-              setNewFrameJobId('')
-            }}
-          >
-            <Plus size={13} />
-            <span>登记帧</span>
-          </Button>
+        {/* 一键真实异步生图派发栏 */}
+        <div className="space-y-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.05] p-2.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-200">
+            <Sparkles size={12} />
+            <span>一键派发真实生图作业（自动挂载角色/场景参考图与冻结依赖快照）</span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[88px_1fr_auto]">
+            <select
+              value={dispatchFrameRole}
+              onChange={(e) => setDispatchFrameRole(e.target.value as ShotFrameRole)}
+              className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+            >
+              <option value="FIRST">生成首帧</option>
+              <option value="LAST">生成尾帧</option>
+            </select>
+            <select
+              value={selectedImageOptKey}
+              onChange={(e) => setSelectedImageOptKey(e.target.value)}
+              className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+            >
+              {imageOptions.length === 0 ? (
+                <option value="">请先在 AI 设置配置生图模型…</option>
+              ) : imageOptions.map((opt) => (
+                <option key={`${opt.provider}:${opt.configId ?? ''}`} value={`${opt.provider}:${opt.configId ?? ''}`}>
+                  {opt.label}{opt.model ? ` (${opt.model})` : ''}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              disabled={saving || imageOptions.length === 0}
+              onClick={() => {
+                const [provider, cfgStr] = selectedImageOptKey.split(':')
+                void onDispatchFrame({
+                  frameRole: dispatchFrameRole,
+                  provider: provider || null,
+                  configId: cfgStr ? Number(cfgStr) : null,
+                  adoptImmediately: false,
+                })
+              }}
+            >
+              <Rocket size={12} />
+              <span>一键出帧</span>
+            </Button>
+          </div>
         </div>
+
+        {/* 折叠手动登记 URL / jobId */}
+        <details className="rounded-lg border border-white/[0.06] bg-[#0e0e11] p-2">
+          <summary className="cursor-pointer text-[11px] text-zinc-400">手动登记外部图片 URL 或绑定已有生图 jobId</summary>
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[84px_1fr_1fr_auto]">
+            <select
+              value={newFrameRole}
+              onChange={(e) => setNewFrameRole(e.target.value as ShotFrameRole)}
+              className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+            >
+              <option value="FIRST">首帧</option>
+              <option value="LAST">尾帧</option>
+            </select>
+            <Input placeholder="图片 URL (/uploads/...)" value={newFrameUrl} onChange={(e) => setNewFrameUrl(e.target.value)} />
+            <Input placeholder="或绑定 jobId" value={newFrameJobId} onChange={(e) => setNewFrameJobId(e.target.value)} />
+            <Button
+              size="sm"
+              disabled={saving || (!newFrameUrl.trim() && !newFrameJobId.trim())}
+              onClick={async () => {
+                await onCreateFrame(newFrameRole, newFrameUrl.trim(), newFrameJobId.trim(), true)
+                setNewFrameUrl('')
+                setNewFrameJobId('')
+              }}
+            >
+              <Plus size={13} />
+              <span>登记</span>
+            </Button>
+          </div>
+        </details>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="space-y-2">
@@ -252,7 +386,7 @@ export default function ShotFramesAndTakesPanel({
         </div>
       </section>
 
-      {/* 右：候选视频 Take 池 + 独立裁切点 + P0 实验复盘 + 高级诊断抽屉 */}
+      {/* 右：候选视频 Take 池 + 一键派发视频 + 独立裁切点 + 按需口型 + P0 复盘 */}
       <section className="space-y-3 rounded-xl border border-white/[0.08] bg-[#141417] p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -283,37 +417,110 @@ export default function ShotFramesAndTakesPanel({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.06] bg-[#0e0e11] p-2.5 sm:grid-cols-6">
-          <Input placeholder="实验组 A-E" value={newTakeGroup} onChange={(e) => setNewTakeGroup(e.target.value)} />
-          <Input placeholder="模型名" value={newTakeModel} onChange={(e) => setNewTakeModel(e.target.value)} />
-          <Input type="number" min={1} max={30} placeholder="秒" value={newTakeSeconds} onChange={(e) => setNewTakeSeconds(Number(e.target.value) || 4)} />
-          <Input placeholder="视频 URL" value={newTakeUrl} onChange={(e) => setNewTakeUrl(e.target.value)} />
-          <Input placeholder="或绑定 jobId" value={newTakeJobId} onChange={(e) => setNewTakeJobId(e.target.value)} />
-          <Button
-            size="sm"
-            disabled={saving || (!newTakeUrl.trim() && !newTakeJobId.trim()) || (Boolean(budgetGuard?.circuitTripped) && !bypassCircuit)}
-            onClick={async () => {
-              await onCreateTake({
-                experimentGroup: newTakeGroup.trim() || 'PROD',
-                driveMode: shot.driveMode,
-                mediaUrl: newTakeUrl.trim(),
-                jobId: newTakeJobId.trim(),
-                modelName: newTakeModel.trim(),
-                generationSeconds: newTakeSeconds,
-                trimStartMs: 0,
-                trimEndMs: shot.editDurationMs ?? newTakeSeconds * 1000,
-                adopt: shot.takes.length === 0,
-                bypassBudgetGuard: bypassCircuit,
-              })
-              setNewTakeUrl('')
-              setNewTakeJobId('')
-              setBypassCircuit(false)
-            }}
-          >
-            <Plus size={13} />
-            <span>登记 Take</span>
-          </Button>
+        {/* 一键派发真实视频生成作业 */}
+        <div className="space-y-2 rounded-lg border border-sky-500/25 bg-sky-500/[0.05] p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-sky-200">
+            <span className="flex items-center gap-1.5 font-medium">
+              <Rocket size={12} />
+              <span>一键派发视频生成（{shot.driveMode}，自动带已采纳首/尾帧，严禁静默降级）</span>
+            </span>
+            {activeVideoOption && (
+              <span className="flex flex-wrap gap-1 text-[10px] text-zinc-300">
+                {activeVideoOption.supportsLastFrame && <Badge variant="secondary" className="text-[9px]">支持尾帧</Badge>}
+                {activeVideoOption.supportsNativeAudio && <Badge variant="secondary" className="text-[9px]">原生音频</Badge>}
+                {activeVideoOption.supportsMotionControl && <Badge variant="secondary" className="text-[9px]">动作参考</Badge>}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[1.5fr_76px_72px_auto_auto]">
+            <select
+              value={selectedVideoConfigId}
+              onChange={(e) => setSelectedVideoConfigId(e.target.value)}
+              className="h-8 rounded-lg border border-white/[0.1] bg-[#09090b] px-2 text-xs text-zinc-100"
+            >
+              {videoOptions.length === 0 ? (
+                <option value="">请先在 AI 设置配置视频模型…</option>
+              ) : videoOptions.map((opt) => (
+                <option key={String(opt.configId ?? opt.label)} value={String(opt.configId ?? '')}>
+                  {opt.label}{opt.model ? ` (${opt.model})` : ''}
+                </option>
+              ))}
+            </select>
+            <Input
+              placeholder="实验组"
+              value={newTakeGroup}
+              onChange={(e) => setNewTakeGroup(e.target.value)}
+              className="h-8 text-xs"
+            />
+            <Input
+              type="number"
+              min={4}
+              max={15}
+              value={dispatchSeconds}
+              onChange={(e) => setDispatchSeconds(Number(e.target.value) || 4)}
+              className="h-8 text-xs"
+            />
+            <label className="inline-flex items-center gap-1 px-1 text-[11px] text-zinc-300">
+              <input type="checkbox" checked={dispatchNativeAudio} onChange={(e) => setDispatchNativeAudio(e.target.checked)} />
+              <span>原生音</span>
+            </label>
+            <Button
+              size="sm"
+              disabled={saving || videoOptions.length === 0 || (Boolean(budgetGuard?.circuitTripped) && !bypassCircuit)}
+              onClick={async () => {
+                await onDispatchTake({
+                  experimentGroup: newTakeGroup.trim() || 'PROD',
+                  driveMode: shot.driveMode,
+                  configId: selectedVideoConfigId ? Number(selectedVideoConfigId) : null,
+                  seconds: dispatchSeconds,
+                  nativeAudio: dispatchNativeAudio,
+                  adoptImmediately: false,
+                  bypassBudgetGuard: bypassCircuit,
+                })
+                setBypassCircuit(false)
+              }}
+            >
+              <Rocket size={12} />
+              <span>一键出片</span>
+            </Button>
+          </div>
         </div>
+
+        {/* 折叠手动登记外部视频 URL / jobId */}
+        <details className="rounded-lg border border-white/[0.06] bg-[#0e0e11] p-2">
+          <summary className="cursor-pointer text-[11px] text-zinc-400">手动登记外部视频 URL 或绑定已有视频 jobId</summary>
+          <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-6">
+            <Input placeholder="实验组 A-E" value={newTakeGroup} onChange={(e) => setNewTakeGroup(e.target.value)} />
+            <Input placeholder="模型名" value={newTakeModel} onChange={(e) => setNewTakeModel(e.target.value)} />
+            <Input type="number" min={1} max={30} placeholder="秒" value={newTakeSeconds} onChange={(e) => setNewTakeSeconds(Number(e.target.value) || 4)} />
+            <Input placeholder="视频 URL" value={newTakeUrl} onChange={(e) => setNewTakeUrl(e.target.value)} />
+            <Input placeholder="或绑定 jobId" value={newTakeJobId} onChange={(e) => setNewTakeJobId(e.target.value)} />
+            <Button
+              size="sm"
+              disabled={saving || (!newTakeUrl.trim() && !newTakeJobId.trim()) || (Boolean(budgetGuard?.circuitTripped) && !bypassCircuit)}
+              onClick={async () => {
+                await onCreateTake({
+                  experimentGroup: newTakeGroup.trim() || 'PROD',
+                  driveMode: shot.driveMode,
+                  mediaUrl: newTakeUrl.trim(),
+                  jobId: newTakeJobId.trim(),
+                  modelName: newTakeModel.trim(),
+                  generationSeconds: newTakeSeconds,
+                  trimStartMs: 0,
+                  trimEndMs: shot.editDurationMs ?? newTakeSeconds * 1000,
+                  adopt: shot.takes.length === 0,
+                  bypassBudgetGuard: bypassCircuit,
+                })
+                setNewTakeUrl('')
+                setNewTakeJobId('')
+                setBypassCircuit(false)
+              }}
+            >
+              <Plus size={13} />
+              <span>登记</span>
+            </Button>
+          </div>
+        </details>
 
         {shot.takes.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -333,6 +540,9 @@ export default function ShotFramesAndTakesPanel({
                 {take.experimentGroup && <Badge variant="secondary" className="text-[10px]">{take.experimentGroup}</Badge>}
                 {take.adopted && <span className="text-[10px] text-emerald-400">★采纳</span>}
                 {take.stale && <span className="text-[10px] text-amber-300">待复核</span>}
+                {take.lipsyncStatus && take.lipsyncStatus !== 'NOT_REQUIRED' && (
+                  <span className="text-[10px] text-violet-300">{LIPSYNC_LABEL[take.lipsyncStatus]?.text}</span>
+                )}
               </button>
             ))}
           </div>
@@ -352,6 +562,11 @@ export default function ShotFramesAndTakesPanel({
                 )}
                 {selectedTake.adopted && <Badge variant="success" className="text-[10px]">当前采用</Badge>}
                 {selectedTake.stale && <Badge variant="warning" className="text-[10px]">依赖已变·待复核</Badge>}
+                {selectedTake.lipsyncStatus && (
+                  <Badge variant={LIPSYNC_LABEL[selectedTake.lipsyncStatus]?.variant ?? 'secondary'} className="text-[10px]">
+                    口型:{LIPSYNC_LABEL[selectedTake.lipsyncStatus]?.text ?? selectedTake.lipsyncStatus}
+                  </Badge>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 <Button
@@ -412,11 +627,39 @@ export default function ShotFramesAndTakesPanel({
               </div>
             </div>
 
+            {selectedTake.previewUrl && (
+              <video
+                key={selectedTake.lipsyncPreviewUrl || selectedTake.previewUrl}
+                src={resolveMediaUrl(selectedTake.lipsyncPreviewUrl || selectedTake.previewUrl)}
+                controls
+                className="aspect-video w-full rounded-md border border-white/[0.08] bg-black"
+              />
+            )}
+
             {selectedTake.stale && selectedTake.staleReason && (
               <p className="rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
                 ⚠ {selectedTake.staleReason}（已采用视频仍可正常播放，复核后可决定保留或重抽）
               </p>
             )}
+
+            {/* P4 按需口型同步快捷条 */}
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-violet-500/25 bg-violet-500/[0.05] p-2">
+              <Mic size={13} className="shrink-0 text-violet-300" />
+              <Input
+                placeholder="可选：绑定外部口型同步成片 URL（留空则自动执行蒙面/画外音/远景门禁检查）"
+                value={lipSyncUrlDraft}
+                onChange={(e) => setLipSyncUrlDraft(e.target.value)}
+                className="h-7 min-w-[200px] flex-1 text-[11px]"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={saving}
+                onClick={() => { void onRunTakeLipSync(selectedTake.id, lipSyncUrlDraft.trim() || null, false) }}
+              >
+                <span>按需口型门禁 / 绑定</span>
+              </Button>
+            </div>
 
             {/* 独立裁切点配置 */}
             <div className="grid grid-cols-3 gap-2 rounded-md border border-white/[0.06] bg-[#141417] p-2">
@@ -491,7 +734,7 @@ export default function ShotFramesAndTakesPanel({
           </div>
         ) : (
           <p className="rounded-lg border border-dashed border-white/[0.08] p-4 text-center text-xs text-zinc-500">
-            尚无候选视频。建议先审过首帧并编译动作稿，生成后登记到 Take 池横向对比。
+            尚无候选视频。审过首帧后点击上方“一键出片”即可直接提交异步视频生成任务。
           </p>
         )}
       </section>
