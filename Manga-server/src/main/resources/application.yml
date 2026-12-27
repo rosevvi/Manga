@@ -232,7 +232,7 @@ manga:
       # Director 的系统提示词资源位置。
       director-prompt-resource: classpath:agent/profiles/manga-director-system.md
       # Director 定义的语义版本；提示词或行为契约变化时递增，并参与 Blueprint 指纹。
-      director-profile-version: 5
+      director-profile-version: 6
       # Director 单次调用允许的最大模型推理轮次，达到限制后失败。
       director-max-turns: 12
       # 模型上下文窗口，单位：token，最小值为 1024；Harness 在约 75% 窗口时执行语义压缩。
@@ -283,12 +283,6 @@ manga:
       keep-alive: 60s
       # 关闭时等待执行资源释放的最长时间。
       await-termination: 30s
-      # 提示词草稿与美术概念深化专用隔离线程池常驻线程数。
-      prompt-draft-core-pool-size: 12
-      # 提示词草稿与概念深化专用隔离线程池最大线程数。
-      prompt-draft-max-pool-size: 16
-      # 提示词草稿与概念深化专用隔离线程池队列容量。
-      prompt-draft-queue-capacity: 128
     # 消息投影独立消费已提交事件，饱和时由持久化水位补偿。
     projection:
       # 投影线程上限，与 Journal 和模型执行线程隔离。

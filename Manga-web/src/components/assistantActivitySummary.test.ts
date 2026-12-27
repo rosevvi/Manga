@@ -36,7 +36,7 @@ describe('assistantActivitySummary', () => {
       { id: 't1', type: 'TOOL_FINISHED', actionName: 'list_chapters' },
       { id: 't2', type: 'TOOL_FINISHED', actionName: 'get_chapter_content' },
       { id: 'c1', type: 'CONTENT_DELTA', resultSummary: '已完成分析。' },
-      { id: 't3', type: 'TOOL_STARTED', actionName: 'start_prompt_draft' },
+      { id: 't3', type: 'TOOL_STARTED', actionName: 'list_project_assets' },
     ])
     expect(blocks.map((block) => block.kind)).toEqual(['ITEM', 'TOOL_GROUP', 'ITEM', 'TOOL_GROUP'])
     expect(blocks[1].items?.map((item) => item.id)).toEqual(['t1', 't2'])
@@ -83,6 +83,5 @@ describe('assistantActivitySummary', () => {
     expect(isRetryableCreativeRun({ status: 'FAILED', operationType: CREATIVE_OPERATION.ASSISTANT_CHAT })).toBe(true)
     expect(isRetryableCreativeRun({ status: 'COMPLETED', operationType: CREATIVE_OPERATION.GENERATE_ASSET_IMAGE })).toBe(false)
     expect(isRetryableCreativeRun({ status: 'ACTIVE', operationType: CREATIVE_OPERATION.GENERATE_ASSET_IMAGE })).toBe(false)
-    expect(isRetryableCreativeRun({ status: 'FAILED', operationType: CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT })).toBe(false)
   })
 })

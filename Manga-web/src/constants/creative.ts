@@ -22,7 +22,6 @@ export const CREATIVE_TOOL_LABEL: Readonly<Record<string, string>> = Object.free
   list_generation_jobs: '查询生成作业',
   read_chapter_asset_context: '读取章节与资产目录',
   register_chapter_assets: '登记章节资产',
-  start_prompt_draft: '生成提示词草稿',
 })
 
 /** Creative Run 的业务操作，与后端 CreativeOperationType 对齐。 */
@@ -30,9 +29,6 @@ export const CREATIVE_OPERATION = Object.freeze({
   ASSISTANT_CHAT: 'ASSISTANT_CHAT',
   EXTRACT_CHAPTER_ASSETS: 'EXTRACT_CHAPTER_ASSETS',
   GENERATE_ASSET_IMAGE: 'GENERATE_ASSET_IMAGE',
-  GENERATE_PROMPT_DRAFT: 'GENERATE_PROMPT_DRAFT',
-  ENHANCE_ASSET_CONCEPT: 'ENHANCE_ASSET_CONCEPT',
-  GENERATE_WORLD_BIBLE: 'GENERATE_WORLD_BIBLE',
 } as const)
 
 /** 请求使用的最高能力权限；提案权限始终不能自动批准。 */

@@ -35,19 +35,13 @@ class BuiltInAgentProfileSourceTests {
     }
 
     @Test
-    void shouldRegisterOnlyTheFourActiveProfiles() {
+    void shouldRegisterOnlyTheTwoActiveProfiles() {
         var source = new BuiltInAgentProfileSource(
                 new CreativeAgentProperties(PROMPT_RESOURCE, 1, 12, 32768), new DefaultResourceLoader());
         assertThat(AgentProfileKey.values()).containsExactlyInAnyOrder(AgentProfileKey.MANGA_DIRECTOR,
-                AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, AgentProfileKey.ASSET_CONCEPT_DESIGNER, AgentProfileKey.PROMPT_DESIGNER);
+                AgentProfileKey.CHAPTER_ASSET_EXTRACTOR);
         var extractor = source.require(AgentProfileKey.CHAPTER_ASSET_EXTRACTOR);
         assertThat(extractor.allowedCapabilities()).containsExactlyInAnyOrderElementsOf(CapabilityName.chapterAssetCapabilities());
         assertThat(extractor.permissionPolicy()).isEqualTo(AgentPermissionPolicy.AUTOMATION);
-        for (var key : new AgentProfileKey[]{AgentProfileKey.ASSET_CONCEPT_DESIGNER, AgentProfileKey.PROMPT_DESIGNER}) {
-            var profile = source.require(key);
-            assertThat(profile.permissionPolicy()).isEqualTo(AgentPermissionPolicy.READ_ONLY);
-            assertThat(profile.allowedCapabilities()).isEmpty();
-            assertThat(profile.systemPrompt()).isNotBlank();
-        }
     }
 }

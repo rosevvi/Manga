@@ -84,10 +84,6 @@ public class MangaHarnessFactory {
                 .disableDynamicSkills()
                 .disableDefaultWorkspaceSkills()
                 .disableToolsConfig();
-        if (blueprint.profileKey().isSingleTurnDraft()) {
-            // 提示词草稿与资产设定携带本次表单素材，不需要会话历史或额外的压缩调用。
-            builder.disableCompaction().disableSessionPersistence().enableAgentTracingLog(false);
-        }
         return builder.build();
     }
 }

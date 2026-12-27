@@ -411,7 +411,7 @@ export default function ProjectOverview({
                   {artStyle.name || t('projects.customArtStyle')}
                 </strong>
                 <p className="line-clamp-2 text-[11px] leading-relaxed text-zinc-400">
-                  {artStyle.description || artStyle.imagePrompt || '起草资产提示词时使用该媒介。'}
+                  {artStyle.description || artStyle.imagePrompt || '资产设定图使用的画面媒介。'}
                 </p>
               </div>
             </div>

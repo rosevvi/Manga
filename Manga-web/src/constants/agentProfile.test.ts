@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentDisplayName,
-  ASSET_CONCEPT_DESIGNER_ROLE,
   capabilityDisplayName,
   extractSchemaParameters,
-  isSingleTurnDraftRole,
-  PROMPT_DESIGNER_ROLE,
 } from './agentProfile'
 import { compareAgentDefinitions } from '@/components/agentProfileComparison'
 
@@ -15,11 +12,6 @@ describe('agentProfile helpers', () => {
       .toBe('项目助手')
     expect(agentDisplayName({ profileId: 'manga_director', displayName: null, role: 'manga_director' }))
       .toBe('项目管理助手')
-    expect(agentDisplayName({ profileId: 'asset_concept_designer' }))
-      .toBe('美术概念设计师')
-    expect(isSingleTurnDraftRole(PROMPT_DESIGNER_ROLE)).toBe(true)
-    expect(isSingleTurnDraftRole(ASSET_CONCEPT_DESIGNER_ROLE)).toBe(true)
-    expect(isSingleTurnDraftRole('manga_director')).toBe(false)
     expect(agentDisplayName({ profileId: 'unknown', role: 'chapter_asset_extractor' }))
       .toBe('章节资产识别师')
     expect(agentDisplayName({ profileId: 'raw_id' }))

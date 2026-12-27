@@ -64,7 +64,7 @@ function TrialImages({ token, project, ratio, slot, target, refresh, samples }: 
     {editing !== undefined && <ScriptAssetDrawer asset={asset} assets={[asset]} group={group} image={image}
       trialSamples={slot === 'FUSION' ? samples : undefined}
       initialVisualKind={kind} initialLabel={styleSlots[slot] + '试制图 ' + (group.images.length + 1)}
-      accessToken={token} projectId={project} chapterId={chapter} projectAspectRatio={ratio}
+      accessToken={token} projectId={project} projectAspectRatio={ratio}
       modelOptions={models.data} modelError={models.error ? getErrorMessage(models.error) : ''}
       onSave={(assetId, visualId, payload) => saveAssetVisual(token, project, assetId, visualId, payload)}
       onBaseline={async (owner, visual) => {

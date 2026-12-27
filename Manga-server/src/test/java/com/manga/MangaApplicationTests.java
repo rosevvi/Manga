@@ -602,6 +602,17 @@ class MangaApplicationTests {
      * 确认 OpenAPI 文档只暴露统一 Creative Run 操作。
      */
     @Test
+    void publishesOnlyProjectChatAndChapterAssetAgents() {
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT profile_key FROM manga_agent_profile WHERE active_version IS NOT NULL", String.class))
+                .containsExactlyInAnyOrder("manga_director", "chapter_asset_extractor");
+        assertThat(CreativeOperationType.values()).containsExactlyInAnyOrder(
+                CreativeOperationType.ASSISTANT_CHAT,
+                CreativeOperationType.EXTRACT_CHAPTER_ASSETS,
+                CreativeOperationType.GENERATE_ASSET_IMAGE);
+    }
+
+    @Test
     void openApiDocumentationContainsCreativeRunOperations() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

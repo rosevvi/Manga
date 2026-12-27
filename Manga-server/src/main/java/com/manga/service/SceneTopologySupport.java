@@ -4,7 +4,6 @@ import com.manga.common.constant.WorldVisualBibleConstants;
 import com.manga.common.enums.ProjectAssetError;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.SceneTopologyItemResponse;
-import com.manga.dto.WorldBibleSceneTopologyPatch;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.ProjectAsset;
@@ -13,7 +12,6 @@ import org.springframework.util.StringUtils;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -88,67 +86,6 @@ public final class SceneTopologySupport {
     }
 
     /**
-     * 根据 AI 识别出的拓扑建议计算需要落库的场景更新列表：
-     * 仅按精确归一化名称匹配、拒绝自引用与父子环路，且不覆盖用户已手工指定的母场景归属与空间描述。
-     *
-     * @param scenes 项目内现有场景资产列表
-     * @param patches AI 产出的拓扑建议列表
-     * @return 实际发生变更且无环的更新指令列表
-     */
-    public static List<SceneTopologyUpdate> planTopologyPatches(
-            List<ProjectAsset> scenes,
-            List<WorldBibleSceneTopologyPatch> patches) {
-        if (scenes == null || scenes.isEmpty() || patches == null || patches.isEmpty()) {
-            return List.of();
-        }
-        Map<String, ProjectAsset> byNormalizedName = new HashMap<>(scenes.size());
-        Map<Long, ProjectAsset> byId = new HashMap<>(scenes.size());
-        Map<Long, Long> effectiveParents = new HashMap<>(scenes.size());
-        Map<Long, String> effectiveRelations = new HashMap<>(scenes.size());
-        for (ProjectAsset scene : scenes) {
-            byId.put(scene.getId(), scene);
-            effectiveParents.put(scene.getId(), scene.getParentAssetId());
-            effectiveRelations.put(scene.getId(), normalizeSpatialRelation(scene.getSpatialRelation()));
-            if (StringUtils.hasText(scene.getDisplayName())) {
-                byNormalizedName.putIfAbsent(normalizeName(scene.getDisplayName()), scene);
-            }
-        }
-        List<SceneTopologyUpdate> updates = new ArrayList<>();
-        for (WorldBibleSceneTopologyPatch patch : patches) {
-            if (patch == null || !StringUtils.hasText(patch.sceneName())) {
-                continue;
-            }
-            ProjectAsset target = byNormalizedName.get(normalizeName(patch.sceneName()));
-            if (target == null) {
-                continue;
-            }
-            long targetId = target.getId();
-            Long currentParentId = effectiveParents.get(targetId);
-            Long candidateParentId = currentParentId;
-            if (candidateParentId == null && StringUtils.hasText(patch.parentSceneName())) {
-                ProjectAsset parent = byNormalizedName.get(normalizeName(patch.parentSceneName()));
-                if (parent != null
-                        && !Objects.equals(parent.getId(), targetId)
-                        && !wouldCreateCycleByParentMap(effectiveParents, targetId, parent.getId())) {
-                    candidateParentId = parent.getId();
-                }
-            }
-            String currentRelation = effectiveRelations.get(targetId);
-            String candidateRelation = StringUtils.hasText(currentRelation)
-                    ? currentRelation
-                    : normalizeSpatialRelation(patch.spatialRelation());
-            boolean parentChanged = !Objects.equals(currentParentId, candidateParentId);
-            boolean relationChanged = !Objects.equals(currentRelation, candidateRelation);
-            if (parentChanged || relationChanged) {
-                effectiveParents.put(targetId, candidateParentId);
-                effectiveRelations.put(targetId, candidateRelation);
-                updates.add(new SceneTopologyUpdate(targetId, candidateParentId, candidateRelation));
-            }
-        }
-        return List.copyOf(updates);
-    }
-
-    /**
      * 装配项目场景空间拓扑展示列表，优先展示场景基准图产物并补充归属母场景名称。
      *
      * @param scenes 项目场景资产列表
@@ -213,23 +150,6 @@ public final class SceneTopologySupport {
         return trimmed.length() <= WorldVisualBibleConstants.SPATIAL_RELATION_MAX_LENGTH
                 ? trimmed
                 : trimmed.substring(0, WorldVisualBibleConstants.SPATIAL_RELATION_MAX_LENGTH).strip();
-    }
-
-    /** 基于内存中的实时父节点映射表检测新增父子边是否构成环路或超出安全深度。 */
-    private static boolean wouldCreateCycleByParentMap(
-            Map<Long, Long> parentById,
-            long childId,
-            long proposedParentId) {
-        Long cursor = proposedParentId;
-        int steps = 0;
-        while (cursor != null && steps < WorldVisualBibleConstants.MAX_TOPOLOGY_DEPTH) {
-            if (Objects.equals(cursor, childId)) {
-                return true;
-            }
-            cursor = parentById.get(cursor);
-            steps++;
-        }
-        return cursor != null;
     }
 
     /** 优先解析场景资产基准图产物，未设置基准图时回退到首个已生成产物。 */

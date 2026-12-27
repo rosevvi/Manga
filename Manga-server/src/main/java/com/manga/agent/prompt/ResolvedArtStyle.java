@@ -1,6 +1,8 @@
 package com.manga.agent.prompt;
 
-/** 核心画风适用于所有图片。白底指导只影响设定图的表现细节。 */
+import org.springframework.util.StringUtils;
+
+/** 资产图片编辑器显示的项目画风与参考说明。 */
 public record ResolvedArtStyle(
         String name,
         String description,
@@ -10,6 +12,11 @@ public record ResolvedArtStyle(
         String theme
 ) {
     public String imageStyle() {
-        return VisualPromptCompiler.styleLine(corePromptZh, negativePromptZh);
+        if (!StringUtils.hasText(corePromptZh)) return null;
+        String style = "【统一画风】" + corePromptZh.strip();
+        if (StringUtils.hasText(negativePromptZh)) {
+            style = style.replaceFirst("[。；]+$", "") + "。避免：" + negativePromptZh.strip();
+        }
+        return style.replaceAll("\\R+", " ");
     }
 }

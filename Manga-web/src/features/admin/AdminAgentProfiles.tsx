@@ -37,7 +37,6 @@ import {
   IMPORT_ASSET_TOOLS,
   agentDisplayName,
   capabilityDisplayName,
-  isSingleTurnDraftRole,
   emptyAgentDefinition,
 } from '@/constants/agentProfile'
 import { APPROVAL_POLL_MS } from '@/constants/changeSet'
@@ -118,7 +117,6 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   const scope = useRef(0)
 
   const canEdit = version?.status === AGENT_VERSION_STATUS.DRAFT
-  const isPromptDesigner = isSingleTurnDraftRole(definition.role)
   const isAssetExtractor = definition.role === 'chapter_asset_extractor'
   const detailProfileId = detail?.profile.profileId ?? null
   const testConversationId = testRun?.conversationId ?? null
@@ -224,12 +222,6 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
     return () => { stopped = true }
   }, [token, key, number, detailProfileId])
 
-  // 4. 单轮草稿角色隐藏沙箱测试页签
-  useEffect(() => {
-    if (isPromptDesigner && agentSubTab === 'test') {
-      setAgentSubTab('config')
-    }
-  }, [isPromptDesigner, agentSubTab])
 
   // 5. 对比基准版本同步
   useEffect(() => {
@@ -638,14 +630,12 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
                     count={detail.versions.length}
                     onClick={() => setAgentSubTab('releases')}
                   />
-                  {!isPromptDesigner && (
-                    <SubTabButton
-                      active={agentSubTab === 'test'}
-                      icon={Play}
-                      label={t('adminAgents.subTab.test')}
-                      onClick={() => setAgentSubTab('test')}
-                    />
-                  )}
+                  <SubTabButton
+                    active={agentSubTab === 'test'}
+                    icon={Play}
+                    label={t('adminAgents.subTab.test')}
+                    onClick={() => setAgentSubTab('test')}
+                  />
                   <SubTabButton
                     active={agentSubTab === 'audits'}
                     icon={History}
@@ -707,7 +697,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
             )}
 
             {/* 子页签 3：沙箱测试 */}
-            {detail && version && !isPromptDesigner && agentSubTab === 'test' && (
+            {detail && version && agentSubTab === 'test' && (
               <AdminAgentSandboxTestTab
                 projects={projects}
                 models={models}

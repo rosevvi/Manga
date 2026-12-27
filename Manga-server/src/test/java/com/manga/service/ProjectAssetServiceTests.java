@@ -318,7 +318,7 @@ class ProjectAssetServiceTests {
     }
 
     @Test
-    void registerRecognizedDetailedReturnsOnlyNewlyInsertedAssetsAndProtectsExistingOnes() throws Exception {
+    void registerRecognizedLinksAllAssetsAndProtectsExistingOnes() throws Exception {
         var env = createTransactionalEnvironment();
         try (Connection conn = env.dataSource().getConnection(); Statement sql = conn.createStatement()) {
             seedFixture(sql);
@@ -334,7 +334,7 @@ class ProjectAssetServiceTests {
                     )""");
         }
 
-        var result = env.service().registerRecognizedDetailed(PROJECT_ID, 30L, USER_ID, List.of(
+        var result = env.service().registerRecognized(PROJECT_ID, 30L, USER_ID, List.of(
                 // 通过 existingAssetId 复用已有角色 101
                 new RecognizedAsset(ProjectAssetKind.CHARACTER, 101L,
                         new Fields("李通崖", "新章覆盖尝试", "主角", "", "", "", "", "", "", "", "")),
@@ -348,9 +348,7 @@ class ProjectAssetServiceTests {
                         new Fields("青铜古镜", "神秘圆镜", "", "", "", "", "", "", "", "", "古铜"))
         ));
 
-        assertThat(result.totalCount()).isEqualTo(4);
-        assertThat(result.newlyCreatedAssetIds()).hasSize(2);
-        assertThat(result.newlyCreatedAssetIds()).doesNotContain(101L, 102L);
+        assertThat(result).isEqualTo(4);
         // 已有角色 101 原始字段保持未覆写
         assertThat(env.repository().findAsset(PROJECT_ID, 101L).orElseThrow().getOverview()).isNull();
     }

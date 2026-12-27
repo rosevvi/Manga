@@ -6,7 +6,6 @@ import com.manga.agent.api.CreativeApiConstants;
 import com.manga.agent.api.CreativeEventCursor;
 import com.manga.agent.api.CreativeManualRunPage;
 import com.manga.agent.api.CreativeRunResponse;
-import com.manga.agent.api.CreativeRuntimeResponseCode;
 import com.manga.agent.api.CreativeTimelinePage;
 import com.manga.agent.api.RetryCreativeRunRequest;
 import com.manga.agent.application.CreativeTimelineQueryService;
@@ -22,7 +21,6 @@ import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.agent.event.CreativeEventEnvelope;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.constant.OpenApiConstants;
-import com.manga.common.exception.BusinessException;
 import com.manga.common.security.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -46,7 +44,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 
-import java.util.List;
 import java.util.Objects;
 
 /**
@@ -97,9 +94,6 @@ public class CreativeRunController {
     @PostMapping
     public ResponseEntity<ApiResponse<CreativeRunResponse>> start(
             @Valid @RequestBody CreateCreativeRunRequest request) {
-        if (request.operationType().isFieldDraft()) {
-            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-        }
         long userId = SecurityUtils.requireCurrentUserId();
         log.info("Creative Run requested userId={} requestId={} projectId={} triggerSource={} operationType={}",
                 userId, request.requestId(), request.projectId(), request.triggerSource(), request.operationType());
@@ -116,14 +110,6 @@ public class CreativeRunController {
     public ApiResponse<CreativeRunResponse> find(@PathVariable String runId) {
         long userId = SecurityUtils.requireCurrentUserId();
         return ApiResponse.success(runQueryService.findOwned(runId, userId));
-    }
-
-    /** 查询挂在当前用户指定父任务下的全部子任务（如章节提取触发的美术概念深化子任务）。 */
-    @Operation(summary = "查询创作任务的下挂子任务", description = "按受理顺序返回挂载在该父 Run 下的子任务快照。")
-    @GetMapping("/{runId}/children")
-    public ApiResponse<List<CreativeRunResponse>> children(@PathVariable String runId) {
-        long userId = SecurityUtils.requireCurrentUserId();
-        return ApiResponse.success(runQueryService.findChildren(runId, userId));
     }
 
     /** 请求取消当前用户拥有的 Creative Run。 */

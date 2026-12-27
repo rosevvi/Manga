@@ -15,9 +15,7 @@ export interface ChapterVisualItem {
   displayName?: string
   label: string
   prompt?: string
-  promptZh?: string | null
   negativePrompt?: string
-  negativePromptZh?: string | null
   provider?: string | null
   modelConfigId?: number | null
   modelName?: string | null

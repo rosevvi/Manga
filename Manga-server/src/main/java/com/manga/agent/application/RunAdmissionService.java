@@ -170,15 +170,13 @@ public class RunAdmissionService {
                 .createdBy(rootStep.getCreatedBy())
                 .updatedBy(rootStep.getUpdatedBy())
                 .build());
-        String journalInstruction = command.operationType().isFieldDraft()
-                ? null : command.instruction();
         eventService.append(run.getRunId(), CreativeEventType.RUN_ACCEPTED,
-                new RunAcceptedEventPayload(command.requestId(), command.triggerSource(), command.operationType(), journalInstruction));
+                new RunAcceptedEventPayload(command.requestId(), command.triggerSource(), command.operationType(), command.instruction()));
         eventService.append(run.getRunId(), rootStep.getStepId(), CreativeEventType.STEP_CREATED,
                 CreativeEventSources.RUNTIME, null,
                 new StepCreatedEventPayload(rootStep.getStepId(), rootStep.getStepType(),
                         rootStep.getScheduleVersion()));
-        dispatchAfterCommit(rootStep, command.operationType());
+        dispatchAfterCommit(rootStep);
         log.info("Creative Run admitted runId={} rootStepId={} userId={} projectId={} triggerSource={} operationType={}",
                 run.getRunId(), rootStep.getStepId(), command.userId(), projectId,
                 command.triggerSource(), command.operationType());
@@ -252,10 +250,6 @@ public class RunAdmissionService {
                 || command.agentSelection().sandbox() || Objects.nonNull(command.agentSelection().version()))) {
             throw new BusinessException(AgentProfileResponseCode.INVALID);
         }
-        if (command.operationType().isFieldDraft()
-                && command.permissionPolicy() != AgentPermissionPolicy.READ_ONLY) {
-            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-        }
         if (command.operationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS) {
             if (command.permissionPolicy() != AgentPermissionPolicy.AUTOMATION) {
                 throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
@@ -278,10 +272,10 @@ public class RunAdmissionService {
         return new AgentStepConfiguration(compiled, identifierGenerator.nextStateSessionId());
     }
 
-    /** 注册事务提交回调，避免执行器读取到尚未提交的 Step，并按操作类型路由至隔离线程池。 */
-    private void dispatchAfterCommit(CreativeStep step, CreativeOperationType operationType) {
+    /** 注册事务提交回调，避免执行器读取到尚未提交的 Step。 */
+    private void dispatchAfterCommit(CreativeStep step) {
         Runnable dispatch = () -> {
-            try { stepDispatcher.dispatchAsync(step.getStepId(), step.getScheduleVersion(), operationType); }
+            try { stepDispatcher.dispatchAsync(step.getStepId(), step.getScheduleVersion()); }
             catch (RuntimeException failure) {
                 // 受理事实已经提交；线程池饱和不能把已创建的 Run 变成 HTTP 失败。
                 log.warn("Creative root dispatch deferred to outbox runId={} stepId={}", step.getRunId(), step.getStepId(), failure);
@@ -357,7 +351,6 @@ public class RunAdmissionService {
                 .requestId(command.requestId())
                 .requestFingerprint(requestFingerprint)
                 .conversationId(Objects.isNull(conversation) ? null : conversation.getConversationId())
-                .parentRunId(StringUtils.hasText(command.parentRunId()) ? command.parentRunId().strip() : null)
                 .userId(command.userId())
                 .projectId(projectId)
                 .autoApplyChanges(command.autoApplyChanges())
@@ -370,7 +363,6 @@ public class RunAdmissionService {
                 .operationType(command.operationType())
                 .targetType(Objects.isNull(command.target()) ? null : command.target().resourceType())
                 .targetId(Objects.isNull(command.target()) ? null : command.target().resourceId())
-                .targetLabel(normalizeTargetLabel(command.targetLabel()))
                 .status(CreativeRunStatus.QUEUED)
                 .activeConversationId(Objects.isNull(conversation) ? null : conversation.getConversationId())
                 .ownerEpoch(0L)
@@ -430,15 +422,6 @@ public class RunAdmissionService {
     private CreativeRunStartResult toResult(CreativeRun run) {
         return new CreativeRunStartResult(run.getRunId(), run.getConversationId(), run.getProjectId(),
                 run.getStatus(), run.getStartedAt(), run.getFinishedAt(), run.getErrorCode(), run.getErrorMessage());
-    }
-
-    /** 裁剪可读目标名称至列上限。 */
-    private static String normalizeTargetLabel(String label) {
-        if (!StringUtils.hasText(label)) {
-            return null;
-        }
-        String normalized = label.strip().replaceAll("\\s+", " ");
-        return normalized.length() <= 120 ? normalized : normalized.substring(0, 120);
     }
 
     /** 从用户指令生成长度受控的会话标题。 */

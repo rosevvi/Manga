@@ -5,7 +5,6 @@ import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeRuntimeMessages;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.profile.AgentProfileKey;
-import com.manga.agent.profile.AgentProfileContracts;
 import com.manga.agent.profile.AgentProfilePolicySupport;
 import com.manga.agent.capability.CapabilityName;
 import com.manga.agent.domain.AgentPermissionPolicy;
@@ -39,7 +38,6 @@ public class AgentBlueprintPreflight {
             AgentPermissionPolicy ceiling = switch (blueprint.profileKey()) {
                 case MANGA_DIRECTOR -> AgentPermissionPolicy.PROPOSE_CHANGES;
                 case CHAPTER_ASSET_EXTRACTOR -> AgentPermissionPolicy.AUTOMATION;
-                default -> AgentPermissionPolicy.READ_ONLY;
             };
             boolean matches = ceiling.allows(blueprint.permissionPolicy())
                     && allowed.containsAll(frozenNames)
@@ -48,9 +46,6 @@ public class AgentBlueprintPreflight {
             if (Objects.nonNull(blueprint.executionPolicy())) {
                 AgentProfilePolicySupport.requireModel(blueprint.executionPolicy().model(), blueprint.model());
                 matches = matches && (!blueprint.executionPolicy().sandbox() || blueprint.permissionPolicy() == AgentPermissionPolicy.READ_ONLY);
-            }
-            if (blueprint.profileKey().isSingleTurnDraft()) {
-                matches = matches && blueprint.maxTurns() == AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS;
             }
             if (!matches) {
                 throw mismatch(null);
@@ -65,7 +60,6 @@ public class AgentBlueprintPreflight {
 
     /** 固定角色仅定义安全上限，精确工具清单仍以快照 manifest 为准。 */
     private Set<CapabilityName> allowedCapabilities(AgentBlueprint blueprint) {
-        if (blueprint.profileKey().isSingleTurnDraft()) return Set.of();
         if (Objects.nonNull(blueprint.executionPolicy()) && blueprint.executionPolicy().sandbox()) {
             return CapabilityName.projectReadCapabilities();
         }

@@ -14,13 +14,7 @@ public enum AgentOperationBinding {
     DIRECTOR_CHAT(CreativeOperationType.ASSISTANT_CHAT, AgentProfileKey.MANGA_DIRECTOR, null),
 
     /** 导入和手动重试共用同一个章节目标。 */
-    CHAPTER_ASSETS(CreativeOperationType.EXTRACT_CHAPTER_ASSETS, AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, CreativeResourceType.CHAPTER),
-    /** 表单草稿从已校验的项目素材生成，无需业务工具权限。 */
-    PROMPT_DRAFT(CreativeOperationType.GENERATE_PROMPT_DRAFT, AgentProfileKey.PROMPT_DESIGNER, CreativeResourceType.PROJECT),
-    /** 资产美术概念深化由专职美术概念设计师生成，无需业务工具权限。 */
-    ASSET_CONCEPT(CreativeOperationType.ENHANCE_ASSET_CONCEPT, AgentProfileKey.ASSET_CONCEPT_DESIGNER, CreativeResourceType.PROJECT),
-    /** 项目世界美术圣经生成与增量更新由美术概念设计师执行，无需业务工具权限。 */
-    WORLD_BIBLE(CreativeOperationType.GENERATE_WORLD_BIBLE, AgentProfileKey.ASSET_CONCEPT_DESIGNER, CreativeResourceType.PROJECT);
+    CHAPTER_ASSETS(CreativeOperationType.EXTRACT_CHAPTER_ASSETS, AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, CreativeResourceType.CHAPTER);
 
     /** 创建 Run 时用于选择 Agent 执行链路的业务操作。 */
     private final CreativeOperationType operationType;

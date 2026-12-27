@@ -53,7 +53,7 @@ export default function AssetArtGuides({ accessToken, projectId, value, disabled
           ))}
         </div>
       </div>
-      <p className="text-[11px] leading-relaxed text-zinc-400">沿用项目核心画风，补充{category.name}的细节取舍、材质与光影。仅用于 AI 起草。</p>
+      <p className="text-[11px] leading-relaxed text-zinc-400">沿用项目核心画风，补充{category.name}的细节取舍、材质与光影。可在生图时查看，供手写提示词参考。</p>
       <Textarea key={kind} value={guide?.instruction ?? ''} disabled={disabled}
         className="min-h-20 resize-y text-xs leading-relaxed" aria-label={category.name + '画法'}
         placeholder={'例如，' + category.example} maxLength={WORLD_VISUAL_BIBLE_SECTION_MAX_LENGTH}
@@ -71,7 +71,7 @@ export default function AssetArtGuides({ accessToken, projectId, value, disabled
           onChange={visualId => patch({ visualId: visualId || null })} />
       </div>
       <p className="text-[11px] leading-relaxed text-zinc-400">
-        {visuals.isError ? '参考图加载失败，请稍后重试。' : '分类画法优先于公共规范。参考图仅在生图时推荐，选用后才会发送。'}
+        {visuals.isError ? '参考图加载失败，请稍后重试。' : '参考图仅在生图时推荐，选用后才会发送。'}
       </p>
     </div>
   )

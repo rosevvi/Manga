@@ -52,9 +52,6 @@ public class CreativeRunRetryService {
                 && original.getStatus() != CreativeRunStatus.CANCELLED) {
             throw new BusinessException(CreativeRuntimeResponseCode.RUN_NOT_RETRYABLE, HttpStatus.CONFLICT);
         }
-        if (original.getOperationType().isFieldDraft()) {
-            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-        }
         String effectiveRequestId = StringUtils.hasText(requestId)
                 ? requestId.trim()
                 : UUID.randomUUID().toString();
@@ -119,7 +116,7 @@ public class CreativeRunRetryService {
                 original.getOperationType(),
                 target,
                 original.getPermissionPolicy(),
-                instruction).withParentAndLabel(original.getParentRunId(), original.getTargetLabel());
+                instruction);
     }
 
     private CreativeStep findRootStep(String runId) {

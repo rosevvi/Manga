@@ -63,6 +63,5 @@ export function useImagePrompt(scope: string, style: string | null | undefined, 
     value: locked ? body : value,
     onChange: (text: string) => onChange(locked ? withImageStyle(style, text) : text),
     prefixLength: locked ? style.length + 1 : 0,
-    adaptDraft: manual ? (draft: string) => withImageStyle(header, splitImageStyle(draft).body) : undefined,
   }
 }

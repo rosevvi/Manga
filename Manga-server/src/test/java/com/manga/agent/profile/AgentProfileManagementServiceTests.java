@@ -59,7 +59,7 @@ class AgentProfileManagementServiceTests {
         directorRecord.setUpdatedBy("user:1");
 
         AgentProfileRecord draftRecord = new AgentProfileRecord();
-        draftRecord.setProfileKey("prompt_designer");
+        draftRecord.setProfileKey("chapter_asset_extractor");
         draftRecord.setBuiltIn(true);
         draftRecord.setEnabled(true);
         draftRecord.setActiveVersion(null);
@@ -78,13 +78,13 @@ class AgentProfileManagementServiceTests {
                 new AgentModelPolicy(AgentModelSelection.USER_SELECTABLE, Set.of(), Set.of()));
         AgentProfileDefinition draftDef = new AgentProfileDefinition(
                 1,
-                AgentProfileKey.PROMPT_DESIGNER,
-                "提示词设计师",
-                "生成图片提示词",
+                AgentProfileKey.CHAPTER_ASSET_EXTRACTOR,
+                "章节资产识别师",
+                "识别章节资产",
                 "system prompt",
-                Set.of(),
-                AgentPermissionPolicy.READ_ONLY,
-                1,
+                CapabilityName.chapterAssetCapabilities(),
+                AgentPermissionPolicy.AUTOMATION,
+                12,
                 new AgentModelPolicy(AgentModelSelection.USER_DEFAULT, Set.of(), Set.of()));
 
         AgentProfileVersion directorSnapshot = new AgentProfileVersion();
@@ -93,7 +93,7 @@ class AgentProfileManagementServiceTests {
         directorSnapshot.setDefinitionJson(codec.write(directorDef));
 
         AgentProfileVersion draftSnapshot = new AgentProfileVersion();
-        draftSnapshot.setProfileKey("prompt_designer");
+        draftSnapshot.setProfileKey("chapter_asset_extractor");
         draftSnapshot.setVersionNo(1L);
         draftSnapshot.setDefinitionJson(codec.write(draftDef));
 
@@ -107,9 +107,9 @@ class AgentProfileManagementServiceTests {
         assertThat(summaries.get(0).role()).isEqualTo(AgentProfileKey.MANGA_DIRECTOR);
         assertThat(summaries.get(0).capabilities())
                 .containsExactlyInAnyOrder(CapabilityName.GET_PROJECT_OVERVIEW, CapabilityName.PROPOSE_SCRIPT_CHANGE);
-        assertThat(summaries.get(1).displayName()).isEqualTo("提示词设计师");
-        assertThat(summaries.get(1).role()).isEqualTo(AgentProfileKey.PROMPT_DESIGNER);
-        assertThat(summaries.get(1).capabilities()).isEmpty();
+        assertThat(summaries.get(1).displayName()).isEqualTo("章节资产识别师");
+        assertThat(summaries.get(1).role()).isEqualTo(AgentProfileKey.CHAPTER_ASSET_EXTRACTOR);
+        assertThat(summaries.get(1).capabilities()).containsExactlyInAnyOrderElementsOf(CapabilityName.chapterAssetCapabilities());
     }
 
     @Test

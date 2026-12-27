@@ -73,16 +73,7 @@ public class AgentBlueprintCompiler {
         AgentExecutionPolicy policy = profile.executionPolicy();
         boolean chapterImport = request.profileKey() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR
                 && profile.key() == request.profileKey();
-        boolean fieldDraft = request.profileKey().isSingleTurnDraft();
-        boolean singleTurnProfile = profile.key().isSingleTurnDraft();
-        if ((fieldDraft || singleTurnProfile) && (!fieldDraft || !singleTurnProfile
-                || profile.key() != request.profileKey() || sandbox
-                || Objects.nonNull(request.modelConfigId())
-                || turns != AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS
-                || !profile.allowedCapabilities().isEmpty())) {
-            throw new BusinessException(AgentProfileResponseCode.INVALID);
-        }
-        if (!sandbox && !chapterImport && !fieldDraft && !AgentProfilePolicySupport.rootSelectable(profile)) {
+        if (!sandbox && !chapterImport && !AgentProfilePolicySupport.rootSelectable(profile)) {
             throw new BusinessException(AgentProfileResponseCode.UNAVAILABLE);
         }
         if (Objects.nonNull(policy) && policy.model().selection() == AgentModelSelection.USER_DEFAULT

@@ -1,6 +1,5 @@
 package com.manga.agent.api;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceType;
@@ -45,12 +44,6 @@ public record CreativeRunResponse(
         String errorCode,
         /** 脱敏后的终态错误摘要。 */
         String errorMessage,
-        /** 可选父运行标识；非空表示该 Run 为父任务下挂的子任务。 */
-        @JsonInclude(JsonInclude.Include.NON_NULL)
-        String parentRunId,
-        /** 可选的可读目标名称（如资产名）。 */
-        @JsonInclude(JsonInclude.Include.NON_NULL)
-        String targetLabel,
         /** 运行已提交的最新事件序号。 */
         long throughSequence
 ) {

@@ -6,7 +6,6 @@ import {
   AGENT_PERMISSION_LABEL,
   AGENT_ROLE_LABEL,
   capabilityDisplayName,
-  isSingleTurnDraftRole,
 } from '@/constants/agentProfile'
 import type { AgentCapabilityOption, AgentDefinitionDraft } from '@/types/agentProfile'
 import { toast } from '@/stores/toastStore'
@@ -59,7 +58,6 @@ export default function AdminAgentConfigForm({
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
 
-  const isPromptDesigner = isSingleTurnDraftRole(definition.role)
   const isAssetExtractor = definition.role === 'chapter_asset_extractor'
 
   useEffect(() => () => {
@@ -139,7 +137,7 @@ export default function AdminAgentConfigForm({
               <Label>{t('adminAgents.config.permissionPolicy')}</Label>
               <WorkspaceSelect
                 label={t('adminAgents.config.permissionPolicy')}
-                disabled={busy || !canEdit || isAssetExtractor || isPromptDesigner}
+                disabled={busy || !canEdit || isAssetExtractor}
                 value={definition.permissionPolicy}
                 options={permissionOptions}
                 onChange={(val) => {
@@ -160,7 +158,7 @@ export default function AdminAgentConfigForm({
               <Label>{t('adminAgents.config.maxTurns')}</Label>
               <Input
                 required
-                disabled={busy || !canEdit || isPromptDesigner}
+                disabled={busy || !canEdit}
                 type="number"
                 min={1}
                 max={32}
@@ -187,91 +185,89 @@ export default function AdminAgentConfigForm({
         </section>
 
         {/* 能力白名单 */}
-        {!isPromptDesigner && (
-          <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-xs font-semibold text-zinc-200">{t('adminAgents.config.capabilitiesTitle')}</h3>
-                <span className="rounded-md bg-white/[0.06] px-2 py-0.5 text-[11px] tabular-nums text-zinc-400">
-                  {t('adminAgents.config.capabilitiesCount', {
-                    enabled: enabledCapabilities.length,
-                    total: eligibleCapabilities.length,
-                  })}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onOpenCapabilityDetail(enabledCapabilities[0]?.name || eligibleCapabilities[0]?.name || '')}
-                className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-zinc-400 transition-colors hover:text-zinc-100"
-              >
-                <span>{t('adminAgents.config.viewInCapabilities')}</span>
-                <ArrowRight size={12} />
-              </button>
+        <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-semibold text-zinc-200">{t('adminAgents.config.capabilitiesTitle')}</h3>
+              <span className="rounded-md bg-white/[0.06] px-2 py-0.5 text-[11px] tabular-nums text-zinc-400">
+                {t('adminAgents.config.capabilitiesCount', {
+                  enabled: enabledCapabilities.length,
+                  total: eligibleCapabilities.length,
+                })}
+              </span>
             </div>
+            <button
+              type="button"
+              onClick={() => onOpenCapabilityDetail(enabledCapabilities[0]?.name || eligibleCapabilities[0]?.name || '')}
+              className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-zinc-400 transition-colors hover:text-zinc-100"
+            >
+              <span>{t('adminAgents.config.viewInCapabilities')}</span>
+              <ArrowRight size={12} />
+            </button>
+          </div>
 
-            {!canEdit || isAssetExtractor ? (
-              enabledCapabilities.length === 0 ? (
-                <p className="text-xs text-zinc-500">{t('adminAgents.config.noCapabilities')}</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {enabledCapabilities.map((item) => (
-                    <button
-                      key={item.name}
-                      type="button"
-                      title={item.description || item.name}
-                      onClick={() => onOpenCapabilityDetail(item.name)}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#16161a] px-2.5 py-1.5 text-xs text-zinc-200 transition-colors hover:border-white/[0.24] hover:bg-white/[0.08] hover:text-white"
-                    >
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400/80" />
-                      <span>{capabilityDisplayName(item.name)}</span>
-                    </button>
-                  ))}
-                </div>
-              )
+          {!canEdit || isAssetExtractor ? (
+            enabledCapabilities.length === 0 ? (
+              <p className="text-xs text-zinc-500">{t('adminAgents.config.noCapabilities')}</p>
             ) : (
               <div className="flex flex-wrap gap-2">
-                {eligibleCapabilities.map((item) => {
-                  const checked = definition.capabilities.includes(item.name)
-                  const blockedByReadOnly =
-                    definition.permissionPolicy === 'READ_ONLY' && item.requiredPermission !== 'READ_ONLY'
-                  return (
-                    <button
-                      key={item.name}
-                      type="button"
-                      disabled={busy || blockedByReadOnly}
-                      title={blockedByReadOnly ? t('adminAgents.config.readOnlyBlocked') : (item.description || item.name)}
-                      onClick={() => onUpdateField(
-                        'capabilities',
-                        checked
-                          ? definition.capabilities.filter((name) => name !== item.name)
-                          : [...definition.capabilities, item.name],
-                      )}
+                {enabledCapabilities.map((item) => (
+                  <button
+                    key={item.name}
+                    type="button"
+                    title={item.description || item.name}
+                    onClick={() => onOpenCapabilityDetail(item.name)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#16161a] px-2.5 py-1.5 text-xs text-zinc-200 transition-colors hover:border-white/[0.24] hover:bg-white/[0.08] hover:text-white"
+                  >
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400/80" />
+                    <span>{capabilityDisplayName(item.name)}</span>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {eligibleCapabilities.map((item) => {
+                const checked = definition.capabilities.includes(item.name)
+                const blockedByReadOnly =
+                  definition.permissionPolicy === 'READ_ONLY' && item.requiredPermission !== 'READ_ONLY'
+                return (
+                  <button
+                    key={item.name}
+                    type="button"
+                    disabled={busy || blockedByReadOnly}
+                    title={blockedByReadOnly ? t('adminAgents.config.readOnlyBlocked') : (item.description || item.name)}
+                    onClick={() => onUpdateField(
+                      'capabilities',
+                      checked
+                        ? definition.capabilities.filter((name) => name !== item.name)
+                        : [...definition.capabilities, item.name],
+                    )}
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-40',
+                      checked
+                        ? 'border-white/[0.26] bg-white/[0.11] font-medium text-white'
+                        : 'border-white/[0.08] bg-[#16161a] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-200',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
                       className={cn(
-                        'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-40',
+                        'inline-flex h-3.5 w-3.5 items-center justify-center rounded border text-[10px]',
                         checked
-                          ? 'border-white/[0.26] bg-white/[0.11] font-medium text-white'
-                          : 'border-white/[0.08] bg-[#16161a] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-200',
+                          ? 'border-white bg-white text-zinc-950'
+                          : 'border-white/[0.2] bg-transparent',
                       )}
                     >
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'inline-flex h-3.5 w-3.5 items-center justify-center rounded border text-[10px]',
-                          checked
-                            ? 'border-white bg-white text-zinc-950'
-                            : 'border-white/[0.2] bg-transparent',
-                        )}
-                      >
-                        {checked && <Check size={10} strokeWidth={3} />}
-                      </span>
-                      <span>{capabilityDisplayName(item.name)}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </section>
-        )}
+                      {checked && <Check size={10} strokeWidth={3} />}
+                    </span>
+                    <span>{capabilityDisplayName(item.name)}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </section>
 
         {/* 系统提示词 */}
         <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
@@ -314,7 +310,7 @@ export default function AdminAgentConfigForm({
                 <Label>{t('adminAgents.config.modelSelection')}</Label>
                 <WorkspaceSelect
                   label={t('adminAgents.config.modelSelection')}
-                  disabled={busy || !canEdit || isAssetExtractor || isPromptDesigner}
+                  disabled={busy || !canEdit || isAssetExtractor}
                   value={definition.model.selection}
                   options={modelSelectionOptions}
                   onChange={(val) => onUpdateField('model', { ...definition.model, selection: String(val) })}

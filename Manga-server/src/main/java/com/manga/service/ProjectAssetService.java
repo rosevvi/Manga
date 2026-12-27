@@ -106,12 +106,9 @@ public class ProjectAssetService {
         return asset.getId();
     }
 
-    /** 章节资产识别回执：区分关联总资产数与首次新建的资产主键（仅新建资产会触发自动概念深化）。 */
-    public record RecognitionResult(int totalCount, List<Long> newlyCreatedAssetIds) {}
-
-    /** 与手工编辑共用项目行锁，在多章并发识别时复用同名同类资产，并返回本次首次新建的资产主键清单。 */
+    /** 与手工编辑共用项目行锁，在多章并发识别时复用同名同类资产。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public RecognitionResult registerRecognizedDetailed(long projectId, long chapterId, long userId, List<RecognizedAsset> recognized) {
+    public int registerRecognized(long projectId, long chapterId, long userId, List<RecognizedAsset> recognized) {
         revisions.lock(projectId, userId);
         revisions.chapter(projectId, chapterId);
         var byName = new HashMap<String, List<ProjectAsset>>();
@@ -123,7 +120,6 @@ public class ProjectAssetService {
         var linked = new HashSet<>(repository.chapterAssetIds(chapterId));
         var additions = new ArrayList<ScriptChapterAssetRef>();
         var recognizedIds = new HashSet<Long>();
-        var newlyCreatedIds = new ArrayList<Long>();
         for (RecognizedAsset item : recognized) {
             String key = assetNameKey(item.assetKind(), item.fields().displayName());
             var matches = byName.getOrDefault(key, List.of());
@@ -134,9 +130,6 @@ public class ProjectAssetService {
             } else if (matches.isEmpty()) {
                 asset = insertAsset(projectId, userId, item.assetKind(), item.fields());
                 byName.put(key, List.of(asset));
-                if (asset.getId() != null) {
-                    newlyCreatedIds.add(asset.getId());
-                }
             } else if (matches.size() == 1) {
                 asset = matches.getFirst();
             } else {
@@ -146,7 +139,7 @@ public class ProjectAssetService {
             if (linked.add(asset.getId())) additions.add(chapterLink(chapterId, asset.getId(), userId));
         }
         repository.linkAll(additions);
-        return new RecognitionResult(recognizedIds.size(), List.copyOf(newlyCreatedIds));
+        return recognizedIds.size();
     }
 
     /** 更新一份项目资产，所有引用它的章节看到相同资料。 */

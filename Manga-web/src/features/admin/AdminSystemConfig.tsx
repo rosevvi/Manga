@@ -21,7 +21,7 @@ import { toast } from '@/stores/toastStore'
 
 const promptFields = [
   { key: 'imagePromptZh', label: '统一核心画风', placeholder: '角色、场景和道具共用。描述媒介、线条、上色与写实程度，避免限定背景或机位。' },
-  { key: 'sheetStylePromptZh', label: '白底设定图补充', placeholder: '只补充白底设定图的表现细节，起草时仍遵循统一核心画风。' },
+  { key: 'sheetStylePromptZh', label: '白底设定图补充', placeholder: '记录白底设定图的表现细节，供手写提示词时参考。' },
   { key: 'negativePromptZh', label: '画风排除项', placeholder: '填写容易造成画风偏差的元素，例如过重描边、塑料光泽。' },
 ] as const
 
@@ -99,7 +99,7 @@ export default function AdminSystemConfig({ accessToken }: { accessToken: string
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-0.5">
           <h1 className="text-[19px] font-semibold tracking-tight text-zinc-50">系统配置</h1>
-          <p className="text-xs text-zinc-400">管理所有项目共用的画面媒介。保存后，下次 AI 起草时生效。</p>
+          <p className="text-xs text-zinc-400">管理所有项目共用的画面媒介。可在资产生图时锁定项目画风。</p>
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" disabled={busy || query.isFetching}
@@ -210,7 +210,7 @@ export default function AdminSystemConfig({ accessToken }: { accessToken: string
                   onUploadingChange={setUploading} onChange={referenceImagePath => update({ referenceImagePath })} />
               </div>
               <div className="space-y-1 border-t border-white/[0.08] pt-4">
-                <h4 className="font-medium text-zinc-100">AI 起草指导</h4>
+                <h4 className="font-medium text-zinc-100">画面风格设置</h4>
                 <p className="text-xs leading-relaxed text-zinc-400">项目可单独覆盖画面指导。生图时按编辑器原文提交，示例图仅供预览。</p>
               </div>
               {promptFields.map(field => (

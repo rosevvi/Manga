@@ -10,7 +10,7 @@
 | `CANCEL_REQUESTED` | 已提交停止请求，正在收尾 |
 | `COMPLETED`、`FAILED`、`CANCELLED` | 本次任务已结束 |
 
-从 `GET /api/v1/creative-runs/{runId}` 获取状态、起止时间、错误摘要和 `throughSequence`。等待审批时查[提案](manga-phase4-changeset-approval.md)，等待图片时查[作业](manga-phase5-generation-jobs.md)，关联任务通过同一运行路径下的 `GET /children` 读取。
+从 `GET /api/v1/creative-runs/{runId}` 获取状态、起止时间、错误摘要和 `throughSequence`。等待审批时查[提案](manga-phase4-changeset-approval.md)，等待图片时查[作业](manga-phase5-generation-jobs.md)。
 
 ## 实时进度与历史回放
 
@@ -24,7 +24,7 @@
 ## 取消与重试
 
 - `POST /api/v1/creative-runs/{runId}/cancel` 请求停止。外部请求可能已提交，需结合图片作业状态判断结果。
-- `POST /api/v1/creative-runs/{runId}/retry` 从本人失败或已取消的任务创建新 Run，保留原记录。表单草稿从原编辑器重新发起。
+- `POST /api/v1/creative-runs/{runId}/retry` 从本人失败或已取消的任务创建新 Run，保留原记录。
 - 图片作业处于 `UNKNOWN` 时先核对供应商订单，避免重复提交。
 
 `Manga-web/test/creativeTimeline.test.js` 覆盖乱序、重复回放、分页失败、工具结果合并和终态收尾。

@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 用实际迁移和 Mapper 验证系统配置、项目选择与起草时的媒介解析。 */
+/** 用实际迁移和 Mapper 验证系统配置、项目选择与编辑图片时的媒介解析。 */
 class ProjectArtStyleResolverTests {
     private final MediaStorageService storage = mock(MediaStorageService.class);
     private ArtStylePresetService presets;
@@ -113,11 +113,5 @@ class ProjectArtStyleResolverTests {
         var style = resolver.resolve(MangaProject.builder().artStyle("anime_cn").build());
         var header = style.imageStyle();
         assertThat(header).startsWith("【统一画风】2D手绘动画").contains("避免：3D建模渲染");
-        assertThat(style.sheetPromptZh()).startsWith("2D手绘设定图");
-        String body = "【构图与视角】湖面。\n【分类表现】水面留白。";
-        String compiled = VisualPromptCompiler.compile("【画风与渲染】照片写实\n" + body, header);
-        assertThat(compiled).isEqualTo(header + "\n" + body);
-        assertThat(VisualPromptCompiler.compile(compiled, header)).isEqualTo(compiled);
-        assertThat(VisualPromptCompiler.compile(body, null)).isEqualTo(body);
     }
 }

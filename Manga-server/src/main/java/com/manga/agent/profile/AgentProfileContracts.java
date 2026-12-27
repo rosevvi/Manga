@@ -14,8 +14,6 @@ public final class AgentProfileContracts {
     public static final int AUDIT_PAGE_SIZE = 50;
     /** 当前纯数据定义 schema 版本。 */
     public static final int SCHEMA_VERSION = 1;
-    /** 字段草稿每次仅允许一轮。 */
-    public static final int PROMPT_DESIGNER_MAX_TURNS = 1;
     /** 管理员只读测试在系统提示词中明确只读边界。 */
     public static final String SANDBOX_PROMPT = "\n\n【管理员单 Agent 只读测试】本次用于检查提示词和读取能力。直接输出测试报告，不调用业务提案工具，不声称保存任何数据。平台只提供只读业务工具。";
     private AgentProfileContracts() { }

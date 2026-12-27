@@ -26,17 +26,12 @@ export const RUN_STATUS_LABEL: Readonly<Record<string, string>> = Object.freeze(
 })
 
 export function creativeTaskName(
-  run?: { operationType?: string | null; targetId?: string | number | null; targetLabel?: string | null } | null,
+  run?: { operationType?: string | null; targetId?: string | number | null } | null,
 ): string {
   const names: Record<string, string> = {
     ASSISTANT_CHAT: '漫剧创作对话',
     EXTRACT_CHAPTER_ASSETS: '识别章节资产',
     GENERATE_ASSET_IMAGE: '生成资产图片',
-    GENERATE_PROMPT_DRAFT: '生成提示词草稿',
-    ENHANCE_ASSET_CONCEPT: '深化资产美术设定',
-    GENERATE_WORLD_BIBLE: '更新世界美术圣经',
   }
-  const base = (run?.operationType && names[run.operationType]) || '创作任务'
-  const label = run?.targetLabel?.trim()
-  return label ? `${base} · ${label}` : base
+  return (run?.operationType && names[run.operationType]) || '创作任务'
 }

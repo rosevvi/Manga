@@ -35,7 +35,6 @@ const assetProposal = { id: 23, changeSetId: 'asset-proposal', kind: 'PROJECT_TA
   proposed: { operationType: 'EXTRACT_CHAPTER_ASSETS', resourceId: 5 } }
 const currentAssetProposal = () => ({ ...assetProposal, status: observed.assetApproved ? 'APPLIED' : 'PENDING',
   taskRunId: observed.assetApproved ? 'asset-child-run' : null })
-const promptDrafts = new Map()
 const assistantRequests = []
 const assistantConversation = { id: 1, conversationId: 'approval-mode-chat', projectId: 1, title: '项目创作' }
 const chapterFixture = { id: 5, title: '初入', chapterNumber: 1, revision: 2, sourceType: 'MANUAL',
@@ -47,9 +46,6 @@ const chapterAssetsFixture = [
   { id: 12, assetKind: 'SCENE', fields: { displayName: '庭院', locationDescription: '山脚的旧庭院' }, visuals: [] },
   { id: 13, assetKind: 'PROP', fields: { displayName: '古剑', materialDescription: '青铜' }, visuals: [] },
 ]
-const promptResults = {
-  IMAGE_PROMPT: '灰发道长的国风角色设定正面。',
-}
 
 const api = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -57,20 +53,6 @@ const api = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS')
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
   const url = new URL(req.url, 'http://fixture')
-  if (url.pathname.endsWith('/prompt-drafts') && req.method === 'POST') {
-    let body = ''
-    for await (const chunk of req) body += chunk
-    const runId = `prompt-${promptDrafts.size + 1}`
-    promptDrafts.set(runId, { request: JSON.parse(body), reads: 0 })
-    response(res, { runId, status: 'QUEUED' }); return
-  }
-  if (url.pathname.includes('/prompt-drafts/')) {
-    const runId = url.pathname.split('/').at(-1)
-    const draft = promptDrafts.get(runId)
-    draft.reads++
-    const field = draft.request.field
-    response(res, { runId, status: 'COMPLETED', value: promptResults[field] }); return
-  }
   if (url.pathname.endsWith('/projects/1/workspace')) {
     response(res, { project: { id: 1, name: '庭院故事' }, script: { id: 3,
       chapters: [observed.savedChapter || chapterFixture, nextChapterFixture] } }); return
@@ -297,7 +279,7 @@ try {
   await stages.getByRole('button', { name: '剧本', exact: true }).click()
   await chapterOverview.waitFor()
 
-  await page.goto(`${origin}/test/fixtures/creative-process.html?view=image-prompt-draft`)
+  await page.goto(`${origin}/test/fixtures/creative-process.html?view=image-prompt`)
   const model = page.getByRole('combobox', { name: '生图模型' })
   await model.click()
   await page.getByRole('option', { name: /图像模型 A/ }).click()
@@ -306,16 +288,13 @@ try {
   await page.getByRole('option', { name: /图像模型 B/ }).click()
   await page.getByText(/1024.*1024/).first().waitFor()
   await page.getByRole('button', { name: '完整原文' }).click()
-  await page.getByRole('button', { name: 'AI 生成提示词', exact: true }).click()
-  await page.getByText(promptResults.IMAGE_PROMPT).waitFor()
   assert.equal(await page.locator('textarea').first().inputValue(), '已有设定词')
-  await page.getByRole('button', { name: '应用', exact: true }).click()
-  await page.waitForFunction((value) => [...document.querySelectorAll('textarea')].some((input) => input.value.includes(value)),
-    promptResults.IMAGE_PROMPT)
-  assert.equal(promptDrafts.get('prompt-1').request.image.visualKind, 'FRONT')
+  assert.equal(await page.getByRole('button', { name: 'AI 生成提示词' }).count(), 0)
+  await page.locator('textarea').first().fill('清虚道长，灰发束冠，青色长袍。')
+  assert.equal(await page.locator('textarea').first().inputValue(), '清虚道长，灰发束冠，青色长袍。')
   await page.setViewportSize({ width: 390, height: 844 })
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
-  await page.screenshot({ path: resolve(output, 'asset-prompt-draft-mobile.png'), fullPage: true })
+  await page.screenshot({ path: resolve(output, 'asset-prompt-mobile.png'), fullPage: true })
   assert.deepEqual(errors, [])
   console.log('Browser checks passed for chat, tasks, script rendering, assets, image models and the empty workspace tab.')
   console.log(`Screenshots: ${output}`)

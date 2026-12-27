@@ -82,7 +82,7 @@ docker run --rm `
 
 ## 数据库初始化
 
-数据库结构由 Flyway 管理，迁移位于 `src/main/resources/db/migration/`。空库从 B44__script_workspace.sql 建表。已迁移到 V43 的开发库执行 V44，清理旧制作流程和 Agent 定义，首次启动时发布四个内置 Agent。不要直接修改已发布迁移文件。
+数据库结构由 Flyway 管理，迁移位于 `src/main/resources/db/migration/`。空库从 B44__script_workspace.sql 建表。已迁移到 V43 的开发库执行 V44，清理旧制作流程和 Agent 定义，后续由 V45 移除文本草稿任务。启动时仅发布项目管理助手和章节资产识别师。不要直接修改已发布迁移文件。
 
 所有表和字段均带中文注释。新增或修改结构时创建新的 Flyway 版本化 SQL，并在目标数据库执行前先完成备份和 `flyway validate`。
 
@@ -216,7 +216,7 @@ MANGA_AI_SECRET_ENCRYPTION_KEY=请替换为独立的高强度随机值
 | GET /studio/style | 查看项目画面媒介、题材和美术基调 |
 | GET /studio/visuals/{visualId}/candidates | 查看资产图片版本 |
 
-资产图片在用户选择模型、尺寸和参考图后生成。当前支持项目管理助手、章节资产识别师、美术概念设计师和提示词设计师。分镜仅保留导航入口。
+资产图片在用户选择模型、尺寸和参考图后生成。当前支持项目管理助手和章节资产识别师。分镜仅保留导航入口。
 
 ## 日志与 traceId
 

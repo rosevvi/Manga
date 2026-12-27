@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, RotateCcw, ScanText } from 'lucide-react'
 import { getChapterExtraction } from '@/api/projectAssetApi'
-import { createManualRun, listChildCreativeRuns } from '@/api/creativeRunApi'
+import { createManualRun } from '@/api/creativeRunApi'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
@@ -36,7 +36,6 @@ export default function ChapterAssetExtractionStatus({
   const [reload, setReload] = useState(0)
   const completed = useRef<string | null>(initialCached?.status === 'COMPLETED' ? initialCached.runId : null)
   const sawActive = useRef<boolean>(Boolean(initialCached && !CREATIVE_TERMINAL_STATUSES.has(initialCached.status)))
-  const lastCompletedChildCount = useRef<{ runId: string; count: number } | null>(null)
 
   useEffect(() => {
     const onRetry = (event: Event) => {
@@ -70,45 +69,12 @@ export default function ChapterAssetExtractionStatus({
           sawActive.current = true
           timer = window.setTimeout(() => { void check(true) }, STATUS_POLL_INTERVAL_MS)
         } else if (latest?.status === 'COMPLETED') {
-          let shouldRefresh = false
-          if (sawActive.current && completed.current !== latest.runId) {
-            sawActive.current = false
-            completed.current = latest.runId
-            shouldRefresh = true
-          } else {
-            completed.current = latest.runId
-          }
-
-          // 父任务结束后继续感知仍在后台执行的资产深化/世界美术圣经子任务，每完成一项实时刷新资产列表
-          let activeChildCount = 0
-          try {
-            const rawChildren = await listChildCreativeRuns(accessToken, latest.runId)
-            if (!active) return
-            const children = Array.isArray(rawChildren) ? rawChildren : []
-            if (children.length > 0) {
-              const completedChildren = children.filter((item: any) => item.status === 'COMPLETED').length
-              activeChildCount = children.filter((item: any) => !CREATIVE_TERMINAL_STATUSES.has(item.status)).length
-              const prev = lastCompletedChildCount.current
-              if (!prev || prev.runId !== latest.runId) {
-                lastCompletedChildCount.current = { runId: latest.runId, count: completedChildren }
-                if (activeChildCount > 0) {
-                  sawActive.current = true
-                }
-              } else if (completedChildren > prev.count) {
-                lastCompletedChildCount.current = { runId: latest.runId, count: completedChildren }
-                shouldRefresh = true
-              }
-            }
-          } catch {
-            // 子任务查询偶发失败时不影响主状态展示
-          }
-
+          const shouldRefresh = sawActive.current && completed.current !== latest.runId
+          sawActive.current = false
+          completed.current = latest.runId
           if (shouldRefresh) {
             void onComplete()
             notifyCreativeProjectChanged(projectId)
-          }
-          if (activeChildCount > 0) {
-            timer = window.setTimeout(() => { void check(true) }, STATUS_POLL_INTERVAL_MS)
           }
         }
       } catch (failure: unknown) {

@@ -28,16 +28,11 @@ public class AgentProfileDefinitionValidator {
         if (definition.role() != AgentProfileKey.fromCode(key)) invalid();
         boolean director = definition.role() == AgentProfileKey.MANGA_DIRECTOR;
         boolean extractor = definition.role() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR;
-        boolean singleTurnDraft = definition.role().isSingleTurnDraft();
         if (extractor && (definition.permissionPolicy() != AgentPermissionPolicy.AUTOMATION
                 || definition.model().selection() != AgentModelSelection.USER_DEFAULT
                 || !definition.capabilities().equals(CapabilityName.chapterAssetCapabilities()))) invalid();
-        if (singleTurnDraft && (definition.model().selection() != AgentModelSelection.USER_DEFAULT
-                || !definition.capabilities().isEmpty()
-                || definition.maxTurns() != AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS)) invalid();
-        if ((!director && !extractor && definition.permissionPolicy() != AgentPermissionPolicy.READ_ONLY)
-                || (director && !AgentPermissionPolicy.PROPOSE_CHANGES.allows(definition.permissionPolicy()))) invalid();
-        Set<CapabilityName> allowed = extractor ? CapabilityName.chapterAssetCapabilities() : director ? CapabilityName.directorCapabilities() : Set.of();
+        if (director && !AgentPermissionPolicy.PROPOSE_CHANGES.allows(definition.permissionPolicy())) invalid();
+        Set<CapabilityName> allowed = extractor ? CapabilityName.chapterAssetCapabilities() : CapabilityName.directorCapabilities();
         if (!allowed.containsAll(definition.capabilities())) invalid();
         for (var name : definition.capabilities()) {
             var descriptor = capabilities.require(name).descriptor();

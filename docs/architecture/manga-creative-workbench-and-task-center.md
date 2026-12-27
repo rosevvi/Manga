@@ -28,10 +28,8 @@
 | `POST /creative-runs` | 提交对话或手动任务 |
 | `GET /creative-runs?projectId=…&beforeId=…` | 分页读取项目任务 |
 | `GET /creative-runs/activity` | 查询当前账号是否有运行中的任务 |
-| `POST /projects/{projectId}/prompt-drafts` | 为编辑器起草单个字段 |
-| `GET /projects/{projectId}/prompt-drafts/{runId}` | 读取草稿状态和结果 |
 
-提示词编辑器在空白且未被继续修改的字段中直接填入结果。已有内容时保留原文，用户可对照建议后选择应用。资产设定优化和提示词起草分别处理，保存结果以接口响应为准。
+用户在资产图片编辑器中手写或粘贴提示词，可切换模块与完整原文。锁定项目画风后，画风首行与正文一同提交。分类画法供编辑时参考。
 
 ## 隔离回归
 

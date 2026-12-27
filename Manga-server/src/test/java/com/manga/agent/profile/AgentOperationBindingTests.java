@@ -20,14 +20,5 @@ class AgentOperationBindingTests {
         assertThat(binding.targetType()).isEqualTo(CreativeResourceType.CHAPTER);
         assertThat(AgentOperationBinding.find(CreativeOperationType.ASSISTANT_CHAT).orElseThrow().profileKey())
                 .isEqualTo(AgentProfileKey.MANGA_DIRECTOR);
-        AgentOperationBinding draft = AgentOperationBinding.find(CreativeOperationType.GENERATE_PROMPT_DRAFT)
-                .orElseThrow();
-        assertThat(draft.profileKey()).isEqualTo(AgentProfileKey.PROMPT_DESIGNER);
-        assertThat(draft.targetType()).isEqualTo(CreativeResourceType.PROJECT);
-
-        AgentOperationBinding concept = AgentOperationBinding.find(CreativeOperationType.ENHANCE_ASSET_CONCEPT)
-                .orElseThrow();
-        assertThat(concept.profileKey()).isEqualTo(AgentProfileKey.ASSET_CONCEPT_DESIGNER);
-        assertThat(concept.targetType()).isEqualTo(CreativeResourceType.PROJECT);
     }
 }

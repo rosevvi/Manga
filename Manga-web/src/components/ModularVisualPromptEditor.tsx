@@ -1,14 +1,8 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, FileText, LayoutGrid, SlidersHorizontal } from 'lucide-react'
-import {
-  PROMPT_DRAFT_FIELD,
-  type PromptDraftField,
-} from '@/api/promptDraftApi'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { useImagePrompt, useStudioStyle } from './useImagePrompt'
-import type { PendingPromptDraftMeta } from './pendingPromptDraftStore'
-import PromptDraftControl, { type PromptRenderBinding } from './PromptDraftControl'
 import {
   getVisualPromptSchema,
   parseModularPrompt,
@@ -27,12 +21,7 @@ export interface ModularVisualPromptEditorProps {
   limit: number
   accessToken: string
   projectId: number | string
-  request: any
-  field: PromptDraftField
   visualKind?: string | null
-  visualId?: number | null
-  resumeKey?: string | null
-  pendingMeta?: PendingPromptDraftMeta
   disabled?: boolean
   readOnly?: boolean
   onChange: (value: string) => void
@@ -45,52 +34,25 @@ export default function ModularVisualPromptEditor({
   limit,
   accessToken,
   projectId,
-  request,
-  field,
   visualKind,
-  visualId,
-  resumeKey,
-  pendingMeta,
   disabled = false,
   readOnly = false,
   onChange,
 }: ModularVisualPromptEditorProps) {
-  const image = field === PROMPT_DRAFT_FIELD.IMAGE_PROMPT && !readOnly
-  const art = useStudioStyle(accessToken, projectId, image)
-  const editor = useImagePrompt(visualKind ?? '', image ? art?.style : null, value, onChange, disabled)
+  const art = useStudioStyle(accessToken, projectId, !readOnly)
+  const editor = useImagePrompt(visualKind ?? '', readOnly ? null : art?.style, value, onChange, disabled)
   const schemaKey = visualKind ?? 'FRONT'
   return (
-    <PromptDraftControl
-      accessToken={accessToken}
-      projectId={projectId}
-      request={request}
+    <ModularPromptBody
       label={label}
-      value={value}
+      required={required}
+      limit={limit - editor.prefixLength}
+      schemaKey={schemaKey}
       disabled={disabled}
       readOnly={readOnly}
-      field={field}
-      visualKind={visualKind}
-      visualId={visualId}
-      resumeKey={resumeKey}
-      pendingMeta={pendingMeta}
-      adaptDraft={editor.adaptDraft}
-      onApply={onChange}
-    >
-      {(trigger, feedback, binding, instructionBar) => (
-        <ModularPromptBody
-          label={label}
-          required={required}
-          limit={limit - editor.prefixLength}
-          schemaKey={schemaKey}
-          disabled={disabled}
-          readOnly={readOnly}
-          trigger={trigger}
-          feedback={feedback}
-          binding={image ? editor : binding}
-          instructionBar={<>{instructionBar}{editor.control}</>}
-        />
-      )}
-    </PromptDraftControl>
+      binding={editor}
+      instructionBar={editor.control}
+    />
   )
 }
 
@@ -101,9 +63,7 @@ interface ModularPromptBodyProps {
   schemaKey: string
   disabled: boolean
   readOnly: boolean
-  trigger: ReactNode
-  feedback: ReactNode
-  binding: PromptRenderBinding
+  binding: Pick<ModularVisualPromptEditorProps, 'value' | 'onChange'>
   instructionBar: ReactNode
 }
 
@@ -114,8 +74,6 @@ function ModularPromptBody({
   schemaKey,
   disabled,
   readOnly,
-  trigger,
-  feedback,
   binding,
   instructionBar,
 }: ModularPromptBodyProps) {
@@ -215,7 +173,6 @@ function ModularPromptBody({
             </span>
           </label>
         )}
-        {trigger}
 
         <div className="ml-auto flex items-center gap-2">
           <div
@@ -268,7 +225,6 @@ function ModularPromptBody({
 
       {instructionBar}
 
-      {feedback}
 
       {effectiveMode === 'raw' ? (
         readOnly ? (
@@ -300,7 +256,7 @@ function ModularPromptBody({
             <div className="space-y-0.5">
               <p className="text-xs font-medium text-zinc-200">当前提示词尚未按模块划分</p>
               <p className="text-[11px] text-zinc-400">
-                可点击上方 AI 生成按钮重构为分模块结构，或切回「完整原文」直接编辑。
+                请切换到「完整原文」编辑现有提示词。
               </p>
             </div>
             <button

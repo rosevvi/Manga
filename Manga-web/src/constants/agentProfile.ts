@@ -9,20 +9,9 @@ export const AGENT_ADMIN_ROLE = 'ADMIN'
 export const AGENT_PROFILE_NAV = 'agent-profiles'
 /** 管理审计页长度，与服务端固定分页保持一致。 */
 export const AGENT_AUDIT_PAGE_SIZE = 50
-/** 由表单草稿流程直接调用的内置单轮角色。 */
-export const PROMPT_DESIGNER_ROLE = 'prompt_designer'
-/** 由剧本资产解析与手动优化流程直接调用的内置美术概念设计师角色。 */
-export const ASSET_CONCEPT_DESIGNER_ROLE = 'asset_concept_designer'
-/** 判断角色族是否属于单轮无工具文本起草角色（提示词设计师 / 美术概念设计师）。 */
-export function isSingleTurnDraftRole(role?: string | null): boolean {
-  return role === PROMPT_DESIGNER_ROLE
-    || role === ASSET_CONCEPT_DESIGNER_ROLE
-}
 export const AGENT_ROLE_LABEL: Readonly<Record<string, string>> = Object.freeze({
   manga_director: '创作导演',
   chapter_asset_extractor: '章节资产识别师',
-  [PROMPT_DESIGNER_ROLE]: '提示词设计师',
-  [ASSET_CONCEPT_DESIGNER_ROLE]: '美术概念设计师',
 })
 /** 章节资产识别能力绑定导入任务。 */
 export const IMPORT_ASSET_TOOLS = new Set(['read_chapter_asset_context', 'register_chapter_assets'])
@@ -35,8 +24,6 @@ export const AGENT_MODEL_SELECTION_LABEL: Readonly<Record<string, string>> = Obj
 export const AGENT_PROFILE_FALLBACK_LABEL: Readonly<Record<string, string>> = Object.freeze({
   manga_director: '项目管理助手',
   chapter_asset_extractor: '章节资产识别师',
-  [PROMPT_DESIGNER_ROLE]: '提示词设计师',
-  [ASSET_CONCEPT_DESIGNER_ROLE]: '美术概念设计师',
 })
 /** 业务权限显示名称。 */
 export const AGENT_PERMISSION_LABEL: Readonly<Record<string, string>> = Object.freeze({

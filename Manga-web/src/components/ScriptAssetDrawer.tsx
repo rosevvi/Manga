@@ -8,7 +8,6 @@ import AssetVersions from './AssetVersions'
 import { confirmedSamples, slotFor, writeReferenceHints } from './imageStyle'
 import { useStyleBoard } from './useImagePrompt'
 import { listProjectReferenceVisuals } from '@/api/projectAssetApi'
-import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { getWorldVisualBible, setProjectStyleAnchor } from '@/api/worldVisualBibleApi'
 import { getErrorMessage } from '@/lib/errors'
 import { toast } from '@/stores/toastStore'
@@ -29,11 +28,9 @@ import {
   type ProjectReferenceVisualOption,
   type WorldVisualBibleResponse,
 } from '@/types/worldVisualBible'
-import { shortVisualKindLabel } from './ChapterAssetCatalog'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import ImageLightboxDialog from './ImageLightboxDialog'
 import ModularVisualPromptEditor from './ModularVisualPromptEditor'
-import { buildPromptDraftResumeKey, clearPendingPromptDraft } from './pendingPromptDraftStore'
 import ScriptAssetDrawerFooter from './ScriptAssetDrawerFooter'
 import ScriptAssetPreviewBanner from './ScriptAssetPreviewBanner'
 import ScriptAssetReferencePicker from './ScriptAssetReferencePicker'
@@ -66,18 +63,15 @@ interface ScriptAssetDrawerProps {
   asset: ChapterAssetView
   group: ChapterImageGroup
   image?: ChapterVisualItem | null
-  /** 新建图片时的独立草稿槽位标识，支持同一分组并发生成多条提示词。 */
-  draftSlotId?: string | null
   trialSamples?: StyleEdition['samples']
-  initialVisualKind?: string | null
-  initialLabel?: string | null
+  initialVisualKind?: string
+  initialLabel?: string
   assets: ChapterAssetView[]
   projectAspectRatio?: string | null
   modelOptions?: ImageGenerationModelOption[]
   modelError?: string
   accessToken: string
   projectId: number | string
-  chapterId: number | string
   onSave?: (
     assetId: number,
     visualId: number | null,
@@ -96,7 +90,6 @@ export default function ScriptAssetDrawer({
   asset,
   group,
   image,
-  draftSlotId,
   trialSamples,
   initialVisualKind,
   initialLabel,
@@ -106,7 +99,6 @@ export default function ScriptAssetDrawer({
   modelError,
   accessToken,
   projectId,
-  chapterId,
   onSave,
   onGenerate,
   onBaseline,
@@ -240,37 +232,6 @@ export default function ScriptAssetDrawer({
   const recommendedSize = resolveRecommendedImageSize(sizes, kind, projectAspectRatio)
   const size = sizes.includes(draft.size) ? draft.size : sizes.length === 1 ? sizes[0] : ''
   const [imageWidth, imageHeight] = size.split('x').map(Number)
-  const activeSlotId = savedId ? null : (draftSlotId ?? null)
-  const promptScope = `${projectId}:${chapterId}:${owner.id}:${savedId ?? `${kind}:${activeSlotId ?? 'default'}`}`
-  const promptTarget = {
-    chapterId,
-    assetId: owner.id,
-    visualId: savedId ?? undefined,
-    image: {
-      visualKind: kind,
-      prompt: draft.prompt,
-      referenceVisualIds,
-      references: draft.references,
-      width: imageWidth || undefined,
-      height: imageHeight || undefined,
-    },
-  }
-  const promptResumeKey = buildPromptDraftResumeKey({
-    projectId,
-    field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT,
-    visualId: savedId,
-    slotId: activeSlotId,
-    request: promptTarget,
-  })
-  const promptPendingMeta = {
-    projectId: String(projectId),
-    field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT,
-    assetId: owner.id,
-    visualId: savedId,
-    visualKind: kind,
-    slotId: activeSlotId,
-    label: draft.label.trim() || shortVisualKindLabel(kind),
-  }
   const waiting = Boolean(busy || image?.busy)
   const isCurrentStyleAnchor = Boolean(savedId && styleAnchorVisualId === savedId)
   const canQuickAttachAnchor = Boolean(
@@ -337,9 +298,7 @@ export default function ScriptAssetDrawer({
         visualKind: kind,
         displayName: draft.label,
         prompt: activePromptText,
-        promptZh: '',
         negativePrompt: '',
-        negativePromptZh: '',
         provider: model?.provider ?? image?.provider ?? null,
         modelConfigId: model ? model.configId : image?.modelConfigId ?? null,
         modelName: model?.model ?? image?.modelName ?? null,
@@ -348,7 +307,6 @@ export default function ScriptAssetDrawer({
         referenceVisualIds,
         references: draft.references,
       })
-      clearPendingPromptDraft(promptResumeKey)
       setSavedId(result.id)
       if (upload) {
         await studioApi(accessToken, projectId).upload(result.id, upload)
@@ -554,24 +512,19 @@ export default function ScriptAssetDrawer({
 
             {guide?.instruction && (
               <details className="text-xs leading-relaxed text-zinc-400">
-                <summary className="cursor-pointer hover:text-zinc-200">分类画法 · 仅用于 AI 起草</summary>
+                <summary className="cursor-pointer hover:text-zinc-200">分类画法参考</summary>
                 <p className="mt-1 whitespace-pre-wrap break-words">{guide.instruction}</p>
               </details>
             )}
             <ModularVisualPromptEditor
-              key={`${promptScope}:prompt`}
+              key={kind}
               label={t('assetDrawer.field.prompt')}
               required
               value={draft.prompt}
               limit={CHAPTER_IMAGE_LIMITS.prompt}
               accessToken={accessToken}
               projectId={projectId}
-              request={{ ...promptTarget, field: PROMPT_DRAFT_FIELD.IMAGE_PROMPT }}
-              field={PROMPT_DRAFT_FIELD.IMAGE_PROMPT}
               visualKind={kind}
-              visualId={savedId}
-              resumeKey={promptResumeKey}
-              pendingMeta={promptPendingMeta}
               disabled={waiting}
               readOnly={readOnly}
               onChange={(prompt) => changeDraft({ prompt })}

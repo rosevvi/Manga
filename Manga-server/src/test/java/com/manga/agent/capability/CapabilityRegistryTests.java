@@ -237,15 +237,11 @@ class CapabilityRegistryTests {
         var registry = new CapabilityRegistry(List.of(
                 new ProposeAssetEditCapability(proposals, objectMapper),
                 new ProposeProjectEditCapability(proposals, objectMapper),
-                new StartProjectTaskCapability(service, proposals, codec, objectMapper),
-                new StartPromptDraftCapability(service, codec, objectMapper)
+                new StartProjectTaskCapability(service, proposals, codec, objectMapper)
         ), new InMemoryCapabilitySchemaStore(), objectMapper);
         var tasks = registry.require(CapabilityName.START_PROJECT_TASK).descriptor().inputSchema();
         assertThat(tasks.at("/properties/operationType/enum"))
                 .isEqualTo(objectMapper.valueToTree(DirectorProjectTask.Operation.values()));
-        var drafts = registry.require(CapabilityName.START_PROMPT_DRAFT).descriptor().inputSchema();
-        assertThat(drafts.at("/properties/field/enum"))
-                .isEqualTo(objectMapper.valueToTree(List.of("IMAGE_PROMPT", "IMAGE_NEGATIVE_PROMPT")));
         var edits = registry.require(CapabilityName.PROPOSE_PROJECT_EDIT).descriptor().inputSchema();
         assertThat(edits.at("/properties/action/enum"))
                 .isEqualTo(objectMapper.valueToTree(com.manga.agent.changeset.ProjectEdit.Action.values()));

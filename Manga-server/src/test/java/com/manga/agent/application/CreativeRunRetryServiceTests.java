@@ -161,23 +161,11 @@ class CreativeRunRetryServiceTests {
     }
 
     @Test
-    void shouldRejectRetryingUnownedOrPromptDraftRun() {
+    void shouldRejectRetryingUnownedRun() {
         when(runRepository.findOwned("missing", 101L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.retry("missing", 101L, "req"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(exception -> ((BusinessException) exception).getResponseCode())
                 .isEqualTo(CommonResponseCode.FORBIDDEN);
-
-        CreativeRun draft = CreativeRun.builder()
-                .runId("run-draft")
-                .userId(101L)
-                .status(CreativeRunStatus.FAILED)
-                .operationType(CreativeOperationType.GENERATE_PROMPT_DRAFT)
-                .build();
-        when(runRepository.findOwned("run-draft", 101L)).thenReturn(Optional.of(draft));
-        assertThatThrownBy(() -> service.retry("run-draft", 101L, "req"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(exception -> ((BusinessException) exception).getResponseCode())
-                .isEqualTo(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID);
     }
 }

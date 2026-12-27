@@ -3,7 +3,6 @@ package com.manga.service;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.SceneTopologyItemResponse;
-import com.manga.dto.WorldBibleSceneTopologyPatch;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.ProjectAsset;
@@ -38,30 +37,6 @@ class SceneTopologySupportTests {
     }
 
     /** 验证拓扑补丁规划保留用户已设定的母场景，按 NFKC 名称匹配并实时阻止同批次内引入的双向环路。 */
-    @Test
-    void plansTopologyPatchesWithoutOverwritingManualParentOrIntroducingCycles() {
-        ProjectAsset village = scene(1L, "黎泾村", null, null);
-        ProjectAsset river = scene(2L, "小河", null, null);
-        ProjectAsset lockedHouse = scene(3L, "祠堂", 1L, "手工方位");
-        List<ProjectAsset> scenes = List.of(village, river, lockedHouse);
-
-        List<WorldBibleSceneTopologyPatch> patches = List.of(
-                new WorldBibleSceneTopologyPatch("小河", "黎泾村", "位于村南"),
-                // 若接着把黎泾村挂到小河下，会与刚规划的小河->黎泾村构成环路，应自动忽略 parent 但允许保留纯方位
-                new WorldBibleSceneTopologyPatch("黎泾村", "小河", "全村全景"),
-                // 已手工维护母场景和方位的祠堂不应被覆盖
-                new WorldBibleSceneTopologyPatch("祠堂", "小河", "AI 猜测方位"),
-                // 不存在的场景名应忽略
-                new WorldBibleSceneTopologyPatch("不存在地点", "黎泾村", "无效"));
-
-        List<SceneTopologyUpdate> updates = SceneTopologySupport.planTopologyPatches(scenes, patches);
-
-        assertThat(updates).containsExactly(
-                new SceneTopologyUpdate(2L, 1L, "位于村南"),
-                new SceneTopologyUpdate(1L, null, "全村全景"));
-    }
-
-    /** 验证场景拓扑视图优先取基准图产物生成预览地址。 */
     @Test
     void buildsTopologyViewsPreferringPrimaryVisualArtifact() {
         ProjectAsset village = scene(1L, "黎泾村", null, "主村落");

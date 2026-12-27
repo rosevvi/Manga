@@ -13,7 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * 从受版本控制的资源构建平台内置 Agent Profile。
@@ -21,8 +20,6 @@ import java.util.Set;
 @Component
 public class BuiltInAgentProfileSource implements AgentProfileSource {
 
-    private static final String PROMPT_DESIGNER_RESOURCE = "classpath:agent/profiles/prompt-designer-system.md";
-    private static final String ASSET_CONCEPT_DESIGNER_RESOURCE = "classpath:agent/profiles/asset-concept-designer-system.md";
     private final Map<AgentProfileKey, AgentProfile> profiles;
 
     /** 加载系统提示词并建立不可变 Profile 索引。 */
@@ -43,14 +40,6 @@ public class BuiltInAgentProfileSource implements AgentProfileSource {
                 "识别导入章节中的角色、场景和道具，并将其加入项目和章节。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/chapter-asset-extractor.md"),
                 CapabilityName.chapterAssetCapabilities(), AgentPermissionPolicy.AUTOMATION, properties.directorMaxTurns()));
-        register(indexed, new AgentProfile(AgentProfileKey.PROMPT_DESIGNER, 1, "提示词设计师",
-                "根据项目和当前表单的创作素材，生成单个字段的候选草稿。",
-                readPrompt(resourceLoader, PROMPT_DESIGNER_RESOURCE), Set.of(),
-                AgentPermissionPolicy.READ_ONLY, AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS));
-        register(indexed, new AgentProfile(AgentProfileKey.ASSET_CONCEPT_DESIGNER, 1, "美术概念设计师",
-                "基于小说原文、项目统一画风与同项目已有资产，为角色、场景和道具补全高辨识度、可绘制的视觉概念设定。",
-                readPrompt(resourceLoader, ASSET_CONCEPT_DESIGNER_RESOURCE), Set.of(),
-                AgentPermissionPolicy.READ_ONLY, AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS));
         profiles = Map.copyOf(indexed);
     }
 

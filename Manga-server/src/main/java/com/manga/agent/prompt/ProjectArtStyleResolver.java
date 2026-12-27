@@ -6,7 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-/** 解析项目媒介、题材与自定义指导，仅在起草阶段使用。 */
+/** 解析项目媒介、题材与自定义指导。 */
 @Component
 @RequiredArgsConstructor
 public class ProjectArtStyleResolver {

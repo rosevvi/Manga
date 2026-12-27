@@ -1,17 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { RefreshCw, Square } from 'lucide-react'
 import { cancelCreativeRun, retryCreativeRun } from '@/api/creativeRunApi'
-import { getPromptDraft } from '@/api/promptDraftApi'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { CREATIVE_OPERATION } from '@/constants/creative'
 import { isRetryableCreativeRun } from './assistantActivitySummary'
 import { CHAPTER_EXTRACTION_STARTED } from './creativeTaskEvents'
 import CreativeChangeSetPanel from './CreativeChangeSetPanel'
 import GenerationJobsPanel from './GenerationJobsPanel'
-import ConversationTimeline, { ConversationLoading } from './ConversationTimeline'
+import ConversationTimeline from './ConversationTimeline'
 import { ConversationAssistantTurn } from './ConversationTurns'
-import ChildCreativeRunsPanel from './ChildCreativeRunsPanel'
-import StructuredTaskResultCard from './StructuredTaskResultCard'
 import useCreativeRunActivity from './useCreativeRunActivity'
 import { regenerationInstruction } from './changeSetPreview'
 import { taskActionSequences } from './creativeTimeline'
@@ -129,36 +126,6 @@ function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask, onRe
   )
 }
 
-function PromptDraftTaskResult({
-  accessToken,
-  projectId,
-  runId,
-}: {
-  accessToken: string
-  projectId: number | string
-  runId: string
-}) {
-  const [result, setResult] = useState<any>(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    const controller = new AbortController()
-    getPromptDraft(accessToken, projectId, runId, controller.signal)
-      .then((value) => { if (!controller.signal.aborted) setResult(value) })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
-    return () => controller.abort()
-  }, [accessToken, projectId, runId])
-
-  if (error) return <p role="alert" className="text-xs text-red-300">{error}</p>
-  if (!result) return <ConversationLoading>正在读取草稿…</ConversationLoading>
-  return (
-    <StructuredTaskResultCard
-      value={result.value}
-      valueZh={result.valueZh}
-    />
-  )
-}
-
 interface CreativeRunDetailsProps {
   accessToken: string
   runId: string
@@ -226,9 +193,6 @@ export default function CreativeRunDetails({
   }
 
   const { approval, media } = taskActionSequences(events)
-  const isFieldDraftTask = run?.operationType === CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT
-    || run?.operationType === CREATIVE_OPERATION.ENHANCE_ASSET_CONCEPT
-    || run?.operationType === CREATIVE_OPERATION.GENERATE_WORLD_BIBLE
   const canRetry = isRetryableCreativeRun(run)
   const showInlineStop = !conversationView && !stopInComposer && Boolean(run && !terminal)
   const showBottomRetry = canRetry && !run?.errorMessage
@@ -290,27 +254,10 @@ export default function CreativeRunDetails({
           <ConversationTimeline
             events={events}
             run={run}
-            persistedAnswer={isFieldDraftTask ? undefined : assistantFallback}
+            persistedAnswer={assistantFallback}
             loadingText={taskView && !run ? '正在读取…' : undefined}
             onOpenTask={onOpenTask}
           />
-
-          {taskView && run?.projectId && isFieldDraftTask && run.status === 'COMPLETED' && (
-            <PromptDraftTaskResult
-              accessToken={accessToken}
-              projectId={run.projectId}
-              runId={runId}
-            />
-          )}
-
-          {taskView && (
-            <ChildCreativeRunsPanel
-              accessToken={accessToken}
-              runId={runId}
-              projectId={run?.projectId}
-              parentTerminal={terminal}
-            />
-          )}
 
           {mediaOutput}
           {changeSetSummary}

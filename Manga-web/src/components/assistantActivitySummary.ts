@@ -1,5 +1,4 @@
 import { CHANGE_SET_KIND, CHANGE_SET_STATUS } from '@/constants/changeSet'
-import { CREATIVE_OPERATION } from '@/constants/creative'
 import { creativeTaskName } from './creativeTaskEvents'
 import { projectEditTitle } from './ProjectEditPreview'
 
@@ -136,8 +135,5 @@ export function isDuplicateRunError(
 export function isRetryableCreativeRun(
   run?: { status?: string | null; operationType?: string | null } | null,
 ): boolean {
-  if (!run?.status) return false
-  if (run.status !== 'FAILED' && run.status !== 'CANCELLED') return false
-  return run.operationType !== CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT
-    && run.operationType !== CREATIVE_OPERATION.ENHANCE_ASSET_CONCEPT
+  return run?.status === 'FAILED' || run?.status === 'CANCELLED'
 }

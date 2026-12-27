@@ -505,7 +505,7 @@ export default function ProjectSettingsDialog({
                               <summary className="cursor-pointer text-zinc-300">查看预设与画风排除项</summary>
                               <p className="whitespace-pre-wrap break-words">{selectedPreset.imagePromptZh}</p>
                               {selectedPreset.sheetStylePromptZh && !form.artStyleImagePrompt.trim() && (
-                                <p>白底起草补充 · {selectedPreset.sheetStylePromptZh}</p>
+                                <p>白底设定图补充 · {selectedPreset.sheetStylePromptZh}</p>
                               )}
                               {selectedPreset.negativePromptZh && <p>避免 · {selectedPreset.negativePromptZh}</p>}
                             </details>

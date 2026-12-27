@@ -6,8 +6,6 @@
 | --- | --- | --- |
 | `manga_director` | `ASSISTANT_CHAT` | 项目管理助手，可读项目、查询任务、提出变更和调用允许的业务工具 |
 | `chapter_asset_extractor` | `EXTRACT_CHAPTER_ASSETS` | 读取章节与资产目录，登记角色、场景和道具 |
-| `prompt_designer` | `GENERATE_PROMPT_DRAFT` | 根据表单上下文起草提示词 |
-| `asset_concept_designer` | `ENHANCE_ASSET_CONCEPT`、`GENERATE_WORLD_BIBLE` | 深化美术设定，生成或更新世界美术圣经 |
 
 剧本渲染由 `ScreenplayService` 直接调用默认文本模型。资产生图由独立的图片作业执行。
 
@@ -17,7 +15,6 @@
 
 - 项目管理助手最高权限为 `PROPOSE_CHANGES`，模型策略可选择用户默认或用户可选。
 - 章节资产识别师使用 `AUTOMATION` 和用户默认模型，固定使用 `read_chapter_asset_context`、`register_chapter_assets`。
-- 提示词设计师和美术概念设计师使用用户默认模型。两者均为单轮只读任务，`maxTurns` 为 1，能力列表为空。业务服务负责处理模型结果。
 
 ## 管理操作
 

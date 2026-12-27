@@ -171,9 +171,7 @@ export interface AssetVisualSavePayload {
   visualKind: string
   displayName: string
   prompt: string
-  promptZh: string
   negativePrompt: string
-  negativePromptZh: string
   provider: string | null
   modelConfigId: number | null | undefined
   modelName: string | null

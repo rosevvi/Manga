@@ -35,9 +35,7 @@ public record StartCreativeRunCommand(
         String instruction,
         /** 可选专业 Agent 选择；管理员精确版本测试由服务端构造。 */ AgentProfileSelection agentSelection,
         /** 用户对本轮低风险内容提案的预授权。 */ boolean autoApplyChanges,
-        /** 用户对本轮覆盖章节及媒体生成的预授权。 */ boolean autoApproveRiskyChanges,
-        /** 可选父运行标识；非空表示挂在父任务下的子任务。 */ String parentRunId,
-        /** 可选可读目标名称（如资产名、章节标题），供任务列表直接展示。 */ String targetLabel
+        /** 用户对本轮覆盖章节及媒体生成的预授权。 */ boolean autoApproveRiskyChanges
 ) {
 
     /** 默认按业务操作绑定内置 Agent。 */
@@ -52,23 +50,6 @@ public record StartCreativeRunCommand(
             CreativeOperationType operationType, String conversationId, Long projectId, CreativeResourceReference target,
             AgentPermissionPolicy permissionPolicy, String instruction, AgentProfileSelection agentSelection) {
         this(userId, requestId, triggerSource, operationType, conversationId, projectId, target, permissionPolicy, instruction, agentSelection, false, false);
-    }
-
-    /** 构造未绑定父任务的请求。 */
-    public StartCreativeRunCommand(long userId, String requestId, CreativeRunTriggerSource triggerSource,
-            CreativeOperationType operationType, String conversationId, Long projectId, CreativeResourceReference target,
-            AgentPermissionPolicy permissionPolicy, String instruction, AgentProfileSelection agentSelection,
-            boolean autoApplyChanges, boolean autoApproveRiskyChanges) {
-        this(userId, requestId, triggerSource, operationType, conversationId, projectId, target, permissionPolicy,
-                instruction, agentSelection, autoApplyChanges, autoApproveRiskyChanges, null, null);
-    }
-
-    /** 附加父任务关联或目标可读名称，返回不可变副本。 */
-    public StartCreativeRunCommand withParentAndLabel(String nextParentRunId, String nextTargetLabel) {
-        return new StartCreativeRunCommand(
-                userId, requestId, triggerSource, operationType, conversationId, projectId, target, permissionPolicy,
-                instruction, agentSelection, autoApplyChanges, autoApproveRiskyChanges,
-                nextParentRunId, nextTargetLabel);
     }
 
     public StartCreativeRunCommand {

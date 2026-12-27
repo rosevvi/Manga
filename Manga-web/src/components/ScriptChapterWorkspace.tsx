@@ -1,13 +1,12 @@
 import ScreenplayPanel from './ScreenplayPanel'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { studioApi } from '@/api/studioApi'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BookOpen, Compass, LoaderCircle, Plus, Sparkles } from 'lucide-react'
 import { generateAssetImage } from '@/api/creativeRunApi'
-import { generatePromptDraft, PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { getWorldVisualBible } from '@/api/worldVisualBibleApi'
-import { getErrorMessage, isAbortError } from '@/lib/errors'
+import { getErrorMessage } from '@/lib/errors'
 import { toast } from '@/stores/toastStore'
 import type {
   ImageGenerationModelOption,
@@ -33,8 +32,6 @@ import ChapterAssetCatalog, {
 import ChapterAssetImage from './ChapterAssetImage'
 import ChapterAssetExtractionStatus from './ChapterAssetExtractionStatus'
 import ChapterAssetEditor from './ChapterAssetEditor'
-import { buildPromptDraftPayload } from './promptDraftInstruction'
-import type { PendingPromptDraftEntry } from './pendingPromptDraftStore'
 import ScriptAssetDrawer from './ScriptAssetDrawer'
 import WorldVisualBibleDrawer from './WorldVisualBibleDrawer'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
@@ -86,16 +83,11 @@ export default function ScriptChapterWorkspace({
     assetId: number
     groupId: string
     imageId?: number
-    draftSlotId?: string
-    initialKind?: string
-    initialLabel?: string
   } | null>(null)
   const [editor, setEditor] = useState<{
     category: ChapterAssetCategory
     asset?: ChapterAssetView
   } | null>(null)
-  const [enhancingAssetIds, setEnhancingAssetIds] = useState<Set<number>>(() => new Set())
-  const enhanceControllersRef = useRef<Map<number, AbortController>>(new Map())
   const [modelOptions, setModelOptions] = useState<ImageGenerationModelOption[]>([])
   const [modelError, setModelError] = useState('')
   const [worldBible, setWorldBible] = useState<WorldVisualBibleResponse | null>(null)
@@ -172,60 +164,6 @@ export default function ScriptChapterWorkspace({
   const updated = chapter.updatedAt ? Date.parse(chapter.updatedAt) : Number.NaN
   const detailOpen = Boolean(detail)
 
-  useEffect(() => () => {
-    for (const controller of enhanceControllersRef.current.values()) {
-      controller.abort()
-    }
-    enhanceControllersRef.current.clear()
-  }, [])
-
-  const enhanceAsset = async (targetAsset: ChapterAssetView, guidance = '') => {
-    if (enhanceControllersRef.current.has(targetAsset.id)) return false
-    const controller = new AbortController()
-    enhanceControllersRef.current.set(targetAsset.id, controller)
-    setEnhancingAssetIds((prev) => new Set(prev).add(targetAsset.id))
-    try {
-      const result = await generatePromptDraft(
-        accessToken,
-        projectId,
-        buildPromptDraftPayload({
-          field: PROMPT_DRAFT_FIELD.ASSET_PROFILE,
-          chapterId: chapter.id,
-          assetId: targetAsset.id,
-          autoApply: true,
-        }, guidance),
-        controller.signal,
-      )
-      if (controller.signal.aborted) return false
-      if (result.status !== 'COMPLETED' || !result.value) {
-        throw new Error(result.errorMessage || '美术概念设计师未能生成有效设定，请重试。')
-      }
-      await refresh()
-      if (result.persisted !== true) {
-        toast.warning(
-          result.persistError || `「${targetAsset.name}」设定已生成但未能自动覆盖保存，请刷新后核对。`,
-          '美术概念设计师',
-        )
-        return false
-      }
-      toast.success(`「${targetAsset.name}」美术设定已优化并自动保存`, '美术概念设计师')
-      return true
-    } catch (failure: unknown) {
-      if (!isAbortError(failure, controller.signal)) toast.error(getErrorMessage(failure), 'AI 优化设定失败')
-      return false
-    } finally {
-      if (enhanceControllersRef.current.get(targetAsset.id) === controller) {
-        enhanceControllersRef.current.delete(targetAsset.id)
-      }
-      setEnhancingAssetIds((prev) => {
-        if (!prev.has(targetAsset.id)) return prev
-        const next = new Set(prev)
-        next.delete(targetAsset.id)
-        return next
-      })
-    }
-  }
-
   useEffect(() => {
     if (!detailOpen) return undefined
     let active = true
@@ -252,19 +190,8 @@ export default function ScriptChapterWorkspace({
     setDetail(
       image
         ? { assetId: asset.id, groupId: group.id, imageId: image.id }
-        : { assetId: asset.id, groupId: group.id, draftSlotId: globalThis.crypto.randomUUID() },
+        : { assetId: asset.id, groupId: group.id },
     )
-  }
-
-  const openPendingDraft = (group: ChapterImageGroup, draft: PendingPromptDraftEntry) => {
-    if (!asset) return
-    setDetail({
-      assetId: asset.id,
-      groupId: group.id,
-      draftSlotId: draft.slotId ?? undefined,
-      initialKind: draft.visualKind ?? undefined,
-      initialLabel: draft.label ?? undefined,
-    })
   }
 
   const saveAsset = async (fields: Record<string, unknown>) => {
@@ -429,7 +356,6 @@ export default function ScriptChapterWorkspace({
           styleAnchorVisualId={worldBible?.styleAnchorVisualId}
           onOpen={openImage}
           onAddImage={openImage}
-          onOpenPendingDraft={openPendingDraft}
         >
           <div className="flex flex-wrap gap-1.5">
             <Button variant="secondary" size="sm" onClick={() => setEditor({ category })}>
@@ -437,25 +363,8 @@ export default function ScriptChapterWorkspace({
               <span>添加{category.label}</span>
             </Button>
             {asset && (
-              <Button variant="outline" size="sm" disabled={enhancingAssetIds.has(asset.id)} onClick={() => setEditor({ category, asset })}>
+              <Button variant="outline" size="sm" onClick={() => setEditor({ category, asset })}>
                 编辑资料
-              </Button>
-            )}
-            {asset && (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={enhancingAssetIds.has(asset.id)}
-                title="一键调用美术概念设计师深化该资产视觉设定并自动保存；如需输入引导词可点「编辑资料」"
-                className="border-indigo-400/25 bg-indigo-500/12 text-indigo-200 hover:bg-indigo-500/22 hover:text-white disabled:opacity-70"
-                onClick={() => { void enhanceAsset(asset) }}
-              >
-                {enhancingAssetIds.has(asset.id) ? (
-                  <LoaderCircle size={13} className="animate-spin text-indigo-300" aria-hidden="true" />
-                ) : (
-                  <Sparkles size={13} aria-hidden="true" />
-                )}
-                <span>{enhancingAssetIds.has(asset.id) ? '优化中…' : 'AI 优化设定'}</span>
               </Button>
             )}
             {asset && (
@@ -476,20 +385,16 @@ export default function ScriptChapterWorkspace({
 
       {detailAsset && detailGroup && (
         <ScriptAssetDrawer
-          key={detail?.imageId || (detail?.draftSlotId ? `slot:${detail.draftSlotId}` : detailGroup.id)}
+          key={detail?.imageId || detailGroup.id}
           asset={detailAsset}
           group={detailGroup}
           image={detailImage}
-          draftSlotId={detail?.draftSlotId}
-          initialVisualKind={detail?.initialKind}
-          initialLabel={detail?.initialLabel}
           assets={items}
           projectAspectRatio={project?.aspectRatio}
           modelOptions={modelOptions}
           modelError={modelError}
           accessToken={accessToken}
           projectId={projectId}
-          chapterId={chapter.id}
           onSave={(assetId, visualId, payload) => saveAssetVisual(accessToken, projectId, assetId, visualId, payload)}
           onBaseline={updatePrimary}
           onStyleAnchorChanged={setWorldBible}
@@ -501,7 +406,7 @@ export default function ScriptChapterWorkspace({
               chooseAsset(category.value, savedAssetId)
               void refresh()
             }
-            if (run) toast.success('图片生成任务已提交，完成后可在图片版本中采纳')
+            if (run) toast.success('图片生成任务已提交，成功后自动设为当前版本')
           }}
         />
       )}
@@ -510,8 +415,6 @@ export default function ScriptChapterWorkspace({
         <ChapterAssetEditor
           category={editor.category}
           asset={editingAsset}
-          onEnhance={enhanceAsset}
-          enhancing={!!editingAsset && enhancingAssetIds.has(editingAsset.id)}
           parentSceneOptions={parentSceneOptions}
           loadAvailable={availableAssets}
           onSave={saveAsset}
@@ -524,7 +427,6 @@ export default function ScriptChapterWorkspace({
         <WorldVisualBibleDrawer
           accessToken={accessToken}
           projectId={projectId}
-          chapterId={chapter.id}
           initialData={worldBible}
           onUpdated={(next) => {
             setWorldBible(next)
