@@ -2,10 +2,14 @@ package com.manga.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manga.agent.model.websearch.ModelWebSearchParameterResolver;
+import com.manga.common.constant.AiProviderConstants;
+import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.ProjectResponseCode;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.integration.ai.AiProviderProxySettings;
+import com.manga.integration.ai.MiniMaxEndpoint;
 import com.manga.integration.http.ExternalHttpClientFactory;
 import com.manga.integration.http.ExternalProxySettings;
 import lombok.RequiredArgsConstructor;
@@ -16,18 +20,28 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 @Component
 @RequiredArgsConstructor
 public class ProjectModelClient {
     private final ExternalHttpClientFactory httpClientFactory;
     private final ObjectMapper objectMapper;
+    private final ModelWebSearchParameterResolver webSearch;
 
     public JsonNode complete(ResolvedAiProviderConfig config, List<?> messages, double temperature) {
-        var requestBody = Map.of("model", config.defaultModel(), "temperature", temperature, "messages", messages);
-        String endpointBase = normalizeChatBaseUrl(config.baseUrl());
+        return complete(config, messages, temperature, false);
+    }
+
+    public JsonNode complete(ResolvedAiProviderConfig config, List<?> messages, double temperature, boolean research) {
+        var requestBody = new HashMap<String, Object>();
+        if (research) requestBody.putAll(webSearch.resolveBodyParams(config.providerType(), config.webSearchMode()));
+        requestBody.put("model", config.defaultModel());
+        requestBody.put("temperature", temperature);
+        requestBody.put("messages", messages);
+        if (config.providerType() == AiProviderType.MINIMAX) requestBody.put("reasoning_split", true);
+        String endpointBase = normalizeChatBaseUrl(config.providerType(), config.baseUrl());
         Duration timeout = config.callTimeout() == null ? Duration.ofMinutes(10) : config.callTimeout().duration();
         if (timeout.isZero() || timeout.isNegative()) timeout = Duration.ofMinutes(15);
         ExternalProxySettings proxy = config.proxyHost() != null && config.proxyPort() != null
@@ -58,15 +72,20 @@ public class ProjectModelClient {
         }
     }
 
-    private static String normalizeChatBaseUrl(String baseUrl) {
+    static String normalizeChatBaseUrl(AiProviderType provider, String baseUrl) {
         String trimmed = baseUrl.strip().replaceAll("/+$", "");
         if (trimmed.endsWith("/chat/completions")) {
             return trimmed.substring(0, trimmed.length() - "/chat/completions".length());
         }
+        if (provider == AiProviderType.MINIMAX) return MiniMaxEndpoint.v1BaseUrl(trimmed);
         if (trimmed.matches(".*/v[0-9]+$")) {
             return trimmed;
         }
-        return trimmed + "/v1";
+        return trimmed + switch (provider) {
+            case DASHSCOPE -> AiProviderConstants.DASHSCOPE_API_ROOT_PATH;
+            case VOLCENGINE -> AiProviderConstants.VOLCENGINE_API_ROOT_PATH;
+            default -> AiProviderConstants.OPENAI_API_ROOT_PATH;
+        };
     }
 
     private static String stripCodeFence(String text) {

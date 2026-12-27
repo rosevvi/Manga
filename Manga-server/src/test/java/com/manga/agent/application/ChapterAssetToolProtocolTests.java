@@ -5,6 +5,13 @@ import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.capability.CapabilityName;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.agent.domain.CreativeResourceReference;
+import com.manga.agent.domain.CreativeResourceType;
+import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.domain.CreativeOperationType;
+import com.manga.service.ScreenplayService;
+import com.manga.common.enums.StoryStatus;
+import java.util.concurrent.atomic.AtomicLong;
 import com.manga.agent.harness.SessionGateLease;
 import com.manga.agent.harness.SessionSerialGate;
 import com.manga.common.enums.AiModelType;
@@ -40,6 +47,8 @@ import static org.mockito.Mockito.when;
 @Import(InMemoryCapabilitySchemaStore.class)
 class ChapterAssetToolProtocolTests {
     @Autowired JdbcTemplate db;
+    @Autowired ScreenplayService screenplay;
+    @Autowired RunAdmissionService admission;
     @Autowired ProjectScriptService scripts;
     @Autowired ChapterAssetExtraction extraction;
     @Autowired ProjectAssetService assets;
@@ -51,16 +60,34 @@ class ChapterAssetToolProtocolTests {
     @Test
     void runsTheAdvertisedToolsThroughChatCompletions() throws Exception {
         var requests = new CopyOnWriteArrayList<String>();
+        var storyRequests = new CopyOnWriteArrayList<String>();
+        var revision = new AtomicLong();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             try (exchange) {
-                requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                if (!json.readTree(request).has("tools")) {
+                    storyRequests.add(request);
+                    String result = storyRequests.size() == 1 ? """
+                            {"overview":{"story":"渡口相遇","world":"古代","plot":"拾铃","characters":"阿宁","clues":"铜铃"},
+                             "summary":"拾铃","ending":"铃响"}
+                            """ : """
+                            {"synopsis":"阿宁拾铃","scenes":[{"title":"渡口","realityMode":"PHYSICAL",
+                            "content":[{"type":"ACTION","text":"阿宁弯腰捡起一只铜铃。"}]}]}
+                            """;
+                    byte[] data = json.writeValueAsBytes(Map.of("choices", List.of(Map.of("message", Map.of("content", result)))));
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, data.length);
+                    exchange.getResponseBody().write(data);
+                    return;
+                }
+                requests.add(request);
                 boolean read = requests.size() == 1;
                 String tool = (read ? CapabilityName.READ_CHAPTER_ASSET_CONTEXT : CapabilityName.REGISTER_CHAPTER_ASSETS).code();
                 String args = read ? "{}" : """
-                        {"revision":1,"synopsis":"阿宁拾起铜铃。","assets":[{"assetKind":"PROP",
+                        {"revision":%d,"synopsis":"阿宁拾起铜铃。","assets":[{"assetKind":"PROP",
                         "fields":{"displayName":"铜铃","materialDescription":"铜"}}]}
-                        """;
+                        """.formatted(revision.get());
                 var call = Map.of("index", 0, "id", "tool-" + requests.size(), "type", "function",
                         "function", Map.of("name", tool, "arguments", args));
                 String chunk = json.writeValueAsString(Map.of("id", "reply-" + requests.size(),
@@ -83,12 +110,22 @@ class ChapterAssetToolProtocolTests {
             db.update("INSERT INTO manga_project(owner_user_id,name,created_by,updated_by) VALUES(1,'协议测试','test','test')");
             long project = db.queryForObject("SELECT id FROM manga_project WHERE name='协议测试'", Long.class);
             long chapter = scripts.createTaskChapter(project, "初遇", null, "阿宁拾起一只铜铃。", "TXT", 1, 1, "test").getId();
+            var state = await().atMost(Duration.ofSeconds(12)).until(() -> screenplay.read(project, chapter, 1),
+                    view -> view.ready() || view.analysis().status() == StoryStatus.FAILED || view.writing().status() == StoryStatus.FAILED);
+            assertThat(state.ready()).as("%s %s", state.analysis(), state.writing()).isTrue();
+            assertThat(storyRequests).hasSize(2);
+            assertThat(storyRequests.getLast()).contains("渡口相遇", "阿宁拾起一只铜铃。");
+            assertThat(requests).isEmpty();
+            revision.set(state.version());
+            admission.admit(StartCreativeRunCommand.manual(1L, "extract-after-script", project,
+                    CreativeOperationType.EXTRACT_CHAPTER_ASSETS, new CreativeResourceReference(CreativeResourceType.CHAPTER, chapter),
+                    AgentPermissionPolicy.AUTOMATION, "手动识别"));
             var attempt = await().atMost(Duration.ofSeconds(30)).until(() -> extraction.latest(project, chapter, 1),
                     run -> run != null && run.status().isTerminal());
             assertThat(attempt.status()).as(attempt.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
             assertThat(requests.size()).isGreaterThanOrEqualTo(2);
             assertThat(requests.get(0)).contains(CapabilityName.REGISTER_CHAPTER_ASSETS.code());
-            assertThat(requests.get(1)).contains("阿宁拾起一只铜铃。");
+            assertThat(requests.get(1)).contains("阿宁弯腰捡起一只铜铃。");
             assertThat(assets.chapter(project, chapter, 1).getFirst().fields().materialDescription()).isEqualTo("铜");
         } finally {
             server.stop(0);

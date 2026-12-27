@@ -36,7 +36,7 @@ export function listChapterAssets(
   return authorizedRequest(token, chapterAssetsPath(projectId, chapterId))
 }
 
-/** 获取导入章节时自动创建的识别任务。 */
+/** 获取当前章节最近一次手动识别任务。 */
 export function getChapterExtraction(
   token: string,
   projectId: string | number,

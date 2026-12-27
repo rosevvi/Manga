@@ -78,7 +78,7 @@ public class AgentBlueprintCompiler {
         }
         if (Objects.nonNull(policy) && policy.model().selection() == AgentModelSelection.USER_DEFAULT
                 && Objects.nonNull(request.modelConfigId())) throw new BusinessException(AgentProfileResponseCode.INVALID);
-        ModelSnapshot model = modelSnapshot(requireModelConfig(request));
+        ModelSnapshot model = modelSnapshot(requireModelConfig(request), profile.key());
         if (!modelProviders.supports(model.providerType())) throw new BusinessException(AgentProfileResponseCode.MODEL_UNAVAILABLE);
         if (Objects.nonNull(policy)) AgentProfilePolicySupport.requireModel(policy.model(), model);
         if (sandbox) {
@@ -91,7 +91,8 @@ public class AgentBlueprintCompiler {
                 .filter(capability -> request.permissionPolicy().allows(capability.requiredPermission()))
                 .filter(capability -> !sandbox || CapabilityName.projectReadCapabilities().contains(capability.name()))
                 .toList();
-        String prompt = profile.systemPrompt() + (sandbox ? AgentProfileContracts.SANDBOX_PROMPT : "");
+        // 剧本类测试也须返回正式的结构化结果，避免附加测试报告破坏 JSON。
+        String prompt = profile.systemPrompt() + (sandbox && !profile.key().isStoryAgent() ? AgentProfileContracts.SANDBOX_PROMPT : "");
         var material = new AgentBlueprintFingerprintMaterial(profile.key(), profile.version(), model, prompt,
                 request.stableVariables(), capabilities, request.permissionPolicy(), turns, policy);
         String fingerprint = blueprintCodec.fingerprint(material);
@@ -116,8 +117,9 @@ public class AgentBlueprintCompiler {
     }
 
     /** 构造不含密钥、密码和用户标识的模型快照。 */
-    private ModelSnapshot modelSnapshot(AiProviderConfig config) {
-        ModelWebSearchMode resolvedWebSearchMode = ModelWebSearchMode.resolve(config.getWebSearchMode());
+    private ModelSnapshot modelSnapshot(AiProviderConfig config, AgentProfileKey key) {
+        ModelWebSearchMode resolvedWebSearchMode = key.isStoryAgent()
+                ? ModelWebSearchMode.DISABLED : ModelWebSearchMode.resolve(config.getWebSearchMode());
         return new ModelSnapshot(
                 config.getId(),
                 config.getProviderType(),

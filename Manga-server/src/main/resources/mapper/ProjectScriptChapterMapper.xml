@@ -25,14 +25,23 @@
     </resultMap>
 
     <select id="findSummaries" resultMap="chapterResultMap">
-        SELECT c.id, c.script_id, c.revision, c.title, c.synopsis, NULL AS raw_content, NULL AS structure_json,
+        SELECT c.id, c.script_id, c.revision, c.title,
+               <choose>
+                   <when test="includeSceneCount">
+                       CASE WHEN w.production_mode = 'OPTIMIZED' THEN w.current_synopsis ELSE c.synopsis END AS synopsis,
+                       CASE WHEN w.production_mode = 'OPTIMIZED' THEN w.scene_count
+                            ELSE (SELECT COUNT(*) FROM manga_project_script_scene s WHERE s.chapter_id = c.id) END AS scene_count,
+                   </when>
+                   <otherwise>c.synopsis,</otherwise>
+               </choose>
+               NULL AS raw_content, NULL AS structure_json,
                CHAR_LENGTH(c.raw_content) AS raw_content_length,
-               <if test="includeSceneCount">
-                   (SELECT COUNT(*) FROM manga_project_script_scene s WHERE s.chapter_id = c.id) AS scene_count,
-               </if>
                c.source_type, c.parse_status, c.structure_version, c.last_error,
                c.sort_order, c.created_at, c.updated_at, c.created_by, c.updated_by
         FROM manga_project_script_chapter c
+        <if test="includeSceneCount">
+            LEFT JOIN manga_story_chapter w ON w.chapter_id = c.id
+        </if>
         WHERE c.script_id = #{scriptId}
         ORDER BY c.sort_order, c.id
     </select>

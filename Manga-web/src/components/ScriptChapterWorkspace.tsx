@@ -1,12 +1,17 @@
 import ScreenplayPanel from './ScreenplayPanel'
+import ScreenplayDialog from './ScreenplayDialog'
+import ScreenplayHistory from './ScreenplayHistory'
+import ScreenplayProgress from './ScreenplayProgress'
+import { screenplayPolling, screenplayStatus } from './screenplayState'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { studioApi } from '@/api/studioApi'
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { screenplayApi, type ChapterProduction } from '@/api/screenplayApi'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Compass, LoaderCircle, Plus, Sparkles } from 'lucide-react'
+import { BookOpen, Compass, History, Pencil, Plus, RotateCcw, Sparkles } from 'lucide-react'
 import { generateAssetImage } from '@/api/creativeRunApi'
 import { getWorldVisualBible } from '@/api/worldVisualBibleApi'
 import { getErrorMessage } from '@/lib/errors'
+import { queryKeys } from '@/lib/queryClient'
 import { toast } from '@/stores/toastStore'
 import type {
   ImageGenerationModelOption,
@@ -35,6 +40,7 @@ import ChapterAssetEditor from './ChapterAssetEditor'
 import ScriptAssetDrawer from './ScriptAssetDrawer'
 import WorldVisualBibleDrawer from './WorldVisualBibleDrawer'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
+import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import {
   flattenChapterImageGroups,
   type ChapterAssetView,
@@ -47,7 +53,7 @@ import { cn } from '@/lib/utils'
 const chapterTabs = [
   ['overview', '概览'],
   ['source', '原文'],
-  ['rendered', '模型渲染'],
+  ['optimized', '优化剧本'],
 ] as const
 export type ScriptView = typeof chapterTabs[number][0]
 
@@ -56,10 +62,11 @@ interface ScriptChapterWorkspaceProps {
   project?: ProjectSummary | null
   projectId: number | string
   accessToken: string
-  sourcePanel?: ReactNode
+  sourcePanel?: (readOnly: boolean) => ReactNode
   view: ScriptView
   onViewChange: (view: ScriptView) => void
   editingSource: boolean
+  onProductionChanged: () => void
   onShowAssets: () => void
   mobileView?: string
 }
@@ -74,6 +81,7 @@ export default function ScriptChapterWorkspace({
   view,
   onViewChange,
   editingSource,
+  onProductionChanged,
   onShowAssets,
   mobileView = 'content',
 }: ScriptChapterWorkspaceProps) {
@@ -142,25 +150,66 @@ export default function ScriptChapterWorkspace({
 
   const coverUrl = project?.coverPreviewUrl || project?.coverUrl
   const client = useQueryClient()
-  const api = studioApi(accessToken, projectId)
-  const screenplayKey = ['screenplay', projectId, chapter.id]
+  const confirm = useWorkspaceConfirm()
+  const [dialog, setDialog] = useState<{ original: ChapterProduction; edit: boolean } | null>(null)
+  const [historyVersion, setHistoryVersion] = useState<number | null>(null)
+  const api = screenplayApi(accessToken, projectId, chapter.id)
+  const screenplayKey = ['projects', 'screenplay', String(projectId), chapter.id, chapter.revision]
   const screenplay = useQuery({
     queryKey: screenplayKey,
-    queryFn: () => api.screenplay(chapter.id),
+    queryFn: ({ signal }) => api.get(signal),
+    refetchInterval: query => query.state.status === 'error' ? false : screenplayPolling(query.state.data),
     refetchOnMount: 'always',
   })
-  const render = useMutation({
-    mutationFn: () => api.render(chapter.id),
-    onSuccess: data => {
+  const change = useMutation({
+    mutationFn: api.update,
+    onMutate: () => client.cancelQueries({ queryKey: screenplayKey }),
+    onSuccess: (data, request) => {
       client.setQueryData(screenplayKey, data)
-      if (!editingSource) onViewChange('rendered')
+      setDialog(null)
+      setHistoryVersion(null)
+      if (!editingSource) onViewChange(request.action === 'original' ? 'source' : 'optimized')
+      if (request.action === 'save') toast.success('已保存并使用优化稿')
+      if (request.action === 'restore') toast.success(`已恢复为新稿 v${data.editionNumber}`)
     },
-    onError: error => toast.error(getErrorMessage(error)),
+    onError: error => {
+      if (!dialog) toast.error(getErrorMessage(error))
+      void screenplay.refetch()
+    },
   })
-  const parts = screenplay.data?.filter(part => part.rendered) ?? []
-  const synopsis = parts.length
-    ? parts[0].synopsis?.trim() || parts.map(part => part.action).join('\n')
-    : chapter.synopsis?.trim()
+  const production = screenplay.data
+  const status = production && screenplayStatus(production)
+  const processing = status === 'PENDING' || status === 'RUNNING'
+  const editable = production?.canEdit && !screenplay.isError
+  const disabled = editingSource || processing || change.isPending
+  const script = production?.script
+  const analysisCurrent = production?.analysis.status === 'COMPLETED'
+  const current = analysisCurrent && production.scriptCurrent
+  const optimized = current && production.ready && production.mode === 'OPTIMIZED'
+  const synopsis = (optimized && script?.synopsis?.trim()) || (analysisCurrent && production.summary?.trim()) || chapter.synopsis?.trim()
+  const previousVersion = useRef<number | null>(null)
+  useEffect(() => {
+    if (!production) return
+    const last = previousVersion.current
+    previousVersion.current = production.version
+    if (last !== null && last !== production.version && !processing) {
+      onProductionChanged()
+      void client.invalidateQueries({ queryKey: queryKeys.projects.overview(projectId) })
+    }
+  }, [client, production, processing, projectId, onProductionChanged])
+
+  const openDialog = (edit: boolean) => {
+    change.reset()
+    if (production) setDialog({ original: production, edit })
+  }
+  const useOriginal = async () => {
+    if (!production || !(await confirm({
+      title: '按原文制作？',
+      message: '资产识别将使用本章原文。已生成的优化稿会保留。',
+      confirmLabel: '使用原文',
+    }))) return
+    change.mutate({ action: 'original', expectedVersion: production.version })
+  }
   const updated = chapter.updatedAt ? Date.parse(chapter.updatedAt) : Number.NaN
   const detailOpen = Boolean(detail)
 
@@ -272,10 +321,19 @@ export default function ScriptChapterWorkspace({
                   </span>
                 )}
               </Button>
-              <ChapterAssetExtractionStatus accessToken={accessToken} projectId={projectId}
-                chapterId={chapter.id} onComplete={refresh} />
+              {editable && <ChapterAssetExtractionStatus accessToken={accessToken} projectId={projectId}
+                chapterId={chapter.id} disabled={disabled || !production.ready} onComplete={refresh} />}
             </div>
           </header>
+
+          {screenplay.isError ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-red-300">
+              {getErrorMessage(screenplay.error)}
+              <Button size="sm" variant="secondary" onClick={() => void screenplay.refetch()}>重新读取进度</Button>
+            </div>
+          ) : production ? (
+            <ScreenplayProgress state={production} />
+          ) : <p role="status" className="text-xs text-zinc-400">正在读取制作进度…</p>}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div role="tablist" aria-label="剧本视图" className="flex rounded-lg bg-black/30 p-1">
@@ -288,18 +346,52 @@ export default function ScriptChapterWorkspace({
                 </button>
               ))}
             </div>
-            <Button size="sm" variant="secondary" disabled={editingSource || render.isPending}
-              title={editingSource ? '请先保存原文' : undefined}
-              onClick={() => render.mutate()}>
-              {render.isPending ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
-              {render.isPending ? '渲染中' : 'AI 渲染剧本'}
-            </Button>
+            {editable && !processing && (
+              <div className="flex flex-wrap gap-1">
+                {production.mode !== 'ORIGINAL' && (
+                  <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void useOriginal()}>按原文制作</Button>
+                )}
+                {!optimized && current && script && (
+                  <Button size="sm" variant="outline" disabled={disabled}
+                    onClick={() => change.mutate({ action: 'save', expectedVersion: production.version, script })}>
+                    {status === 'FAILED' ? '恢复上次优化稿' : '使用优化稿'}
+                  </Button>
+                )}
+                {status === 'FAILED' && !production.edited ? (
+                  <Button size="sm" variant="secondary" disabled={disabled}
+                    onClick={() => change.mutate({ action: 'render', expectedVersion: production.version })}>
+                    <RotateCcw size={14} />重试失败阶段
+                  </Button>
+                ) : status !== 'BLOCKED' && (
+                  <Button size="sm" variant="secondary" disabled={disabled} onClick={() => openDialog(false)}>
+                    <Sparkles size={14} />
+                    {status === 'STALE' ? '更新剧本' : status === 'FAILED' ? '重试失败阶段' : script ? '重新优化' : '优化剧本'}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
-          {view === 'source' ? sourcePanel : view === 'rendered' ? (
-            parts.length ? <ScreenplayPanel parts={parts} /> : (
+          {view === 'source' ? sourcePanel?.(!editable) : view === 'optimized' ? (
+            script ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                  <span className="mr-auto">{script.scenes.length} 场 · {optimized ? '当前制作稿' : processing ? '更新前的稿件' : '未用于当前制作'}</span>
+                  {production.editionNumber > 1 && (
+                    <Button size="sm" variant="ghost" onClick={() => setHistoryVersion(production.version)}>
+                      <History size={13} />历史稿
+                    </Button>
+                  )}
+                  {editable && current && (
+                    <Button size="sm" variant="outline" disabled={disabled} onClick={() => openDialog(true)}>
+                      <Pencil size={13} />编辑优化稿
+                    </Button>
+                  )}
+                </div>
+                <ScreenplayPanel script={script} />
+              </>
+            ) : (
               <div role="status" className="rounded-xl border border-dashed border-white/10 px-4 py-12 text-center text-xs text-zinc-400">
-                {screenplay.isError ? <button onClick={() => void screenplay.refetch()}>读取失败，点击重试</button>
-                  : screenplay.isFetching || render.isPending ? '正在准备渲染剧本…' : '暂无渲染结果，可点击「AI 渲染剧本」。'}
+                {processing ? '优化完成后将在这里显示剧本。' : '暂无优化稿'}
               </div>
             )
           ) : (
@@ -308,7 +400,7 @@ export default function ScriptChapterWorkspace({
                 <h3 className="flex items-center gap-1.5 border-b border-white/[0.07] pb-2 text-[13px] font-semibold text-zinc-100">
                   <BookOpen size={14} aria-hidden="true" className="text-zinc-400" />
                   <span>章节概要</span>
-                  {parts.length > 0 && <span className="ml-auto text-[11px] font-normal text-zinc-400">来自模型渲染</span>}
+                  {optimized && <span className="ml-auto text-[11px] font-normal text-zinc-400">来自优化剧本</span>}
                 </h3>
                 <div className="grid grid-cols-[clamp(90px,22%,150px)_minmax(0,1fr)] items-start gap-3">
                   <div className="relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#0b0b0d]">
@@ -382,6 +474,17 @@ export default function ScriptChapterWorkspace({
           </div>
         </ChapterAssetCatalog>
       </aside>
+
+      {dialog && <ScreenplayDialog original={dialog.original} edit={dialog.edit} busy={change.isPending}
+        error={change.error ? getErrorMessage(change.error) : ''}
+        onChange={change.mutate} onClose={() => setDialog(null)} />}
+
+      {historyVersion !== null && production && (
+        <ScreenplayHistory api={api} chapterId={chapter.id} state={production} busy={change.isPending}
+          disabled={disabled || !editable || historyVersion !== production.version}
+          onRestore={editionId => change.mutate({ action: 'restore', editionId, expectedVersion: historyVersion })}
+          onClose={() => setHistoryVersion(null)} />
+      )}
 
       {detailAsset && detailGroup && (
         <ScriptAssetDrawer

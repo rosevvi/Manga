@@ -35,11 +35,22 @@ class BuiltInAgentProfileSourceTests {
     }
 
     @Test
-    void shouldRegisterOnlyTheTwoActiveProfiles() {
+    void shouldRegisterFourBuiltInsAndKeepStoryAgentsToolFree() {
         var source = new BuiltInAgentProfileSource(
                 new CreativeAgentProperties(PROMPT_RESOURCE, 1, 12, 32768), new DefaultResourceLoader());
         assertThat(AgentProfileKey.values()).containsExactlyInAnyOrder(AgentProfileKey.MANGA_DIRECTOR,
-                AgentProfileKey.CHAPTER_ASSET_EXTRACTOR);
+                AgentProfileKey.STORY_ANALYST, AgentProfileKey.SCREENWRITER, AgentProfileKey.CHAPTER_ASSET_EXTRACTOR);
+        for (var key : AgentProfileKey.values()) {
+            if (!key.isStoryAgent()) continue;
+            var profile = source.require(key);
+            assertThat(profile.permissionPolicy()).isEqualTo(AgentPermissionPolicy.READ_ONLY);
+            assertThat(profile.allowedCapabilities()).isEmpty();
+            assertThat(profile.maxTurns()).isOne();
+        }
+        assertThat(source.require(AgentProfileKey.STORY_ANALYST).systemPrompt())
+                .contains("previousOverview", "previousEnding", "overview", "summary", "ending");
+        assertThat(source.require(AgentProfileKey.SCREENWRITER).systemPrompt())
+                .contains("FAITHFUL", "CINEMATIC", "FREE", "scenes", "realityMode", "content", "INNER_MONOLOGUE");
         var extractor = source.require(AgentProfileKey.CHAPTER_ASSET_EXTRACTOR);
         assertThat(extractor.allowedCapabilities()).containsExactlyInAnyOrderElementsOf(CapabilityName.chapterAssetCapabilities());
         assertThat(extractor.permissionPolicy()).isEqualTo(AgentPermissionPolicy.AUTOMATION);

@@ -40,6 +40,19 @@ const assistantConversation = { id: 1, conversationId: 'approval-mode-chat', pro
 const chapterFixture = { id: 5, title: '初入', chapterNumber: 1, revision: 2, sourceType: 'MANUAL',
   rawContent: '庭院里的灯火亮了。\n有人推开了院门。', synopsis: '主角回到庭院。' }
 const nextChapterFixture = { id: 6, title: '夜色', chapterNumber: 2, synopsis: '夜幕降临。' }
+const chapterScript = { synopsis: '道人推开院门。', scenes: [{
+  id: 'scene-a', title: '夜归', location: '庭院', time: '深夜', realityMode: 'PHYSICAL',
+  source: '有人推开了院门。', addition: '用落叶衔接脚步。', content: [
+    { id: 'a', type: 'ACTION', text: '风卷起地上的落叶。', origin: 'AI' },
+    { id: 'b', type: 'DIALOGUE', text: '有人吗？', speaker: '道长', emotion: '试探', origin: 'AI' },
+    { id: 'c', type: 'ACTION', text: '有人推开了院门。', origin: 'SOURCE' },
+  ],
+}] }
+const completeStage = { status: 'COMPLETED', model: '文本模型 A', startedAt: at, finishedAt: at }
+const production = {
+  version: 1, editionNumber: 0, sourceRevision: 2, mode: null, ready: false, canEdit: true, edited: false, scriptCurrent: false,
+  analysis: completeStage, writing: { status: 'RUNNING', startedAt: at, model: '编剧模型 B' }, summary: '解析完成。', script: null,
+}
 const chapterAssetsFixture = [
   { id: 11, assetKind: 'CHARACTER', fields: { displayName: '清虚道长', roleLabel: '主角', overview: '守护庭院的修士。' },
     visuals: [{ id: 21, visualKind: 'FRONT', displayName: '正面', prompt: '国风设定图' }] },
@@ -53,6 +66,10 @@ const api = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS')
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
   const url = new URL(req.url, 'http://fixture')
+  if (url.pathname.endsWith('/projects/1/studio/story-overview')) {
+    response(res, { overview: null, coverage: '', completedChapters: 0, totalChapters: 0,
+      revision: 0, editedFields: [], processing: false, editable: true }); return
+  }
   if (url.pathname.endsWith('/projects/1/workspace')) {
     response(res, { project: { id: 1, name: '庭院故事' }, script: { id: 3,
       chapters: [observed.savedChapter || chapterFixture, nextChapterFixture] } }); return
@@ -63,6 +80,8 @@ const api = http.createServer(async (req, res) => {
       for await (const chunk of req) body += chunk
       observed.chapterWrite = JSON.parse(body)
       observed.savedChapter = { ...chapterFixture, ...observed.chapterWrite, revision: 3 }
+      Object.assign(production, { version: production.version + 1, sourceRevision: 3, ready: false, scriptCurrent: false,
+        analysis: { status: 'STALE' }, writing: { status: 'STALE' } })
     }
     response(res, observed.savedChapter || chapterFixture); return
   }
@@ -75,9 +94,36 @@ const api = http.createServer(async (req, res) => {
   if (url.pathname.endsWith('/projects/1/script/chapters/5/assets/extraction')) {
     response(res, { runId: 'asset-extraction', status: 'FAILED' }); return
   }
-  if (url.pathname.endsWith('/projects/1/studio/screenplays/5/render') && req.method === 'POST') {
-    observed.renderCount++
-    response(res, [{ id: 1, title: '庭院', rendered: true, action: '风卷起地上的落叶。', dialogues: [] }]); return
+  if (url.pathname.includes('/projects/1/studio/screenplays/5')) {
+    if (url.pathname.endsWith('/editions')) {
+      response(res, Array.from({ length: production.editionNumber }, (_, i) => {
+        const editionNumber = production.editionNumber - i
+        return { id: editionNumber + 100, editionNumber, current: i === 0, createdAt: at,
+          model: '编剧模型 B', sourceRevision: 2, edited: editionNumber === 2 }
+      })); return
+    }
+    if (url.pathname.endsWith('/editions/101')) { response(res, chapterScript); return }
+    if (url.pathname.endsWith('/editions/102')) { response(res, observed.manualScript); return }
+    if (req.method !== 'GET') {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      observed.lastChange = JSON.parse(body)
+      production.version++
+      if (url.pathname.endsWith('/original')) {
+        Object.assign(production, { mode: 'ORIGINAL', ready: true, writing: { status: 'SKIPPED' } })
+      } else if (url.pathname.endsWith('/editions/101/restore')) {
+        Object.assign(production, { script: chapterScript, mode: 'OPTIMIZED', editionNumber: 3, edited: false })
+      } else if (url.pathname.endsWith('/render')) {
+        observed.renderCount++
+        Object.assign(production, { mode: null, writing: { status: 'PENDING' }, ready: false })
+      } else if (req.method === 'PUT') {
+        const script = structuredClone(observed.lastChange.script)
+        script.scenes[0].content.forEach((line, i) => { if (!line.id) line.id = 'extra-' + i })
+        observed.manualScript = script
+        Object.assign(production, { script, edited: true, editionNumber: 2, ready: true, mode: 'OPTIMIZED', writing: completeStage })
+      }
+    }
+    response(res, production); return
   }
   if (url.pathname.endsWith('/creative-runs') && req.method === 'POST') {
     let body = ''
@@ -251,11 +297,69 @@ try {
   const restartExtraction = chapterOverview.getByRole('button', { name: '重新识别', exact: true })
   await restartExtraction.waitFor()
   assert.equal(observed.renderCount, 0)
-  await page.getByRole('button', { name: 'AI 渲染剧本', exact: true }).click()
+  assert.equal(await restartExtraction.isDisabled(), true)
+  await chapterOverview.getByText('编剧模型 B').waitFor()
+  await chapterOverview.getByText(/已等待 \d+:\d+/).waitFor()
+  production.writing = { status: 'FAILED', error: '模型暂时不可用' }
+  await chapterOverview.getByText('模型暂时不可用').waitFor()
+  await page.getByRole('button', { name: '重试失败阶段' }).click()
+  await chapterOverview.getByText('等待中').waitFor()
+  Object.assign(production, { script: chapterScript, editionNumber: 1, mode: 'OPTIMIZED', writing: completeStage, ready: true, scriptCurrent: true })
   await page.getByText('风卷起地上的落叶。', { exact: true }).waitFor()
   assert.equal(observed.renderCount, 1)
+  assert.equal(observed.lastChange.expectedVersion, 1)
+  const historyButton = chapterOverview.getByRole('button', { name: '历史稿' })
+  assert.equal(await historyButton.count(), 0)
+  await chapterOverview.getByText('v1', { exact: true }).waitFor()
+  assert.equal(await restartExtraction.isEnabled(), true)
+  assert.match(await chapterOverview.innerText(), /风卷起地上的落叶。.*有人吗？.*有人推开了院门。/s)
+  await page.getByText('原文与改编说明').click()
+  await page.getByText('用落叶衔接脚步。').waitFor()
+  await page.screenshot({ path: resolve(output, 'optimized-script.png'), fullPage: true })
+  await page.getByRole('button', { name: '编辑优化稿' }).click()
+  const editor = page.getByRole('dialog', { name: '编辑优化剧本' })
+  await editor.getByRole('textbox', { name: '对白', exact: true }).fill('有人在吗？')
+  await editor.getByRole('button', { name: '添加动作' }).click()
+  await editor.getByRole('textbox', { name: '动作', exact: true }).last().fill('院门吱呀一声。')
+  await page.screenshot({ path: resolve(output, 'edit-script.png'), fullPage: true })
+  await editor.getByRole('button', { name: '保存优化稿' }).click()
+  await chapterOverview.getByText('院门吱呀一声。').waitFor()
+  assert.equal(observed.lastChange.expectedVersion, 2)
+  assert.deepEqual(observed.lastChange.script.scenes[0].content.map(line => line.id), ['a', 'b', 'c', ''])
+  assert.equal(observed.lastChange.script.scenes[0].content[1].text, '有人在吗？')
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+  await page.screenshot({ path: resolve(output, 'optimized-script-mobile.png'), fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await chapterOverview.getByRole('button', { name: '按原文制作' }).click()
+  await page.getByRole('dialog', { name: '按原文制作？' }).getByRole('button', { name: '使用原文' }).click()
+  await page.getByRole('region', { name: '剧本原文' }).waitFor()
+  await chapterOverview.getByRole('button', { name: '使用优化稿' }).click()
+  await chapterOverview.getByText('当前制作稿', { exact: false }).waitFor()
+  await chapterOverview.getByRole('button', { name: '重新优化' }).click()
+  await page.getByRole('textbox', { name: '优化要求' }).fill('只调整第一句对白。')
+  await page.getByRole('button', { name: '开始优化' }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(observed.lastChange.feedback, '只调整第一句对白。')
+  assert.equal(observed.lastChange.expectedVersion, 5)
+  production.writing = { status: 'FAILED', error: '生成中断' }
+  await chapterOverview.getByRole('button', { name: '恢复上次优化稿' }).click()
+  await chapterOverview.getByText('当前制作稿', { exact: false }).waitFor()
+  assert.equal(observed.lastChange.script.scenes[0].content[1].text, '有人在吗？')
+  const historyDialog = page.getByRole('dialog', { name: '历史稿' })
+  await historyButton.click()
+  await historyDialog.getByText('有人吗？').waitFor()
+  await historyDialog.getByRole('button', { name: '恢复此稿' }).click()
+  await chapterOverview.getByText('v3', { exact: true }).waitFor()
+  assert.deepEqual(observed.lastChange, { expectedVersion: 7 })
+  await historyButton.click()
+  await historyDialog.getByText('有人在吗？').waitFor()
+  await historyDialog.getByRole('combobox').selectOption('101')
+  await historyDialog.getByText('有人吗？').waitFor()
+  await historyDialog.getByRole('button', { name: '关闭', exact: true }).last().click()
   await page.getByRole('tab', { name: '概览' }).click()
-  await page.getByText('来自模型渲染').waitFor()
+  await page.getByText('来自优化剧本').waitFor()
+  await page.getByText('道人推开院门。').waitFor()
   await page.getByRole('tab', { name: '原文' }).click()
   const chapterSource = page.getByRole('region', { name: '剧本原文' })
   await chapterSource.getByText('庭院里的灯火亮了。', { exact: false }).waitFor()
@@ -271,6 +375,16 @@ try {
   await chapterSource.getByText('庭院的灯火已经熄灭。', { exact: true }).waitFor()
   assert.equal(await chapterSource.getByRole('textbox').count(), 0)
   assert.equal(observed.chapterWrite.expectedRevision, chapterFixture.revision)
+  assert.equal('scenes' in observed.chapterWrite, false)
+  await chapterOverview.getByRole('button', { name: '更新剧本' }).waitFor()
+  assert.equal(await restartExtraction.isDisabled(), true)
+  await page.getByRole('tab', { name: '优化剧本' }).click()
+  await chapterOverview.getByText('未用于当前制作', { exact: false }).waitFor()
+  assert.equal(await chapterOverview.getByRole('button', { name: '编辑优化稿' }).count(), 0)
+  await historyButton.click()
+  await historyDialog.getByText('对应的原文版本不同，仅可查看。').waitFor()
+  assert.equal(await historyDialog.getByRole('button', { name: '恢复此稿' }).isDisabled(), true)
+  await page.keyboard.press('Escape')
   await page.getByRole('tab', { name: '概览' }).click()
   const stages = page.getByRole('navigation', { name: '项目创作阶段' })
   await stages.getByRole('button', { name: '分镜', exact: true }).click()
@@ -278,6 +392,13 @@ try {
   assert.equal(await chapterOverview.count(), 0)
   await stages.getByRole('button', { name: '剧本', exact: true }).click()
   await chapterOverview.waitFor()
+  Object.assign(production, { canEdit: false, analysis: completeStage, writing: completeStage, ready: true, scriptCurrent: true })
+  await page.reload()
+  await page.getByText('来自优化剧本').waitFor()
+  assert.equal(await restartExtraction.count(), 0)
+  assert.equal(await chapterOverview.getByRole('button', { name: '重新优化' }).count(), 0)
+  await page.getByRole('tab', { name: '原文' }).click()
+  assert.equal(await chapterSource.getByRole('button', { name: '编辑章节' }).isDisabled(), true)
 
   await page.goto(`${origin}/test/fixtures/creative-process.html?view=image-prompt`)
   const model = page.getByRole('combobox', { name: '生图模型' })

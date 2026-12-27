@@ -14,6 +14,8 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 
 interface AdminAgentSandboxTestTabProps {
+  storyAgent: boolean
+  defaultModelOnly: boolean
   projects: AdminProjectOption[]
   models: AiProviderConfig[]
   agentEnabled: boolean
@@ -35,6 +37,8 @@ interface AdminAgentSandboxTestTabProps {
 
 /** Agent 只读沙箱编译预览与实时测试面板。 */
 export default function AdminAgentSandboxTestTab({
+  storyAgent,
+  defaultModelOnly,
   projects,
   models,
   agentEnabled,
@@ -62,10 +66,12 @@ export default function AdminAgentSandboxTestTab({
           <Play className="h-4 w-4 text-zinc-400" />
           {t('adminAgents.test.title')}
         </h3>
-        <p className="text-xs text-zinc-400">{t('adminAgents.test.description')}</p>
+        <p className="text-xs text-zinc-400">
+          {t(storyAgent ? 'adminAgents.test.storyDescription' : 'adminAgents.test.description')}
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+      {!storyAgent && <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label>{t('adminAgents.test.projectLabel')}</Label>
           <WorkspaceSelect
@@ -83,8 +89,8 @@ export default function AdminAgentSandboxTestTab({
           <Label>{t('adminAgents.test.modelLabel')}</Label>
           <WorkspaceSelect
             label={t('adminAgents.test.modelLabel')}
-            value={testModel}
-            disabled={busy}
+            value={defaultModelOnly ? '' : testModel}
+            disabled={busy || defaultModelOnly}
             onChange={(val) => onTestModelChange(String(val))}
             options={[
               { value: '', label: t('adminAgents.test.defaultModel') },
@@ -94,12 +100,12 @@ export default function AdminAgentSandboxTestTab({
             ]}
           />
         </div>
-      </div>
+      </div>}
 
       <div className="space-y-1.5">
-        <Label>{t('adminAgents.test.instructionLabel')}</Label>
+        <Label>{t(storyAgent ? 'adminAgents.test.storyInput' : 'adminAgents.test.instructionLabel')}</Label>
         <Textarea
-          rows={3}
+          rows={storyAgent ? 7 : 3}
           maxLength={12000}
           value={testInstruction}
           disabled={busy}

@@ -18,7 +18,11 @@ import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.state.AgentStateSessionService;
 import com.manga.common.enums.UserRole;
-import com.manga.dto.ScriptSpeech;
+import com.manga.dto.ScriptBlock;
+import com.manga.dto.ScreenplayEdit;
+import com.manga.service.ProjectScriptService;
+import com.manga.service.StoryProduction;
+import com.manga.service.StoryOverviewService;
 import com.manga.entity.CreativeRun;
 import com.manga.repository.AiProviderConfigRepository;
 import com.manga.repository.CreativeRunRepository;
@@ -106,6 +110,12 @@ class MangaApplicationTests {
     private AssetImageHistoryService images;
     @Autowired
     private ScreenplayService screenplay;
+    @Autowired
+    private StoryProduction production;
+    @Autowired
+    private ProjectScriptService scripts;
+    @Autowired
+    private StoryOverviewService stories;
     @Autowired
     private ProjectRevisionService revisions;
 
@@ -408,37 +418,45 @@ class MangaApplicationTests {
         String name = "script-" + UUID.randomUUID();
         jdbcTemplate.update("INSERT INTO manga_project (owner_user_id,name,created_by,updated_by) VALUES (?,?,'test','test')", user, name);
         long project = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name=?", Long.class, name);
-        jdbcTemplate.update("INSERT INTO manga_project_script(project_id,title,created_by,updated_by) VALUES (?,'test','test','test')", project);
-        long script = jdbcTemplate.queryForObject("SELECT id FROM manga_project_script WHERE project_id=?", Long.class, project);
-        jdbcTemplate.update("INSERT INTO manga_project_script_chapter(script_id,title,raw_content,sort_order,created_by,updated_by) VALUES (?,'初遇','他道，你走吧。',1,'test','test')", script);
-        long chapter = jdbcTemplate.queryForObject("SELECT id FROM manga_project_script_chapter WHERE script_id=?", Long.class, script);
+        long chapter = scripts.createTaskChapter(project, "初遇", null, "他道，你走吧。", "MANUAL", 1, user, "test").getId();
         jdbcTemplate.update("""
                 INSERT INTO manga_ai_provider_config (owner_user_id, name, provider_type, model_type, base_url,
                     default_model, api_key_ciphertext, enabled, default_config, created_by, updated_by)
                 VALUES (?, ?, 'DEEPSEEK', 'TEXT', 'https://example.test', 'test-model', ?, TRUE, TRUE, 'test', 'test')
                 """, user, name, secretCipher.encrypt("test-only"));
-        when(modelClient.complete(any(), any(), anyDouble()))
-                .thenReturn(objectMapper.readTree("""
-                        {"synopsis":"甲让乙离开。","scenes":[{"title":"初遇","source":"他道，你走吧。","action":"转身","dialogues":[
-                          {"speaker":"甲","text":"你走吧。"},{"speaker":"乙","text":"可是……"}]}]}
-                        """), objectMapper.readTree("""
-                        {"synopsis":"乙试图挽留。","scenes":[{"title":"初遇","action":"垂下眼睑，缓缓转身。","dialogues":[
-                          {"speaker":"甲","text":"你走吧。"},{"speaker":"乙","text":"等等。"}]}]}
-                        """));
-        String token = tokenService.issue(user, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
-        String path = "/api/v1/projects/" + project + "/studio/screenplays/" + chapter + "/render";
-        mockMvc.perform(post(path).header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].rendered").value(true));
-        var first = screenplay.read(project, chapter, user).getFirst();
-        assertThat(first.dialogues()).extracting(ScriptSpeech::origin).containsExactly("SOURCE", "AI");
-        mockMvc.perform(post(path).header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1));
-        var rendered = screenplay.read(project, chapter, user).getFirst();
-        assertThat(rendered.synopsis()).isEqualTo("乙试图挽留。");
+        var analysis = objectMapper.readTree("""
+                {"overview":{"story":"初遇","world":"架空","plot":"离别","characters":"甲和乙","clues":"去向"},
+                 "summary":"甲请乙离开","ending":"两人相对"}
+                """);
+        var draft = objectMapper.readTree("""
+                {"synopsis":"甲让乙离开。","scenes":[{"title":"初遇","source":"他道，你走吧。","realityMode":"PHYSICAL",
+                "content":[{"type":"DIALOGUE","speaker":"甲","text":"你走吧。"},
+                           {"type":"ACTION","text":"垂下眼睑，缓缓转身。"},
+                           {"type":"DIALOGUE","speaker":"乙","text":"等等。"}]}]}
+                """);
+        when(modelClient.complete(any(), any(), anyDouble())).thenReturn(analysis, draft, objectMapper.createObjectNode());
+        production.process(project);
+        var first = screenplay.read(project, chapter, user);
+        assertThat(first.ready()).as("%s %s", first.analysis(), first.writing()).isTrue();
+        assertThat(first.script().scenes().getFirst().content()).extracting(ScriptBlock::origin)
+                .containsExactly("SOURCE", "AI", "AI");
+        assertThat(stories.read(project, user).overview().story()).isEqualTo("初遇");
         var creation = revisions.creationChapter(project, chapter);
-        assertThat(creation.getRawContent()).contains("垂下眼睑", "乙：等等。");
-        assertThat(creation.getSynopsis()).isEqualTo(rendered.synopsis());
-        assertThat(rendered.dialogues().getLast().text()).isEqualTo("等等。");
+        assertThat(creation.getRawContent()).containsSubsequence("甲：你走吧。", "垂下眼睑", "乙：等等。");
+        assertThat(creation.getSynopsis()).isEqualTo(first.script().synopsis());
+        String token = tokenService.issue(user, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
+        String path = "/api/v1/projects/" + project + "/studio/screenplays/" + chapter;
+        mockMvc.perform(post(path + "/render").header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(objectMapper.writeValueAsBytes(new ScreenplayEdit(first.version(), "加强对手戏", null))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.writing.status").value("PENDING"));
+        production.process(project);
+        var failed = screenplay.read(project, chapter, user);
+        assertThat(failed.script()).isEqualTo(first.script());
+        assertThat(failed.ready()).isFalse();
+        mockMvc.perform(post(path + "/original").header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content("{\"expectedVersion\":" + failed.version() + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.mode").value("ORIGINAL"));
+        assertThat(revisions.creationChapter(project, chapter).getRawContent()).isEqualTo("他道，你走吧。");
         assertThat(revisions.chapter(project, chapter).getRawContent()).isEqualTo("他道，你走吧。");
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE project_id=?", Integer.class, project)).isZero();
     }
@@ -598,14 +616,12 @@ class MangaApplicationTests {
                 .isEqualTo(expected.code());
     }
 
-    /**
-     * 确认 OpenAPI 文档只暴露统一 Creative Run 操作。
-     */
+    /** 剧本解析和编剧单独发布，任务由章节工作流调度。 */
     @Test
-    void publishesOnlyProjectChatAndChapterAssetAgents() {
+    void publishesStoryAgentsAlongsideChatAndChapterAssets() {
         assertThat(jdbcTemplate.queryForList(
                 "SELECT profile_key FROM manga_agent_profile WHERE active_version IS NOT NULL", String.class))
-                .containsExactlyInAnyOrder("manga_director", "chapter_asset_extractor");
+                .containsExactlyInAnyOrder("manga_director", "story_analyst", "screenwriter", "chapter_asset_extractor");
         assertThat(CreativeOperationType.values()).containsExactlyInAnyOrder(
                 CreativeOperationType.ASSISTANT_CHAT,
                 CreativeOperationType.EXTRACT_CHAPTER_ASSETS,

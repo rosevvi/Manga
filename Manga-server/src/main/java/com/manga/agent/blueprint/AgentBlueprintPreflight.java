@@ -38,6 +38,7 @@ public class AgentBlueprintPreflight {
             AgentPermissionPolicy ceiling = switch (blueprint.profileKey()) {
                 case MANGA_DIRECTOR -> AgentPermissionPolicy.PROPOSE_CHANGES;
                 case CHAPTER_ASSET_EXTRACTOR -> AgentPermissionPolicy.AUTOMATION;
+                case STORY_ANALYST, SCREENWRITER -> AgentPermissionPolicy.READ_ONLY;
             };
             boolean matches = ceiling.allows(blueprint.permissionPolicy())
                     && allowed.containsAll(frozenNames)
@@ -60,6 +61,7 @@ public class AgentBlueprintPreflight {
 
     /** 固定角色仅定义安全上限，精确工具清单仍以快照 manifest 为准。 */
     private Set<CapabilityName> allowedCapabilities(AgentBlueprint blueprint) {
+        if (blueprint.profileKey().isStoryAgent()) return Set.of();
         if (Objects.nonNull(blueprint.executionPolicy()) && blueprint.executionPolicy().sandbox()) {
             return CapabilityName.projectReadCapabilities();
         }

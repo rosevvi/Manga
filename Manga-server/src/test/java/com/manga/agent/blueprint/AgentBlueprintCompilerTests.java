@@ -9,7 +9,10 @@ import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 import com.manga.agent.capability.MangaAgentCapability;
 import com.manga.agent.config.CreativeAgentProperties;
 import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.profile.AgentModelPolicy;
+import com.manga.agent.profile.AgentModelSelection;
 import com.manga.agent.profile.AgentProfile;
+import com.manga.agent.profile.AgentProfileDefinition;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.profile.AgentProfileSource;
 import com.manga.agent.model.ModelConfigurationFingerprint;
@@ -17,6 +20,7 @@ import com.manga.agent.model.AgentModelProviderRegistry;
 import com.manga.agent.model.OpenAiCompatibleChatModelProvider;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiProxyType;
+import com.manga.common.enums.ModelWebSearchMode;
 import com.manga.entity.AiProviderConfig;
 import com.manga.repository.AiProviderConfigRepository;
 import org.junit.jupiter.api.Test;
@@ -25,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -85,6 +90,22 @@ class AgentBlueprintCompilerTests {
                 .compile(request).blueprint().fingerprint();
 
         assertThat(first).isNotEqualTo(second);
+    }
+
+    @Test
+    void storyPreviewPreservesTheJsonContractWithoutSearchOrTools() {
+        var config = modelConfig("model-a", API_KEY_CIPHERTEXT);
+        config.setWebSearchMode(ModelWebSearchMode.AUTO);
+        var key = AgentProfileKey.STORY_ANALYST;
+        var profile = new AgentProfileDefinition(1, key, "剧本解析", "提取故事概述", "只输出 JSON",
+                Set.of(), AgentPermissionPolicy.READ_ONLY, 1,
+                new AgentModelPolicy(AgentModelSelection.USER_DEFAULT, Set.of(), Set.of())).profile(key.code(), 1);
+        var request = new AgentBlueprintCompileRequest(USER_ID, key, AgentPermissionPolicy.READ_ONLY, null, Map.of());
+        var result = compiler(config).compileSandbox(profile, request, 3).blueprint();
+        assertThat(result.systemPrompt()).isEqualTo(profile.systemPrompt());
+        assertThat(result.capabilities()).isEmpty();
+        assertThat(result.maxTurns()).isOne();
+        assertThat(result.model().webSearchMode()).isNull();
     }
 
     @Test

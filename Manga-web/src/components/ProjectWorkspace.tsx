@@ -216,7 +216,6 @@ export default function ProjectWorkspace({
         synopsis: chapter.synopsis,
         rawContent: text,
         sourceType: chapter.sourceType,
-        scenes: chapter.scenes || [],
         expectedRevision: chapter.revision,
       })
       queryClient.setQueryData(queryKeys.projects.chapter(projectId, chapter.id), result)
@@ -352,7 +351,7 @@ export default function ProjectWorkspace({
           >
             {([
               ['directory', '章节目录'],
-              ['content', showChapterOverview ? '章节概览' : scriptView === 'rendered' ? '模型渲染' : '原文'],
+              ['content', showChapterOverview ? '章节概览' : scriptView === 'optimized' ? '优化剧本' : '原文'],
               ...(selectedChapter ? [['assets', '章节资产'] as const] : []),
             ] as const).map(([value, label]) => (
               <button
@@ -420,7 +419,7 @@ export default function ProjectWorkspace({
                         </strong>
                       </span>
                       <small className="pl-[18px] text-[10px] text-zinc-500">
-                        {item.sceneCount || 0} 场景 · {item.rawContentLength || 0} 字
+                        {item.sceneCount > 0 && `${item.sceneCount} 场 · `}{item.rawContentLength ?? item.rawContent?.length ?? 0} 字
                       </small>
                     </button>
                   )
@@ -451,7 +450,8 @@ export default function ProjectWorkspace({
                 view={scriptView}
                 onViewChange={switchScriptView}
                 editingSource={editingSource || busy}
-                sourcePanel={
+                onProductionChanged={() => void loadWorkspace(true)}
+                sourcePanel={readOnly =>
                   scriptView === SCRIPT_VIEW.SOURCE ? (
                     <ScriptChapterSource
                       chapter={selectedChapter}
@@ -459,7 +459,7 @@ export default function ProjectWorkspace({
                       title={title}
                       text={text}
                       editing={editingSource}
-                      busy={busy}
+                      busy={busy || readOnly}
                       dirty={dirty}
                       onImport={importFull}
                       onToggleEditing={() => { if (editingSource) void discardSource(); else setEditingSource(true) }}

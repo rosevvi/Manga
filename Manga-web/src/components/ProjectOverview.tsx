@@ -40,6 +40,7 @@ import { countFilledWorldBibleSections, type WorldVisualBibleResponse } from '@/
 import MediaImage from './MediaImage'
 import ImageLightboxDialog from './ImageLightboxDialog'
 import ProjectSettingsDialog from './ProjectSettingsDialog'
+import ProjectStoryOverview from './ProjectStoryOverview'
 import WorldVisualBibleDrawer from './WorldVisualBibleDrawer'
 import StyleBoardDrawer from './StyleBoardDrawer'
 import { CREATIVE_PROJECT_CHANGED, notifyCreativeProjectChanged } from './creativeProjectEvents'
@@ -478,6 +479,18 @@ export default function ProjectOverview({
         </article>
       </section>
 
+      <ProjectStoryOverview
+        key={projectId}
+        token={accessToken}
+        projectId={projectId}
+        chapterCount={pipeline.chapterCount}
+        onOpenScript={(chapterNumber) => {
+          const chapter = chapters.find((item) => item.chapterNumber === chapterNumber)
+          if (chapter && onNavigateChapter) void onNavigateChapter(chapter.id)
+          else void onNavigateStage?.('SCRIPT')
+        }}
+      />
+
       <section aria-label="项目进度" className="space-y-2.5">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <PipelineCard
@@ -486,7 +499,7 @@ export default function ProjectOverview({
             title="剧本"
             metric={`${pipeline.chapterCount} 章`}
             metricSuffix={pipeline.totalWordCount > 0 ? formatWordCount(pipeline.totalWordCount) : '待写入'}
-            detail={pipeline.chapterCount ? '共 ' + pipeline.sceneCount + ' 场景' : '导入或创建剧本章节'}
+            detail={pipeline.chapterCount ? '共 ' + pipeline.sceneCount + ' 场戏' : '导入或创建剧本章节'}
             progress={pipeline.chapterCount ? 100 : 0}
             highlighted={overview.workflowStage === 'SCRIPT'}
             onClick={() => { void onNavigateStage?.('SCRIPT') }}
@@ -685,7 +698,7 @@ export default function ProjectOverview({
                 <UsersRound size={22} className="text-zinc-500" />
                 <p className="text-xs text-zinc-400">
                   {assets.totalCount === 0
-                    ? '导入章节后系统会自动提取角色、场景与道具，也可以进入剧本手动创建。'
+                    ? '在剧本页选择章节后，可识别或手动添加角色、场景与道具。'
                     : `当前分类下暂无${assetKindLabel(assetFilter === 'ALL' ? null : assetFilter)}资产`}
                 </p>
                 {assets.totalCount === 0 && (
@@ -1057,7 +1070,7 @@ function ChapterProgressRow({
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums text-zinc-500">
           <span>{formatWordCount(chapter.wordCount)}</span>
-          <span>{chapter.sceneCount} 场景</span>
+          <span>{chapter.sceneCount} 场戏</span>
           <span className={chapter.assetCount > 0 && chapter.assetReadyCount === chapter.assetCount ? 'text-emerald-400/90' : undefined}>
             资产 {chapter.assetReadyCount}/{chapter.assetCount}
           </span>

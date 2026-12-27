@@ -53,6 +53,7 @@ public class ProjectScriptService {
     private final ObjectMapper objectMapper;
     private final ProjectRevisionService revisionService;
     private final ApplicationEventPublisher events;
+    private final StoryIntake storyIntake;
 
     /** 查询剧本元数据和章节摘要，不返回正文。 */
     public ProjectScriptResponse find(long projectId) {
@@ -129,6 +130,7 @@ public class ProjectScriptService {
         chapter.setLastError(null);
         chapter.setUpdatedBy(SecurityUtils.requireCurrentUsername());
         chapterRepository.update(chapter);
+        storyIntake.invalidateAfter(projectId, chapterId, true);
         replaceScenes(chapter, request.scenes(), SecurityUtils.requireCurrentUsername());
         refreshChapterCount(script);
         workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, SecurityUtils.requireCurrentUsername());
@@ -147,8 +149,10 @@ public class ProjectScriptService {
         revisionService.edit(projectId, userId, null, actor);
         ProjectScriptChapter chapter = revisionService.chapter(projectId, chapterId);
         ProjectScript script = ensureScriptForOwner(projectId, userId, actor);
+        storyIntake.invalidateAfter(projectId, chapterId, false);
         chapterRepository.delete(chapter.getId());
         refreshChapterCount(script);
+        events.publishEvent(new StoryQueued(projectId));
     }
 
     /** 确保项目拥有剧本元数据记录。 */
@@ -212,8 +216,6 @@ public class ProjectScriptService {
 
     /** 替换章节结构并把真实操作者写入场景和对白审计字段。 */
     private void replaceScenes(ProjectScriptChapter chapter, List<ProjectScriptSaveRequest.Scene> scenes, String actor) {
-        // 改编稿已与导演场次和台词逐条关联，由改编编辑器维护它们的稳定 ID。
-        if (sceneMapper.findByChapterId(chapter.getId()).stream().anyMatch(part -> part.getAdaptationJson() != null)) return;
         dialogueMapper.deleteByChapterId(chapter.getId());
         sceneMapper.deleteByChapterId(chapter.getId());
         if (scenes == null) return;
@@ -308,6 +310,8 @@ public class ProjectScriptService {
         workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, actor);
         if (Objects.isNull(proposal.chapterId())) {
             events.publishEvent(new ChapterImported(projectId, chapter.getId(), userId));
+        } else {
+            storyIntake.invalidateAfter(projectId, chapter.getId(), true);
         }
         return chapter.getId();
     }

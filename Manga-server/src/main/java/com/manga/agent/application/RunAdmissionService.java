@@ -234,7 +234,7 @@ public class RunAdmissionService {
         if (Objects.nonNull(projectId) && Objects.nonNull(command.target())) {
             if (binding.targetType() == CreativeResourceType.CHAPTER) {
                 revisions.lock(projectId, command.userId());
-                revisions.chapter(projectId, command.target().resourceId());
+                revisions.creationChapter(projectId, command.target().resourceId());
                 validTarget = true;
             } else if (binding.targetType() == CreativeResourceType.PROJECT) {
                 validTarget = Objects.equals(projectId, command.target().resourceId());
@@ -259,7 +259,7 @@ public class RunAdmissionService {
             if (latest.filter(run -> !run.getStatus().isTerminal()).isPresent()) {
                 throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
             }
-            // 章节与任务一起提交。模型未配置时由执行器记录失败，原文仍可使用。
+            // 手动识别沿用已有异步执行器，任务领取时解析模型配置。
             return null;
         }
         CompiledAgentBlueprint compiled = blueprintCompiler.compile(new AgentBlueprintCompileRequest(

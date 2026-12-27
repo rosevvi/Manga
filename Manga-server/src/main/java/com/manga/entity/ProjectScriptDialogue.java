@@ -29,7 +29,6 @@ public class ProjectScriptDialogue {
     private String text;
     /** 对白类型。 */
     private String dialogueType;
-    private String origin;
     /** 对白排序。 */
     private Integer sortOrder;
     /** 创建时间。 */

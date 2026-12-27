@@ -6,6 +6,7 @@ import {
   AGENT_PERMISSION_LABEL,
   AGENT_ROLE_LABEL,
   capabilityDisplayName,
+  isStoryAgent,
 } from '@/constants/agentProfile'
 import type { AgentCapabilityOption, AgentDefinitionDraft } from '@/types/agentProfile'
 import { toast } from '@/stores/toastStore'
@@ -59,6 +60,7 @@ export default function AdminAgentConfigForm({
   const copyTimerRef = useRef<number | null>(null)
 
   const isAssetExtractor = definition.role === 'chapter_asset_extractor'
+  const storyAgent = isStoryAgent(definition.role)
 
   useEffect(() => () => {
     if (copyTimerRef.current !== null) {
@@ -137,7 +139,7 @@ export default function AdminAgentConfigForm({
               <Label>{t('adminAgents.config.permissionPolicy')}</Label>
               <WorkspaceSelect
                 label={t('adminAgents.config.permissionPolicy')}
-                disabled={busy || !canEdit || isAssetExtractor}
+                disabled={busy || !canEdit || isAssetExtractor || storyAgent}
                 value={definition.permissionPolicy}
                 options={permissionOptions}
                 onChange={(val) => {
@@ -158,7 +160,7 @@ export default function AdminAgentConfigForm({
               <Label>{t('adminAgents.config.maxTurns')}</Label>
               <Input
                 required
-                disabled={busy || !canEdit}
+                disabled={busy || !canEdit || storyAgent}
                 type="number"
                 min={1}
                 max={32}
@@ -185,7 +187,7 @@ export default function AdminAgentConfigForm({
         </section>
 
         {/* 能力白名单 */}
-        <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
+        {!storyAgent && <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h3 className="text-xs font-semibold text-zinc-200">{t('adminAgents.config.capabilitiesTitle')}</h3>
@@ -267,7 +269,7 @@ export default function AdminAgentConfigForm({
               })}
             </div>
           )}
-        </section>
+        </section>}
 
         {/* 系统提示词 */}
         <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
@@ -310,7 +312,7 @@ export default function AdminAgentConfigForm({
                 <Label>{t('adminAgents.config.modelSelection')}</Label>
                 <WorkspaceSelect
                   label={t('adminAgents.config.modelSelection')}
-                  disabled={busy || !canEdit || isAssetExtractor}
+                  disabled={busy || !canEdit || isAssetExtractor || storyAgent}
                   value={definition.model.selection}
                   options={modelSelectionOptions}
                   onChange={(val) => onUpdateField('model', { ...definition.model, selection: String(val) })}

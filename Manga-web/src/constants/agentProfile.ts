@@ -11,9 +11,16 @@ export const AGENT_PROFILE_NAV = 'agent-profiles'
 export const AGENT_AUDIT_PAGE_SIZE = 50
 export const AGENT_ROLE_LABEL: Readonly<Record<string, string>> = Object.freeze({
   manga_director: '创作导演',
+  story_analyst: '剧本解析',
+  screenwriter: '剧本编剧',
   chapter_asset_extractor: '章节资产识别师',
 })
-/** 章节资产识别能力绑定导入任务。 */
+/** 剧本解析和编剧只接收文本，一次返回结构化结果。 */
+export function isStoryAgent(role: string): boolean {
+  return role === 'story_analyst' || role === 'screenwriter'
+}
+
+/** 章节资产识别能力仅供资产识别师使用。 */
 export const IMPORT_ASSET_TOOLS = new Set(['read_chapter_asset_context', 'register_chapter_assets'])
 /** 管理员可配置的模型选择策略。 */
 export const AGENT_MODEL_SELECTION_LABEL: Readonly<Record<string, string>> = Object.freeze({
@@ -22,8 +29,8 @@ export const AGENT_MODEL_SELECTION_LABEL: Readonly<Record<string, string>> = Obj
 })
 /** 内置 Agent 的中文兜底名称，后端返回 displayName 时优先使用后端值。 */
 export const AGENT_PROFILE_FALLBACK_LABEL: Readonly<Record<string, string>> = Object.freeze({
+  ...AGENT_ROLE_LABEL,
   manga_director: '项目管理助手',
-  chapter_asset_extractor: '章节资产识别师',
 })
 /** 业务权限显示名称。 */
 export const AGENT_PERMISSION_LABEL: Readonly<Record<string, string>> = Object.freeze({

@@ -1,118 +1,145 @@
 package com.manga.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.dto.ScriptPart;
-import com.manga.entity.ProjectAsset;
-import com.manga.entity.ProjectScriptChapter;
-import com.manga.entity.ProjectScriptDialogue;
-import com.manga.entity.ProjectScriptScene;
-import com.manga.mapper.ProjectScriptDialogueMapper;
-import com.manga.mapper.ProjectScriptSceneMapper;
-import com.manga.mapper.StudioMapper;
-import com.manga.repository.ProjectAssetRepository;
+import com.manga.dto.ProductionScript;
+import com.manga.dto.ScriptEditionView;
+import com.manga.dto.ScreenplayEdit;
+import com.manga.entity.ScriptEdition;
+import com.manga.mapper.ScriptEditionMapper;
+import com.manga.dto.ScriptProductionView;
+import com.manga.entity.StoryChapter;
+import com.manga.mapper.StoryChapterMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
+import static com.manga.common.enums.StoryStatus.*;
 import static com.manga.common.exception.BusinessException.conflict;
 
 @Service
 @RequiredArgsConstructor
 public class ScreenplayService {
-    private final StudioMapper studio;
-    private final ProjectModelClient client;
-    private final AiProviderConfigService configs;
-    private final TransactionTemplate transaction;
-    private final ScreenplayReader reader;
-    private final ProjectScriptSceneMapper scenes;
-    private final ProjectScriptDialogueMapper dialogues;
-    private final ProjectRevisionService revisions;
-    private final ProjectAssetRepository assets;
     private final ProjectService projects;
-    private final ChangeSetCodec codec;
+    private final StoryWorkspace workspace;
+    private final StoryChapterMapper chapters;
+    private final ScriptEditionMapper editions;
+    private final ScriptEditor editor;
+    private final ApplicationEventPublisher events;
 
-    public List<ScriptPart> read(long projectId, long chapterId, long userId) {
+    @Transactional(readOnly = true)
+    public ScriptProductionView read(long projectId, long chapterId, long userId) {
+        var project = projects.requireAccessibleProject(projectId, userId);
+        var work = workspace.require(chapterId);
+        if (work.getProjectId() != projectId) throw conflict("章节不属于当前项目");
+        var analysis = workspace.analysis(work);
+        var edition = workspace.edition(work);
+        var analysisStatus = work.getAnalysisStatus();
+        var writingStatus = work.getWritingStatus();
+        if (analysisStatus == PENDING && blocked(projectId, chapterId)) analysisStatus = BLOCKED;
+        if (writingStatus == PENDING && (analysisStatus == FAILED || analysisStatus == BLOCKED)) writingStatus = BLOCKED;
+        return new ScriptProductionView(work.getVersion(), edition == null ? 0 : edition.getEditionNumber(),
+                work.getSourceRevision(), work.getProductionMode(),
+                workspace.stage(analysisStatus, work.getAnalysisLog()), workspace.stage(writingStatus, work.getWritingLog()),
+                analysis == null ? "" : analysis.summary(), workspace.script(edition),
+                edition != null && edition.getEdited(), workspace.ready(work), project.getOwnerUserId() == userId,
+                analysisStatus == COMPLETED && workspace.current(work, edition));
+    }
+
+    @Transactional
+    public ScriptProductionView render(long projectId, long chapterId, long userId, ScreenplayEdit edit) {
+        var work = editable(projectId, chapterId, userId, edit);
+        if (work.getAnalysisStatus() != COMPLETED) {
+            if (blocked(projectId, chapterId)) throw conflict("请先处理前面章节中断的项目解析");
+            work.setAnalysisStatus(PENDING);
+            work.setAnalysisLog(null);
+        }
+        if (edit.feedback() != null || work.getWritingStatus() != FAILED) work.setFeedback(edit.feedback());
+        work.setWritingStatus(PENDING);
+        work.setWritingLog(null);
+        work.setProductionMode(null);
+        workspace.advance(work);
+        events.publishEvent(new StoryQueued(projectId));
+        return read(projectId, chapterId, userId);
+    }
+
+    @Transactional
+    public ScriptProductionView original(long projectId, long chapterId, long userId, ScreenplayEdit edit) {
+        var work = editable(projectId, chapterId, userId, edit);
+        work.setProductionMode("ORIGINAL");
+        work.setWritingStatus(SKIPPED);
+        work.setWritingLog(null);
+        work.setFeedback(null);
+        workspace.advance(work);
+        return read(projectId, chapterId, userId);
+    }
+
+    @Transactional
+    public ScriptProductionView save(long projectId, long chapterId, long userId, ScreenplayEdit edit) {
+        var work = editable(projectId, chapterId, userId, edit);
+        var edition = workspace.edition(work);
+        if (work.getAnalysisStatus() != COMPLETED || !workspace.current(work, edition)) throw conflict("原文已变更，请先更新剧本");
+        var previous = workspace.script(edition);
+        var current = editor.normalize(edit.script(), previous, edition.getRawContent(), true, false);
+        work.setWritingLog(null);
+        work.setFeedback(null);
+        if (Objects.equals(current, previous)) {
+            work.setProductionMode("OPTIMIZED");
+            work.setWritingStatus(COMPLETED);
+            workspace.advance(work);
+        } else {
+            workspace.publish(work, current, edition.getRawContent(), null);
+        }
+        return read(projectId, chapterId, userId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ScriptEditionView> history(long projectId, long chapterId, long userId) {
         projects.requireAccessibleProject(projectId, userId);
-        revisions.chapter(projectId, chapterId);
-        return reader.parts(chapterId);
+        var work = workspace.require(chapterId);
+        if (work.getProjectId() != projectId) throw conflict("章节不属于当前项目");
+        return editions.history(chapterId).stream().map(item -> new ScriptEditionView(item.getId(),
+                item.getEditionNumber(), item.getSourceRevision(), item.getEdited(), item.getCreatedAt(),
+                item.getModel(), item.getId().equals(work.getEditionId()))).toList();
     }
 
-    private String direction(JsonNode prefs) {
-        var style = switch (prefs.path("mode").asText()) {
-            case "FAITHFUL" -> "忠实原著。只允许补充视觉表达和微动作，不增加台词或情节。";
-            case "FREE" -> "自由改编。可调整顺序、扩写支线，保留核心事实和角色关系。";
-            default -> "影视化改编。可增加辅助对话、内心独白、合理过渡、动作、表情和环境互动，无需刻意增加台词。";
-        };
-        return style + prefs.path("instruction").asText("");
+    public ProductionScript preview(long projectId, long chapterId, long userId, long editionId) {
+        projects.requireAccessibleProject(projectId, userId);
+        if (workspace.require(chapterId).getProjectId() != projectId) throw conflict("章节不属于当前项目");
+        return workspace.script(edition(chapterId, editionId));
     }
 
-    public List<ScriptPart> render(long projectId, long chapterId, long userId, String actor) {
+    @Transactional
+    public ScriptProductionView restore(long projectId, long chapterId, long userId, long editionId, ScreenplayEdit edit) {
+        var work = editable(projectId, chapterId, userId, edit);
+        var version = edition(chapterId, editionId);
+        if (work.getAnalysisStatus() != COMPLETED || !workspace.current(work, version))
+            throw conflict("原文已变更，旧稿仅可查看");
+        work.setWritingLog(null);
+        workspace.publish(work, workspace.script(version), version.getRawContent(), null, editionId);
+        return read(projectId, chapterId, userId);
+    }
+
+    private ScriptEdition edition(long chapterId, long editionId) {
+        var version = editions.selectById(editionId);
+        if (version == null || version.getChapterId() != chapterId) throw conflict("此版本不属于当前章节");
+        return version;
+    }
+
+    private StoryChapter editable(long projectId, long chapterId, long userId, ScreenplayEdit edit) {
         projects.requireOwnedProject(projectId, userId);
-        var chapter = revisions.chapter(projectId, chapterId);
-        var catalog = assets.findProject(projectId);
-        var config = configs.resolveDefault(userId).orElseThrow(() -> conflict("请先配置默认文本模型"));
-        var prefs = codec.tree(Objects.requireNonNullElse(studio.draft(projectId, "adaptation"), "{}"));
-        String system = """
-                将原文章节改编成动画剧本，按叙事时空和行动目的划场。保留人物身份、关系、关键因果和悬念。
-                逐场提供原文短引 source、动作表情 action、补充说明 addition，标明新增的内容和作用。
-                只有实际要说出的文字才放入 dialogues。dialogueType 可为 DIALOGUE、INNER_MONOLOGUE、VOICEOVER。
-                保留角色与道具的形态区别，不把同一主体的不同形态改写成简单持物关系。
-                用简洁中文概括渲染后的全章事件与转折，写入 synopsis。
-                返回单个 JSON 对象 {"synopsis":"章节摘要",
-                "scenes":[{"title":"标题","source":"原文片段","action":"动作表演与情绪转折","addition":"补充说明",
-                "dialogues":[{"speaker":"说话人","text":"台词","dialogueType":"DIALOGUE"}]}]}。
-                """;
-        var names = catalog.stream().map(ProjectAsset::getDisplayName).toList();
-        var messages = List.of(Map.of("role", "system", "content", system),
-                Map.of("role", "user", "content", direction(prefs) + "\n可用资产 " + names
-                        + "\n章节原文\n" + chapter.getRawContent()));
-        var result = client.complete(config, messages, 0.3);
-        transaction.executeWithoutResult(status -> persist(projectId, chapter, result, actor,
-                "FAITHFUL".equals(prefs.path("mode").asText())));
-        return reader.parts(chapterId);
+        var work = workspace.require(chapterId);
+        if (work.getProjectId() != projectId || work.getVersion() != edit.expectedVersion())
+            throw conflict("剧本已更新，请刷新后重试");
+        if (work.getAnalysisStatus() == RUNNING || work.getWritingStatus() == RUNNING)
+            throw conflict("请等待当前处理完成");
+        return work;
     }
 
-    private void persist(long projectId, ProjectScriptChapter chapter,
-                         JsonNode result, String actor, boolean faithful) {
-        if (!Objects.equals(chapter.getRawContent(), revisions.chapter(projectId, chapter.getId()).getRawContent())) {
-            throw conflict("原文已变更，请重新改编");
-        }
-        var parts = result.path("scenes");
-        if (!parts.isArray() || parts.isEmpty()) throw conflict("渲染剧本缺少有效场次，请重新执行");
-        dialogues.deleteByChapterId(chapter.getId());
-        scenes.deleteByChapterId(chapter.getId());
-        int order = 0;
-        for (var part : parts) {
-            String action = part.path("action").asText("").strip();
-            if (action.isBlank()) throw conflict("渲染剧本中缺少场景表演，请重新执行");
-            var scene = ProjectScriptScene.builder()
-                    .chapterId(chapter.getId()).createdBy(actor).build();
-            scene.setSceneNumber(++order);
-            scene.setSortOrder(order);
-            scene.setSummary(part.path("title").asText("场次 " + order));
-            scene.setContent(action);
-            scene.setAdaptationJson(codec.write(Map.of("source", part.path("source").asText(""),
-                    "addition", part.path("addition").asText(""),
-                    "synopsis", order == 1 ? result.path("synopsis").asText("") : "")));
-            scene.setUpdatedBy(actor);
-            scenes.insert(scene);
-            int index = 0;
-            for (var item : part.path("dialogues")) {
-                String text = item.path("text").asText("").strip();
-                if (text.isEmpty()) continue;
-                boolean original = chapter.getRawContent().contains(text);
-                if (!original && faithful) continue;
-                dialogues.insert(ProjectScriptDialogue.builder()
-                        .sceneId(scene.getId()).speaker(item.path("speaker").asText("旁白"))
-                        .text(text).origin(original ? "SOURCE" : "AI").sortOrder(++index)
-                        .dialogueType(item.path("dialogueType").asText("DIALOGUE"))
-                        .createdBy(actor).updatedBy(actor).build());
-            }
-        }
+    private boolean blocked(long projectId, long chapterId) {
+        return chapters.progress(projectId).stream().takeWhile(row -> row.getChapterId() != chapterId)
+                .anyMatch(row -> row.getAnalysisStatus() == STALE || row.getAnalysisStatus() == FAILED);
     }
 }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StoryOverviewMapper">
+    <insert id="touch">
+        INSERT INTO manga_story_overview(project_id, revision) VALUES (#{projectId}, 1)
+        ON DUPLICATE KEY UPDATE revision = revision + 1
+    </insert>
+
+    <update id="edit">
+        UPDATE manga_story_overview
+        SET overrides_json = #{overridesJson}, through_chapter_id = #{throughChapterId}, revision = revision + 1
+        WHERE project_id = #{projectId} AND revision = #{revision}
+    </update>
+</mapper>

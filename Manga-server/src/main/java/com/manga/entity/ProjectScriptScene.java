@@ -33,7 +33,6 @@ public class ProjectScriptScene {
     private String summary;
     /** 场景画面内容。 */
     private String content;
-    private String adaptationJson;
     /** 场景排序。 */
     private Integer sortOrder;
     /** 创建时间。 */

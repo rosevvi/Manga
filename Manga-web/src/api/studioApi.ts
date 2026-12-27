@@ -34,17 +34,6 @@ export interface StyleReview {
   suggestion?: string
 }
 
-export interface ScriptPart {
-  id: number
-  title: string
-  source: string
-  action: string
-  addition: string
-  rendered: boolean
-  synopsis: string
-  dialogues: Array<{ id?: number; speaker: string; text: string; origin: string; dialogueType: string }>
-}
-
 export interface ImageReference {
   visualId?: number | null
   artifactId?: number | null
@@ -91,8 +80,6 @@ export function studioApi(token: string, project: number | string) {
     style: () => authorizedRequest<{
       name: string; style: string; medium: string; color: string; url: string; preview: string
     }>(token, base + '/style'),
-    screenplay: (chapter: number) => authorizedRequest<ScriptPart[]>(token, base + '/screenplays/' + chapter),
-    render: (chapter: number) => authorizedRequest<ScriptPart[]>(token, base + '/screenplays/' + chapter + '/render', { method: 'POST' }),
     read: <T,>(key: string) => authorizedRequest<T>(token, `${base}/drafts/${key}`),
     save: <T,>(key: string, value: T) => authorizedRequest<T>(token, `${base}/drafts/${key}`, {
       method: 'PUT', body: JSON.stringify(value),

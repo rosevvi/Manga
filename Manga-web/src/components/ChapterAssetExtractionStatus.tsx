@@ -18,6 +18,7 @@ interface ChapterAssetExtractionStatusProps {
   accessToken: string
   projectId: number | string
   chapterId: number | string
+  disabled?: boolean
   onComplete: () => void | Promise<void>
 }
 
@@ -26,6 +27,7 @@ export default function ChapterAssetExtractionStatus({
   accessToken,
   projectId,
   chapterId,
+  disabled,
   onComplete,
 }: ChapterAssetExtractionStatusProps) {
   const initialCached = queryClient.getQueryData<any>(queryKeys.projects.chapterExtraction(projectId, chapterId))
@@ -127,7 +129,8 @@ export default function ChapterAssetExtractionStatus({
   const running = starting || Boolean(attempt && !CREATIVE_TERMINAL_STATUSES.has(attempt.status))
   return (
     <>
-      <Button variant="secondary" size="sm" disabled={loading || running} aria-busy={running}
+      <Button variant="secondary" size="sm" disabled={disabled || loading || running} aria-busy={running}
+        title={disabled ? '请先完成剧本优化或选择按原文制作' : undefined}
         onClick={() => { void start() }}>
         {running ? <LoaderCircle size={14} className="animate-spin" /> :
           attempt ? <RotateCcw size={14} /> : <ScanText size={14} />}

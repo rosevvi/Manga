@@ -23,7 +23,7 @@ public class ProjectAssetController {
     private final ProjectAssetService assets;
     private final ChapterAssetExtraction extraction;
 
-    /** 查看导入识别进度与错误，旧章节可以没有任务。 */
+    /** 查看最近一次手动识别的进度和错误。 */
     @GetMapping("/script/chapters/{chapterId}/assets/extraction")
     public ApiResponse<ChapterAssetExtraction.Attempt> extraction(@PathVariable long projectId, @PathVariable long chapterId) {
         return ApiResponse.success(extraction.latest(projectId, chapterId, userId()));

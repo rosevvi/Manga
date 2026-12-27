@@ -38,6 +38,7 @@ import {
   agentDisplayName,
   capabilityDisplayName,
   emptyAgentDefinition,
+  isStoryAgent,
 } from '@/constants/agentProfile'
 import { APPROVAL_POLL_MS } from '@/constants/changeSet'
 import { compareAgentDefinitions } from '@/components/agentProfileComparison'
@@ -105,7 +106,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   const [comment, setComment] = useState('')
   const [testProject, setTestProject] = useState('')
   const [testModel, setTestModel] = useState('')
-  const [testInstruction, setTestInstruction] = useState(() => t('adminAgents.test.defaultInstruction'))
+  const [testInput, setTestInstruction] = useState<string | null>(null)
   const [preview, setPreview] = useState<AgentVersionPreview | null>(null)
   const [testRun, setTestRun] = useState<AgentTestRun | null>(null)
   const [testMessages, setTestMessages] = useState<AgentConversationMessage[]>([])
@@ -118,6 +119,9 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
 
   const canEdit = version?.status === AGENT_VERSION_STATUS.DRAFT
   const isAssetExtractor = definition.role === 'chapter_asset_extractor'
+  const storyAgent = isStoryAgent(definition.role)
+  const testInstruction = testInput ?? (storyAgent ? '' : t('adminAgents.test.defaultInstruction'))
+  const defaultModelOnly = definition.model.selection === 'USER_DEFAULT'
   const detailProfileId = detail?.profile.profileId ?? null
   const testConversationId = testRun?.conversationId ?? null
 
@@ -166,6 +170,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
     setComparison(null)
     setCompareNumber('')
     setTestRun(null)
+    setTestInstruction(null)
     setTestMessages([])
     setTestActive(false)
     setComment('')
@@ -363,8 +368,8 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
       }
       const payload = {
         requestId: crypto.randomUUID(),
-        projectId: testProject ? Number(testProject) : null,
-        modelConfigId: testModel ? Number(testModel) : null,
+        projectId: !storyAgent && testProject ? Number(testProject) : null,
+        modelConfigId: !defaultModelOnly && testModel ? Number(testModel) : null,
         instruction: testInstruction,
         definitionFingerprint: version.fingerprint,
       }
@@ -699,6 +704,8 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
             {/* 子页签 3：沙箱测试 */}
             {detail && version && agentSubTab === 'test' && (
               <AdminAgentSandboxTestTab
+                storyAgent={storyAgent}
+                defaultModelOnly={defaultModelOnly}
                 projects={projects}
                 models={models}
                 agentEnabled={detail.profile.enabled}
@@ -712,7 +719,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
                 testActive={testActive}
                 onTestProjectChange={(value) => { setTestProject(value); setPreview(null) }}
                 onTestModelChange={(value) => { setTestModel(value); setPreview(null) }}
-                onTestInstructionChange={setTestInstruction}
+                onTestInstructionChange={(value) => { setTestInstruction(value); setPreview(null) }}
                 onPreview={() => { void runTest(false) }}
                 onStartTest={() => { void runTest(true) }}
                 onStopTest={() => {

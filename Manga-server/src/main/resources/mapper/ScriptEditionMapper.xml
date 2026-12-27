@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.ScriptEditionMapper">
+    <select id="history" resultType="com.manga.entity.ScriptEdition">
+        SELECT id, edition_number, source_revision, edited, model, created_at
+        FROM manga_script_edition
+        WHERE chapter_id = #{chapterId}
+        ORDER BY edition_number DESC
+    </select>
+</mapper>

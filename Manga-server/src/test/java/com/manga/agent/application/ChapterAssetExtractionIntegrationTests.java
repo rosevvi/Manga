@@ -25,6 +25,13 @@ import com.manga.common.security.AuthenticatedUser;
 import com.manga.entity.AiProviderConfig;
 import com.manga.repository.AiProviderConfigRepository;
 import com.manga.service.ProjectAssetService;
+import com.manga.service.ScreenplayService;
+import com.manga.dto.ScreenplayEdit;
+import com.manga.agent.domain.CreativeResourceReference;
+import com.manga.agent.domain.CreativeResourceType;
+import com.manga.common.enums.StoryStatus;
+import com.manga.service.ProjectModelClient;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import com.manga.service.ProjectScriptService;
 import com.manga.service.ScriptTaskService;
 import com.manga.common.enums.TaskStatus;
@@ -63,6 +70,8 @@ class ChapterAssetExtractionIntegrationTests {
     @Autowired ScriptTaskService imports;
     @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS) StringRedisTemplate progressCache;
     @Autowired ProjectAssetService assets;
+    @Autowired ScreenplayService screenplay;
+    @MockitoBean ProjectModelClient stories;
     @Autowired ChapterAssetExtraction extraction;
     @Autowired CapabilityRegistry tools;
     @Autowired AgentBlueprintPreflight preflight;
@@ -97,8 +106,10 @@ class ChapterAssetExtractionIntegrationTests {
             return Flux.empty();
         }));
         long first = single(project);
+        identify(project, first);
         waitFor(project, first, CreativeRunStatus.COMPLETED);
         long second = scripts.createTaskChapter(project, "再访", "手写摘要", "阿宁重回渡口，铜铃还在。", "TXT", 2, USER, ACTOR).getId();
+        identify(project, second);
         waitFor(project, second, CreativeRunStatus.COMPLETED);
         var firstAssets = assets.chapter(project, first, USER);
         var secondAssets = assets.chapter(project, second, USER);
@@ -114,8 +125,10 @@ class ChapterAssetExtractionIntegrationTests {
     void missingModelPreservesImportedChapterAndExposesFailure() {
         long project = project();
         long chapter = single(project);
-        String error = waitFor(project, chapter, CreativeRunStatus.FAILED).errorMessage();
-        assertThat(error).contains("模型");
+        var failed = await().atMost(Duration.ofSeconds(15)).until(() -> screenplay.read(project, chapter, USER),
+                state -> state.analysis().status() == StoryStatus.FAILED);
+        assertThat(failed.analysis().error()).contains("模型");
+        assertThat(extraction.latest(project, chapter, USER)).isNull();
         assertThat(scripts.findChapterForUser(project, chapter, USER).rawContent()).contains("铜铃");
     }
 
@@ -123,7 +136,9 @@ class ChapterAssetExtractionIntegrationTests {
     void directorCanRequestAndApproveAnOwnedChaptersAssetExtraction() {
         long project = project();
         long chapter = single(project);
-        var previous = waitFor(project, chapter, CreativeRunStatus.FAILED);
+        var failed = await().atMost(Duration.ofSeconds(15)).until(() -> screenplay.read(project, chapter, USER),
+                state -> state.analysis().status() == StoryStatus.FAILED);
+        screenplay.original(project, chapter, USER, new ScreenplayEdit(failed.version(), null, null));
         configureModel();
         var resumed = new AtomicReference<String>();
         when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
@@ -151,7 +166,7 @@ class ChapterAssetExtractionIntegrationTests {
                 rows -> !rows.isEmpty()).getFirst();
         assertThat(proposal.kind()).isEqualTo(ChangeSetKind.PROJECT_TASK);
         assertThat(proposal.status()).isEqualTo(ChangeSetStatus.PENDING);
-        assertThat(extraction.latest(project, chapter, USER).runId()).isEqualTo(previous.runId());
+        assertThat(extraction.latest(project, chapter, USER)).isNull();
 
         var approval = approvals.decide(proposal.changeSetId(), USER, ApprovalDecision.APPROVE, null);
         assertThat(approval.status()).isEqualTo(ApprovalStatus.APPROVED);
@@ -165,7 +180,7 @@ class ChapterAssetExtractionIntegrationTests {
     }
 
     @Test
-    void applyingAnApprovedNewChapterAutomaticallyStartsExtraction() {
+    void applyingAnApprovedNewChapterStartsScriptProductionBeforeManualExtraction() {
         configureModel();
         when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
             saveBell(call.getArgument(1));
@@ -174,12 +189,13 @@ class ChapterAssetExtractionIntegrationTests {
         long project = project();
         long chapter = scripts.applyApproved(project, USER, ACTOR,
                 new ScriptChangeSet(null, "初遇", null, "阿宁在渡口拾起铜铃。", List.of()));
+        identify(project, chapter);
         waitFor(project, chapter, CreativeRunStatus.COMPLETED);
         assertThat(assets.chapter(project, chapter, USER)).hasSize(1);
     }
 
     @Test
-    void uploadedFileDispatchesOneExtractionPerChapterIncludingEmptyResults() {
+    void uploadedFileProducesEachChapterAndAllowsManualExtractionWithEmptyResults() {
         configureModel();
         when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
             AgentRuntimeContext context = call.getArgument(1);
@@ -197,7 +213,10 @@ class ChapterAssetExtractionIntegrationTests {
         assertThat(imported.totalUnits()).isEqualTo(2);
         var chapters = scripts.findForUser(project, USER).chapters();
         assertThat(chapters).extracting(chapter -> chapter.title()).containsExactly("第1章 开篇", "第2章 夜幕");
-        for (var chapter : chapters) waitFor(project, chapter.id(), CreativeRunStatus.COMPLETED);
+        for (var chapter : chapters) {
+            identify(project, chapter.id());
+            waitFor(project, chapter.id(), CreativeRunStatus.COMPLETED);
+        }
         assertThat(assets.catalog(project, USER)).isEmpty();
     }
 
@@ -207,6 +226,7 @@ class ChapterAssetExtractionIntegrationTests {
         when(model.invokeUntil(any(), any(), any(), any())).thenReturn(Flux.empty());
         long project = project();
         long chapter = single(project);
+        identify(project, chapter);
         assertThat(waitFor(project, chapter, CreativeRunStatus.FAILED).errorMessage()).contains("未提交");
         assertThat(assets.catalog(project, USER)).isEmpty();
     }
@@ -216,7 +236,7 @@ class ChapterAssetExtractionIntegrationTests {
         configureModel();
         when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
             AgentRuntimeContext context = call.getArgument(1);
-            ObjectNode input = json.createObjectNode().put("revision", 1).put("synopsis", "待验证摘要");
+            ObjectNode input = json.createObjectNode().put("revision", extraction.read(context, 0).revision()).put("synopsis", "待验证摘要");
             var found = input.putArray("assets");
             found.addObject().put("assetKind", "CHARACTER").putObject("fields").put("displayName", "阿宁");
             found.addObject().put("assetKind", "PROP").put("existingAssetId", Long.MAX_VALUE)
@@ -226,12 +246,31 @@ class ChapterAssetExtractionIntegrationTests {
         }));
         long project = project();
         long chapter = single(project);
+        identify(project, chapter);
         waitFor(project, chapter, CreativeRunStatus.FAILED);
         assertThat(assets.catalog(project, USER)).isEmpty();
         assertThat(scripts.findChapterForUser(project, chapter, USER).synopsis()).isNull();
     }
 
+    private void identify(long project, long chapter) {
+        var state = await().atMost(Duration.ofSeconds(15)).until(() -> screenplay.read(project, chapter, USER),
+                view -> view.ready() || view.analysis().status() == StoryStatus.FAILED || view.writing().status() == StoryStatus.FAILED);
+        assertThat(state.ready()).as("%s %s", state.analysis(), state.writing()).isTrue();
+        assertThat(extraction.latest(project, chapter, USER)).isNull();
+        admission.admit(StartCreativeRunCommand.manual(USER, "manual-" + chapter, project,
+                CreativeOperationType.EXTRACT_CHAPTER_ASSETS, new CreativeResourceReference(CreativeResourceType.CHAPTER, chapter),
+                AgentPermissionPolicy.AUTOMATION, "识别本章资产"));
+    }
+
     private void configureModel() {
+        when(stories.complete(any(), any(), anyDouble())).thenAnswer(call -> json.readTree(
+                call.getArgument(2, Double.class) < 0.2 ? """
+                {"overview":{"story":"渡口","world":"古代","plot":"拾铃","characters":"阿宁","clues":"铃"},
+                 "summary":"渡口拾铃","ending":"离去"}
+                """ : """
+                {"synopsis":"章节梗概","scenes":[{"title":"渡口","realityMode":"PHYSICAL",
+                "content":[{"type":"ACTION","text":"阿宁在渡口拾起铜铃。"}]}]}
+                """));
         when(configs.findDefaultOwnedBy(USER)).thenReturn(Optional.of(AiProviderConfig.builder()
                 .id(1L).enabled(true).providerType(AiProviderType.OPENAI_COMPATIBLE)
                 .baseUrl("https://example.invalid/v1").defaultModel("test-model").build()));

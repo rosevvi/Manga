@@ -68,7 +68,7 @@ export function resolveNextBestAction(overview: ProjectOverviewSnapshot): Overvi
     return {
       tone: 'default',
       title: '先建立你的故事剧本',
-      description: '导入 TXT / Markdown 剧本或手动写下第一章，系统会自动拆解角色、场景与道具。',
+      description: '导入 TXT / Markdown 或写下第一章，系统会自动解析故事并优化剧本。',
       primaryLabel: '新增第一章',
       primaryAction: 'new-chapter',
       secondaryLabel: '导入剧本',
@@ -94,7 +94,7 @@ export function resolveNextBestAction(overview: ProjectOverviewSnapshot): Overvi
   return {
     tone: 'default',
     title: '剧本已导入',
-    description: '可在章节中查看原文、渲染剧本和编辑视觉资产。',
+    description: '进入章节查看原文与优化剧本，按需识别和编辑视觉资产。',
     primaryLabel: firstChapter ? '进入《' + firstChapter.title + '》' : '进入剧本',
     primaryAction: 'open-first-chapter',
     targetChapterId: firstChapter?.id,

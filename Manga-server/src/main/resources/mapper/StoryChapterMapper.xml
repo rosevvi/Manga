@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StoryChapterMapper">
+    <select id="progress" resultType="com.manga.entity.StoryChapter">
+        SELECT w.chapter_id, w.version, w.analysis_status, w.writing_status, w.production_mode
+        FROM manga_story_chapter w
+        JOIN manga_project_script_chapter c ON c.id = w.chapter_id
+        WHERE w.project_id = #{projectId}
+        ORDER BY c.sort_order, c.id
+    </select>
+
+    <select id="pendingProjects" resultType="long">
+        SELECT DISTINCT project_id FROM manga_story_chapter
+        WHERE analysis_status = 'PENDING' OR (analysis_status = 'COMPLETED' AND writing_status = 'PENDING')
+    </select>
+
+    <update id="advance">
+        UPDATE manga_story_chapter
+        SET version = version + 1, source_revision = #{sourceRevision},
+            analysis_status = #{analysisStatus}, writing_status = #{writingStatus},
+            analysis_log = #{analysisLog}, writing_log = #{writingLog}, analysis_json = #{analysisJson},
+            scene_count = #{sceneCount}, current_synopsis = #{currentSynopsis},
+            feedback = #{feedback}, edition_id = #{editionId}, production_mode = #{productionMode}
+        WHERE chapter_id = #{chapterId} AND version = #{version}
+    </update>
+
+    <update id="interruptRunning">
+        UPDATE manga_story_chapter
+        SET analysis_status = CASE WHEN analysis_status = 'RUNNING' THEN 'FAILED' ELSE analysis_status END,
+            writing_status = CASE WHEN writing_status = 'RUNNING' THEN 'FAILED' ELSE writing_status END,
+            version = version + 1
+        WHERE analysis_status = 'RUNNING' OR writing_status = 'RUNNING'
+    </update>
+</mapper>

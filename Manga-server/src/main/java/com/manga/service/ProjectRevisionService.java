@@ -38,7 +38,7 @@ public class ProjectRevisionService {
                 .orElseThrow(() -> new BusinessException(ChangeSetResponseCode.NOT_FOUND, HttpStatus.NOT_FOUND));
     }
 
-    /** 资产识别和提示词优先使用渲染剧本，原文编辑与重新渲染仍读取 chapter。 */
+    /** 下游读取选定的制作版本，原文编辑和编剧读取 chapter。 */
     @Transactional(readOnly = true)
     public ProjectScriptChapter creationChapter(long projectId, long chapterId) {
         return screenplay.forCreation(chapter(projectId, chapterId));

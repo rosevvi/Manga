@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 从受版本控制的资源构建平台内置 Agent Profile。
@@ -36,8 +37,16 @@ public class BuiltInAgentProfileSource implements AgentProfileSource {
                 properties.directorMaxTurns()
         );
         register(indexed, director);
+        register(indexed, new AgentProfile(AgentProfileKey.STORY_ANALYST, 1, "剧本解析",
+                "按章节梳理故事进展、人物关系和悬念，更新项目概述与本章结尾状态。",
+                readPrompt(resourceLoader, "classpath:agent/profiles/story-analyst.md"),
+                Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
+        register(indexed, new AgentProfile(AgentProfileKey.SCREENWRITER, 1, "剧本编剧",
+                "依据当章原文、项目概述和改编要求，将剧情组织成连贯的场次、动作与对白。",
+                readPrompt(resourceLoader, "classpath:agent/profiles/screenwriter.md"),
+                Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
         register(indexed, new AgentProfile(AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, 1, "章节资产识别师",
-                "识别导入章节中的角色、场景和道具，并将其加入项目和章节。",
+                "识别本章制作稿中的角色、场景和道具，并将其加入项目和章节。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/chapter-asset-extractor.md"),
                 CapabilityName.chapterAssetCapabilities(), AgentPermissionPolicy.AUTOMATION, properties.directorMaxTurns()));
         profiles = Map.copyOf(indexed);

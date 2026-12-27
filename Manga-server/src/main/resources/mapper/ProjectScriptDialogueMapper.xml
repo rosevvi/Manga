@@ -9,7 +9,6 @@
         <result property="sceneId" column="scene_id"/>
         <result property="speaker" column="speaker"/>
         <result property="text" column="text"/>
-        <result property="origin" column="origin"/>
         <result property="dialogueType" column="dialogue_type"/>
         <result property="sortOrder" column="sort_order"/>
         <result property="createdAt" column="created_at"/>
@@ -19,25 +18,12 @@
     </resultMap>
 
     <select id="findByChapterId" resultMap="dialogueResultMap">
-        SELECT d.id, d.scene_id, d.speaker, d.text, d.dialogue_type, d.origin, d.sort_order,
+        SELECT d.id, d.scene_id, d.speaker, d.text, d.dialogue_type, d.sort_order,
                d.created_at, d.updated_at, d.created_by, d.updated_by
         FROM manga_project_script_dialogue d
         INNER JOIN manga_project_script_scene s ON s.id = d.scene_id
         WHERE s.chapter_id = #{chapterId}
         ORDER BY s.sort_order, d.sort_order, d.id
-    </select>
-
-    <select id="findBySceneId" resultMap="dialogueResultMap">
-        SELECT id, scene_id, speaker, text, dialogue_type, origin, sort_order,
-               created_at, updated_at, created_by, updated_by
-        FROM manga_project_script_dialogue
-        WHERE scene_id = #{sceneId}
-        ORDER BY sort_order, id
-    </select>
-
-    <select id="adaptation" resultType="string">
-        SELECT adaptation_json FROM manga_project_script_scene
-        WHERE id = #{sceneId} AND chapter_id = #{chapterId}
     </select>
 
     <delete id="deleteByChapterId">

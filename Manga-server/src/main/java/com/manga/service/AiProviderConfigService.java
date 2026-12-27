@@ -246,7 +246,7 @@ public class AiProviderConfigService {
                 config.getProxyPasswordCiphertext() == null
                         ? null
                         : secretCipher.decrypt(config.getProxyPasswordCiphertext()),
-                ModelCallTimeout.resolve(config.getCallTimeout())));
+                ModelCallTimeout.resolve(config.getCallTimeout()), ModelWebSearchMode.resolve(config.getWebSearchMode())));
     }
 
     /** 按显式用户范围解析运行时保存的 AI 配置，供异步助手恢复执行。 */
@@ -264,7 +264,7 @@ public class AiProviderConfigService {
                         secretCipher.decrypt(config.getApiKeyCiphertext()), AiProxyType.normalize(config.getProxyType()),
                         config.getProxyHost(), config.getProxyPort(), config.getProxyUsername(),
                         config.getProxyPasswordCiphertext() == null ? null : secretCipher.decrypt(config.getProxyPasswordCiphertext()),
-                        ModelCallTimeout.resolve(config.getCallTimeout())));
+                        ModelCallTimeout.resolve(config.getCallTimeout()), ModelWebSearchMode.resolve(config.getWebSearchMode())));
     }
 
     /** 检测保存的服务地址和认证是否可用，返回不包含密钥的结果摘要。 */

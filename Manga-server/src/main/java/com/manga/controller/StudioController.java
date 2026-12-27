@@ -6,13 +6,11 @@ import com.manga.agent.prompt.ProjectArtStyleResolver;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.security.SecurityUtils;
 import com.manga.dto.AssetCandidate;
-import com.manga.dto.ScriptPart;
 import com.manga.dto.StudioStyle;
 import com.manga.mapper.StudioMapper;
 import com.manga.service.AssetImageHistoryService;
 import com.manga.service.MediaStorageService;
 import com.manga.service.ProjectService;
-import com.manga.service.ScreenplayService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -31,7 +29,6 @@ public class StudioController {
     private final StudioMapper mapper;
     private final ChangeSetCodec codec;
     private final AssetImageHistoryService images;
-    private final ScreenplayService screenplay;
     private final ProjectArtStyleResolver styles;
     private final MediaStorageService storage;
 
@@ -51,17 +48,6 @@ public class StudioController {
     public ApiResponse<Boolean> adopt(@PathVariable long projectId, @PathVariable long visualId, @PathVariable long artifactId) {
         images.adopt(projectId, SecurityUtils.requireCurrentUserId(), SecurityUtils.requireCurrentUsername(), visualId, artifactId);
         return ApiResponse.success(true);
-    }
-
-    @GetMapping("/screenplays/{chapterId}")
-    public ApiResponse<List<ScriptPart>> screenplay(@PathVariable long projectId, @PathVariable long chapterId) {
-        return ApiResponse.success(screenplay.read(projectId, chapterId, SecurityUtils.requireCurrentUserId()));
-    }
-
-    @PostMapping("/screenplays/{chapterId}/render")
-    public ApiResponse<List<ScriptPart>> render(@PathVariable long projectId, @PathVariable long chapterId) {
-        return ApiResponse.success(screenplay.render(projectId, chapterId, SecurityUtils.requireCurrentUserId(),
-                SecurityUtils.requireCurrentUsername()));
     }
 
     @GetMapping("/style")

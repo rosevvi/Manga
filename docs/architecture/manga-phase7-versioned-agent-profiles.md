@@ -1,10 +1,12 @@
 # 内置 Agent 与版本发布
 
-业务身份由 `AgentProfileKey` 固定，`AgentOperationBinding` 将任务绑定到对应角色。管理员在已有身份下维护版本。
+业务身份由 `AgentProfileKey` 固定，`AgentOperationBinding` 将对话和资产任务绑定到对应角色，剧本制作通过 `StoryAgentClient` 读取发布配置。管理员在已有身份下维护版本。
 
 | 身份 | 操作 | 允许范围 |
 | --- | --- | --- |
 | `manga_director` | `ASSISTANT_CHAT` | 项目管理助手，可读项目、查询任务、提出变更和调用允许的业务工具 |
+| `story_analyst` | 剧本解析 | 用户默认文本模型，单轮只读，逐章更新故事概述 |
+| `screenwriter` | 剧本编剧 | 用户默认文本模型，单轮只读，按场次生成优化稿 |
 | `chapter_asset_extractor` | `EXTRACT_CHAPTER_ASSETS` | 读取章节与资产目录，登记角色、场景和道具 |
 
 剧本渲染由 `ScreenplayService` 直接调用默认文本模型。资产生图由独立的图片作业执行。

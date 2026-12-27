@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 
-/** 将文件中的一个章节、该章的识别任务和导入进度作为一个事务提交。 */
+/** 将文件中的一个章节、该章的剧本制作任务和导入进度作为一个事务提交。 */
 @Service
 @RequiredArgsConstructor
 public class ScriptImportUnitService {

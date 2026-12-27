@@ -80,7 +80,7 @@ public class ChapterAssetExtraction {
         }
         revisions.lock(projectId, userId);
         var chapter = revisions.chapter(projectId, chapterId);
-        if (!Objects.equals(submission.revision(), chapter.getRevision())) {
+        if (!Objects.equals(submission.revision(), revisions.creationChapter(projectId, chapterId).getRevision())) {
             throw new BusinessException(ChangeSetResponseCode.REVISION_CONFLICT, HttpStatus.CONFLICT);
         }
         int count = assets.registerRecognized(projectId, chapterId, userId, submission.assets());

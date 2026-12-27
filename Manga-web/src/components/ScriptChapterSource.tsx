@@ -127,6 +127,8 @@ export default function ScriptChapterSource({
 
       {children}
 
+      {editing && <p className="text-xs leading-relaxed text-amber-200/80">保存原文后会保留旧稿，需手动更新剧本或选择按原文制作。</p>}
+
       {ready ? (
         <dl className="space-y-2.5">
           <div className="space-y-2">
