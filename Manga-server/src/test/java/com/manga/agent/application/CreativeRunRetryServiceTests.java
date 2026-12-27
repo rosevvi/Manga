@@ -13,10 +13,6 @@ import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.agent.domain.CreativeStepInput;
 import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.event.RunAcceptedEventPayload;
-import com.manga.agent.generation.GenerationProviderKey;
-import com.manga.agent.generation.ImageGenerationChange;
-import com.manga.agent.generation.VideoGenerationChange;
-import com.manga.agent.generation.VideoGenerationMode;
 import com.manga.common.enums.CommonResponseCode;
 import com.manga.common.exception.BusinessException;
 import com.manga.entity.CreativeEvent;
@@ -63,95 +59,47 @@ class CreativeRunRetryServiceTests {
     }
 
     @Test
-    void shouldRetryFailedShotVideoPreservingOriginalParameters() {
-        String videoJson = codec.write(new VideoGenerationChange(
-                35L, 9L, "Close-up of sword light piercing dark mist", 11, "16:9", null, null,
-                VideoGenerationMode.REFERENCE, null, null, List.of("/uploads/ref1.png"), List.of()));
+    void shouldRetryFailedAssetImagePreservingOriginalParameters() {
+        String instruction = "生成已配置的资产图";
         CreativeRun failed = CreativeRun.builder()
-                .runId("run-video-1")
+                .runId("run-image-1")
                 .userId(101L)
                 .projectId(7L)
                 .triggerSource(CreativeRunTriggerSource.MANUAL)
-                .operationType(CreativeOperationType.GENERATE_SHOT_VIDEO)
-                .targetType(CreativeResourceType.STORYBOARD_SHOT)
+                .operationType(CreativeOperationType.GENERATE_ASSET_IMAGE)
+                .targetType(CreativeResourceType.ASSET_VISUAL)
                 .targetId(35L)
                 .permissionPolicy(AgentPermissionPolicy.PROPOSE_CHANGES)
                 .status(CreativeRunStatus.FAILED)
                 .build();
         CreativeStep root = CreativeStep.builder()
-                .stepId("step-video-1")
-                .runId("run-video-1")
-                .stepType(CreativeStepType.VIDEO_PROPOSAL)
+                .stepId("step-image-1")
+                .runId("run-image-1")
+                .stepType(CreativeStepType.ASSET_IMAGE_PROPOSAL)
                 .inputJson(codec.write(new CreativeStepInput(
-                        videoJson,
-                        CreativeOperationType.GENERATE_SHOT_VIDEO,
-                        new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, 35L))))
+                        instruction,
+                        CreativeOperationType.GENERATE_ASSET_IMAGE,
+                        new CreativeResourceReference(CreativeResourceType.ASSET_VISUAL, 35L))))
                 .build();
         CreativeRunStartResult expected = new CreativeRunStartResult(
-                "run-video-2", null, 7L, CreativeRunStatus.QUEUED, null, null, null, null);
-        when(runRepository.findOwned("run-video-1", 101L)).thenReturn(Optional.of(failed));
-        when(stepRepository.findByRunId("run-video-1")).thenReturn(List.of(root));
-        when(eventRepository.findBatchAfter("run-video-1", 0L, 1)).thenReturn(List.of());
+                "run-image-2", null, 7L, CreativeRunStatus.QUEUED, null, null, null, null);
+        when(runRepository.findOwned("run-image-1", 101L)).thenReturn(Optional.of(failed));
+        when(stepRepository.findByRunId("run-image-1")).thenReturn(List.of(root));
+        when(eventRepository.findBatchAfter("run-image-1", 0L, 1)).thenReturn(List.of());
         when(creativeRuntime.start(any())).thenReturn(expected);
 
-        CreativeRunStartResult actual = service.retry("run-video-1", 101L, "retry-req-1");
+        CreativeRunStartResult actual = service.retry("run-image-1", 101L, "retry-req-1");
 
         assertThat(actual).isEqualTo(expected);
         ArgumentCaptor<StartCreativeRunCommand> captor = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
         verify(creativeRuntime).start(captor.capture());
         StartCreativeRunCommand command = captor.getValue();
         assertThat(command.requestId()).isEqualTo("retry-req-1");
-        assertThat(command.operationType()).isEqualTo(CreativeOperationType.GENERATE_SHOT_VIDEO);
-        assertThat(command.target()).isEqualTo(new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, 35L));
-        assertThat(command.instruction()).isEqualTo(videoJson);
+        assertThat(command.operationType()).isEqualTo(CreativeOperationType.GENERATE_ASSET_IMAGE);
+        assertThat(command.target()).isEqualTo(new CreativeResourceReference(CreativeResourceType.ASSET_VISUAL, 35L));
+        assertThat(command.instruction()).isEqualTo(instruction);
         assertThat(command.autoApplyChanges()).isTrue();
         assertThat(command.autoApproveRiskyChanges()).isTrue();
-    }
-
-    @Test
-    void shouldRetryFailedShotImageReconstructingShotImageInput() {
-        String imageJson = codec.write(new ImageGenerationChange(
-                42L, GenerationProviderKey.AGNES, 12L, "agnes-image-v2", "Rainy alley neon portrait", 1024, 1536, null));
-        CreativeRun failed = CreativeRun.builder()
-                .runId("run-img-1")
-                .userId(101L)
-                .projectId(7L)
-                .triggerSource(CreativeRunTriggerSource.MANUAL)
-                .operationType(CreativeOperationType.GENERATE_SHOT_IMAGE)
-                .targetType(CreativeResourceType.STORYBOARD_SHOT)
-                .targetId(42L)
-                .permissionPolicy(AgentPermissionPolicy.PROPOSE_CHANGES)
-                .status(CreativeRunStatus.FAILED)
-                .build();
-        CreativeStep root = CreativeStep.builder()
-                .stepId("step-img-1")
-                .runId("run-img-1")
-                .stepType(CreativeStepType.SHOT_IMAGE_PROPOSAL)
-                .inputJson(codec.write(new CreativeStepInput(
-                        imageJson,
-                        CreativeOperationType.GENERATE_SHOT_IMAGE,
-                        new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, 42L))))
-                .build();
-        CreativeRunStartResult expected = new CreativeRunStartResult(
-                "run-img-2", null, 7L, CreativeRunStatus.QUEUED, null, null, null, null);
-        when(runRepository.findOwned("run-img-1", 101L)).thenReturn(Optional.of(failed));
-        when(stepRepository.findByRunId("run-img-1")).thenReturn(List.of(root));
-        when(eventRepository.findBatchAfter("run-img-1", 0L, 1)).thenReturn(List.of());
-        when(creativeRuntime.start(any())).thenReturn(expected);
-
-        service.retry("run-img-1", 101L, "retry-img-1");
-
-        ArgumentCaptor<StartCreativeRunCommand> captor = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
-        verify(creativeRuntime).start(captor.capture());
-        StartCreativeRunCommand command = captor.getValue();
-        assertThat(command.shotImage()).isNotNull();
-        assertThat(command.shotImage().provider()).isEqualTo(GenerationProviderKey.AGNES);
-        assertThat(command.shotImage().configId()).isEqualTo(12L);
-        assertThat(command.shotImage().model()).isEqualTo("agnes-image-v2");
-        assertThat(command.shotImage().prompt()).isEqualTo("Rainy alley neon portrait");
-        assertThat(command.shotImage().width()).isEqualTo(1024);
-        assertThat(command.shotImage().height()).isEqualTo(1536);
-        assertThat(command.autoApplyChanges()).isTrue();
     }
 
     @Test
@@ -174,7 +122,7 @@ class CreativeRunRetryServiceTests {
                 .eventType(CreativeEventType.RUN_ACCEPTED)
                 .payloadJson(codec.write(new RunAcceptedEventPayload(
                         "orig-req", CreativeRunTriggerSource.CONVERSATION,
-                        CreativeOperationType.ASSISTANT_CHAT, "帮我优化第1章镜头节奏")))
+                        CreativeOperationType.ASSISTANT_CHAT, "帮我优化第1章叙事节奏")))
                 .build();
         CreativeRunStartResult expected = new CreativeRunStartResult(
                 "run-chat-2", "conv-1", 7L, CreativeRunStatus.QUEUED, null, null, null, null);
@@ -191,7 +139,7 @@ class CreativeRunRetryServiceTests {
         StartCreativeRunCommand command = captor.getValue();
         assertThat(command.triggerSource()).isEqualTo(CreativeRunTriggerSource.CONVERSATION);
         assertThat(command.conversationId()).isEqualTo("conv-1");
-        assertThat(command.instruction()).isEqualTo("帮我优化第1章镜头节奏");
+        assertThat(command.instruction()).isEqualTo("帮我优化第1章叙事节奏");
         assertThat(command.autoApplyChanges()).isTrue();
         assertThat(command.autoApproveRiskyChanges()).isTrue();
     }
@@ -202,7 +150,7 @@ class CreativeRunRetryServiceTests {
                 .runId("run-active")
                 .userId(101L)
                 .status(CreativeRunStatus.ACTIVE)
-                .operationType(CreativeOperationType.GENERATE_SHOT_VIDEO)
+                .operationType(CreativeOperationType.GENERATE_ASSET_IMAGE)
                 .build();
         when(runRepository.findOwned("run-active", 101L)).thenReturn(Optional.of(active));
 

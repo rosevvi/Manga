@@ -21,8 +21,6 @@ public record CreativeExecutionProperties(
         @NotNull Duration outboxRetryBase,
         /** Dispatch Outbox 指数退避允许达到的最大时长。 */
         @NotNull Duration outboxRetryMax,
-        /** Fake 执行器两次增量事件之间的间隔。 */
-        @NotNull Duration fakeDeltaInterval,
         /** 单轮 Dispatch Outbox 或恢复扫描的最大记录数。 */
         @Min(1) int batchSize
 ) {

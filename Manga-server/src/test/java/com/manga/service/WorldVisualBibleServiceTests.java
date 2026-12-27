@@ -87,8 +87,7 @@ class WorldVisualBibleServiceTests {
                 new ClassPathResource("mapper/ProjectMapper.xml"),
                 new ClassPathResource("mapper/ProjectAssetMapper.xml"),
                 new ClassPathResource("mapper/AssetVisualMapper.xml"),
-                new ClassPathResource("mapper/AssetVisualReferenceMapper.xml"),
-                new ClassPathResource("mapper/CreativeArtifactMapper.xml"));
+                new ClassPathResource("mapper/AssetVisualReferenceMapper.xml"));
         SqlSessionFactory sqlSessionFactory = factoryBean.getObject();
         SqlSessionTemplate sqlSessionTemplate = new SqlSessionTemplate(sqlSessionFactory);
 
@@ -111,13 +110,15 @@ class WorldVisualBibleServiceTests {
                 projectService, revisions, projectRepository, assetRepository,
                 new PromptDraftStepReader(stepRepository, codec), mediaStorage, bibleCodec, codec);
 
+        when(revisions.lock(PROJECT_ID, USER_ID)).thenAnswer(inv -> projectRepository.findWorldVisualConfigById(PROJECT_ID).orElseThrow());
         // 1. 手动保存圣经并读取
         WorldVisualBible manual = new WorldVisualBible(
                 "统一 2D 墨线与赛璐璐块面，人物与场景同介质",
                 "低饱和灰黄土色与青灰冷影 60/30/10",
                 "灰黄夯土墙 + 旧枯稻草硬山顶 + 河卵石基座 + 旧竹篱",
                 "低矮青灰远山与清浅鹅卵石溪流",
-                "严禁写实照片与3D建模渲染");
+                "严禁写实照片与3D建模渲染", java.util.Map.of(com.manga.common.enums.ProjectAssetKind.SCENE,
+                        new com.manga.dto.AssetArtGuide("重彩泼墨", 201L)));
         WorldVisualBibleResponse saved = service.saveWorldVisualBible(PROJECT_ID, USER_ID, new WorldVisualBibleUpdateRequest(manual));
         assertThat(saved.bible().renderingMedium()).contains("统一 2D 墨线");
         assertThat(saved.sceneTopology()).hasSize(3);
@@ -136,9 +137,8 @@ class WorldVisualBibleServiceTests {
                 .autoApply(Boolean.TRUE)
                 .references(List.of())
                 .anchorVisuals(List.of())
-                .shotAssets(List.of())
                 .build();
-        String snapshotJson = codec.write(PromptDraftSnapshot.generate("fp-wb", context));
+        String snapshotJson = codec.write(new PromptDraftSnapshot("fp-wb", context));
         WorldBibleDraftPayload aiPayload = new WorldBibleDraftPayload(
                 "AI 增量更新后的渲染介质铁律",
                 "AI 更新后的主色盘",
@@ -155,6 +155,7 @@ class WorldVisualBibleServiceTests {
         assertThat(applied).isTrue();
 
         WorldVisualBibleResponse afterAi = service.getWorldVisualBible(PROJECT_ID, USER_ID);
+        assertThat(afterAi.bible().guides()).isEqualTo(manual.guides());
         assertThat(afterAi.bible().renderingMedium()).isEqualTo("AI 增量更新后的渲染介质铁律");
         assertThat(afterAi.sceneTopology())
                 .filteredOn(item -> item.displayName().equals("村口大槐树"))
@@ -189,9 +190,8 @@ class WorldVisualBibleServiceTests {
                 .autoApply(Boolean.TRUE)
                 .references(List.of())
                 .anchorVisuals(List.of())
-                .shotAssets(List.of())
                 .build();
-        String snapshotJson = codec.write(PromptDraftSnapshot.generate("fp-wb-err", context));
+        String snapshotJson = codec.write(new PromptDraftSnapshot("fp-wb-err", context));
         String validPayloadJson = codec.write(new WorldBibleDraftPayload(
                 "统一 2D 墨线渲染", "主色盘", "村落建筑", "山河植被", "禁止风格混搭", List.of()));
 
@@ -203,6 +203,7 @@ class WorldVisualBibleServiceTests {
         verify(revisions, never()).lock(anyLong(), anyLong());
 
         // 2. 数据库异常：必须原样上抛以触发事务完整回滚，绝不可吞掉返回 false
+        when(revisions.lock(PROJECT_ID, USER_ID)).thenReturn(new com.manga.entity.MangaProject());
         doThrow(new DataAccessResourceFailureException("db write timeout"))
                 .when(projectRepository).updateWorldVisualBible(anyLong(), anyLong(), any(), anyString());
         assertThatThrownBy(() -> service.applyDraftIfApplicable(PROJECT_ID, USER_ID, snapshotJson, validPayloadJson))
@@ -221,10 +222,12 @@ class WorldVisualBibleServiceTests {
                 CREATE TABLE manga_project (
                     id BIGINT PRIMARY KEY,
                     owner_user_id BIGINT NOT NULL,
+                    revision BIGINT NOT NULL DEFAULT 1,
                     name VARCHAR(120) NOT NULL,
                     description VARCHAR(1000) NULL,
                     genre VARCHAR(64) NULL,
                     aspect_ratio VARCHAR(20) NULL,
+                    visual_theme VARCHAR(64) NULL,
                     art_style VARCHAR(64) NULL,
                     art_style_description VARCHAR(2000) NULL,
                     art_style_image_prompt VARCHAR(2000) NULL,
@@ -268,9 +271,7 @@ class WorldVisualBibleServiceTests {
                     variant_tag VARCHAR(64) NULL,
                     current_artifact_id BIGINT NULL,
                     prompt TEXT NULL,
-                    prompt_zh TEXT NULL,
                     negative_prompt VARCHAR(1000) NULL,
-                    negative_prompt_zh VARCHAR(1000) NULL,
                     image_width INT NULL,
                     image_height INT NULL,
                     provider VARCHAR(24) NULL,
@@ -290,16 +291,11 @@ class WorldVisualBibleServiceTests {
                     change_set_id VARCHAR(64) NULL,
                     user_id BIGINT NULL,
                     project_id BIGINT NOT NULL,
-                    shot_id BIGINT NULL,
                     url VARCHAR(1024) NOT NULL,
                     media_type VARCHAR(64) NOT NULL,
                     byte_size BIGINT NULL,
                     sha256 VARCHAR(128) NULL,
                     media_object_id BIGINT NULL,
-                    adoption_request_revision BIGINT NULL,
-                    adopted_project_revision BIGINT NULL,
-                    adopted_at TIMESTAMP NULL,
-                    adopted_by VARCHAR(128) NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     created_by VARCHAR(128) NULL,

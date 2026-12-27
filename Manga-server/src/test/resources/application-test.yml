@@ -10,8 +10,6 @@ manga:
       publish-interval: 1h
     reconciliation:
       interval: 1h
-    execution:
-      fake-delta-interval: 25ms
   storage:
     aliyun-oss:
       enabled: false

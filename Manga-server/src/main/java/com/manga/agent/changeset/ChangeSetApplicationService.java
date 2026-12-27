@@ -7,7 +7,6 @@ import com.manga.entity.CreativeChangeSet;
 import com.manga.agent.generation.GenerationJobService;
 import com.manga.service.ProjectRevisionService;
 import com.manga.service.ProjectScriptService;
-import com.manga.service.StoryboardShotService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -21,7 +20,6 @@ import java.util.List;
 public class ChangeSetApplicationService {
     private final ProjectRevisionService revisions;
     private final ProjectScriptService scripts;
-    private final StoryboardShotService storyboards;
     private final ChangeSetCodec codec;
     private final GenerationJobService generationJobs;
     private final DirectorProjectTaskService tasks;
@@ -36,9 +34,6 @@ public class ChangeSetApplicationService {
         }
         ProjectEdit edit = proposal.getKind() == ChangeSetKind.PROJECT_EDIT
                 ? codec.read(proposal.getPayloadJson(), ProjectEdit.class) : null;
-        if (edit != null) {
-            projectEdits.lockApprovalTarget(edit, proposal.getProjectId(), userId);
-        }
         if (!revisions.matches(proposal.getProjectId(), userId, proposal.getBaseProjectRevision(),
                 proposal.getChapterId(), proposal.getBaseChapterRevision())) {
             return new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.CONFLICTED, comment, List.of());
@@ -46,16 +41,14 @@ public class ChangeSetApplicationService {
         return switch (proposal.getKind()) {
             case SCRIPT -> new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.APPROVED, comment,
                     List.of(scripts.applyApproved(proposal.getProjectId(), userId, actor, codec.read(proposal.getPayloadJson(), ScriptChangeSet.class))));
-            case STORYBOARD -> new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.APPROVED, comment,
-                    storyboards.applyApproved(proposal.getProjectId(), userId, actor, codec.read(proposal.getPayloadJson(), StoryboardChangeSet.class)));
-            case IMAGE_GENERATION, VIDEO_GENERATION -> new ApprovalResult(proposal.getChangeSetId(), generationJobs.enqueue(proposal, userId, actor)
+            case IMAGE_GENERATION -> new ApprovalResult(proposal.getChangeSetId(), generationJobs.enqueue(proposal, userId, actor)
                     ? ApprovalStatus.APPROVED : ApprovalStatus.CONFLICTED, comment, List.of());
             case PROJECT_TASK -> new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.APPROVED, comment, List.of(),
                     tasks.startApproved(userId, proposal.getProjectId(), proposal.getChangeSetId(),
                             codec.read(proposal.getPayloadJson(), DirectorProjectTask.class)).runId());
             case ASSET_EDIT -> assetEdits.apply(proposal, userId, comment);
             case PROJECT_EDIT -> new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.APPROVED, comment,
-                    projectEdits.apply(proposal.getProjectId(), userId, actor, proposal.getBaseProjectRevision(), edit));
+                    projectEdits.apply(proposal.getProjectId(), userId, actor, edit));
         };
     }
 }

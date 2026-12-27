@@ -8,9 +8,6 @@ import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeResourceType;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.domain.CreativeStepStatus;
-import com.manga.agent.generation.GenerationConstants;
-import com.manga.agent.generation.GenerationProviderKey;
-import com.manga.agent.generation.ShotImageGenerationInput;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftService;
 import com.manga.common.enums.AssetVisualKind;
@@ -58,7 +55,7 @@ class DirectorProjectTaskServiceTests {
     void launchesOwnedTargetWithStableRequestIdOnReplay() {
         var context = directorContext();
         when(admissionProvider.getObject()).thenReturn(admission);
-        var task = new DirectorProjectTask(DirectorProjectTask.Operation.GENERATE_ASSET_IMAGE, TARGET, null, null);
+        var task = new DirectorProjectTask(DirectorProjectTask.Operation.GENERATE_ASSET_IMAGE, TARGET);
 
         service.start(task, context);
         service.start(task, context);
@@ -80,7 +77,7 @@ class DirectorProjectTaskServiceTests {
     @Test
     void inheritsConversationMediaApprovalPolicyAndDefaultsSystemMediaTasksToDirectExecution() {
         when(admissionProvider.getObject()).thenReturn(admission);
-        var task = new DirectorProjectTask(DirectorProjectTask.Operation.GENERATE_ASSET_IMAGE, TARGET, null, null);
+        var task = new DirectorProjectTask(DirectorProjectTask.Operation.GENERATE_ASSET_IMAGE, TARGET);
 
         // 1. 助手对话在“帮我批准”（仅常规自动应用，不含风险媒体）模式下，调起的资产图任务仍须审批
         var assistedContext = directorContext("director-assisted", true, false);
@@ -90,63 +87,25 @@ class DirectorProjectTaskServiceTests {
         var fullAccessContext = directorContext("director-full", true, true);
         service.start(task, fullAccessContext);
 
-        // 2.5 助手对话调起分镜生成任务时，遵循会话的常规自动应用设置（ASK 需审批，ASSISTED 自动应用分镜）
-        var storyboardTask = new DirectorProjectTask(DirectorProjectTask.Operation.GENERATE_CHAPTER_STORYBOARD, TARGET, "生成本章分镜", null);
-        service.start(storyboardTask, directorContext("director-ask-sb", false, false));
-        service.start(storyboardTask, directorContext("director-assisted-sb", true, false));
-
         var commands = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
-        verify(admission, times(4)).admit(commands.capture());
+        verify(admission, times(2)).admit(commands.capture());
         assertThat(commands.getAllValues().get(0).autoApplyChanges()).isFalse();
         assertThat(commands.getAllValues().get(0).autoApproveRiskyChanges()).isFalse();
         assertThat(commands.getAllValues().get(1).autoApplyChanges()).isTrue();
         assertThat(commands.getAllValues().get(1).autoApproveRiskyChanges()).isTrue();
-        assertThat(commands.getAllValues().get(2).autoApplyChanges()).isFalse();
-        assertThat(commands.getAllValues().get(2).autoApproveRiskyChanges()).isFalse();
-        assertThat(commands.getAllValues().get(3).autoApplyChanges()).isTrue();
-        assertThat(commands.getAllValues().get(3).autoApproveRiskyChanges()).isFalse();
-
-        // 3. 项目任务默认最高权限（媒体生成、分镜与新章节均直接执行并保存，无需审批）
         var directAssetImage = StartCreativeRunCommand.manual(USER, "req-asset", PROJECT,
                 CreativeOperationType.GENERATE_ASSET_IMAGE,
                 new CreativeResourceReference(CreativeResourceType.ASSET_VISUAL, TARGET),
                 AgentPermissionPolicy.PROPOSE_CHANGES, "生成资产图片");
-        var directShotImage = StartCreativeRunCommand.manual(USER, "req-shot-img", null, PROJECT,
-                CreativeOperationType.GENERATE_SHOT_IMAGE,
-                new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, TARGET),
-                AgentPermissionPolicy.PROPOSE_CHANGES, "生成镜头图片",
-                new ShotImageGenerationInput(GenerationProviderKey.FAKE, null, GenerationConstants.FAKE_MODEL,
-                        "A quiet harbor", 1024, 1024));
-        var directShotVideo = StartCreativeRunCommand.manual(USER, "req-shot-video", PROJECT,
-                CreativeOperationType.GENERATE_SHOT_VIDEO,
-                new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, TARGET),
-                AgentPermissionPolicy.PROPOSE_CHANGES, "{}");
-        var manualStoryboard = StartCreativeRunCommand.manual(USER, "req-storyboard", PROJECT,
-                CreativeOperationType.GENERATE_CHAPTER_STORYBOARD,
-                new CreativeResourceReference(CreativeResourceType.CHAPTER, TARGET),
-                AgentPermissionPolicy.PROPOSE_CHANGES, "生成分镜");
-        var manualScriptChapter = StartCreativeRunCommand.manual(USER, "req-script-chapter", PROJECT,
-                CreativeOperationType.GENERATE_SCRIPT_CHAPTER,
-                new CreativeResourceReference(CreativeResourceType.PROJECT, PROJECT),
-                AgentPermissionPolicy.PROPOSE_CHANGES, "生成新章节");
-
         assertThat(directAssetImage.autoApplyChanges()).isTrue();
         assertThat(directAssetImage.autoApproveRiskyChanges()).isTrue();
-        assertThat(directShotImage.autoApplyChanges()).isTrue();
-        assertThat(directShotImage.autoApproveRiskyChanges()).isTrue();
-        assertThat(directShotVideo.autoApplyChanges()).isTrue();
-        assertThat(directShotVideo.autoApproveRiskyChanges()).isTrue();
-        assertThat(manualStoryboard.autoApplyChanges()).isTrue();
-        assertThat(manualStoryboard.autoApproveRiskyChanges()).isTrue();
-        assertThat(manualScriptChapter.autoApplyChanges()).isTrue();
-        assertThat(manualScriptChapter.autoApproveRiskyChanges()).isTrue();
     }
 
     @Test
     void rejectsCancellingAnOwnedTaskFromAnotherProject() {
         var context = directorContext();
         when(runs.findOwned("foreign-task", USER)).thenReturn(Optional.of(CreativeRun.builder().projectId(PROJECT + 1)
-                .operationType(CreativeOperationType.GENERATE_SHOT_VIDEO).build()));
+                .operationType(CreativeOperationType.GENERATE_ASSET_IMAGE).build()));
 
         assertThatThrownBy(() -> service.cancel("foreign-task", context)).isInstanceOf(BusinessException.class);
         verifyNoInteractions(cancellation);
@@ -157,7 +116,7 @@ class DirectorProjectTaskServiceTests {
         var context = directorContext();
         var accepted = new PromptDraftService.Result("draft-run-1", CreativeRunStatus.ACTIVE, null, null);
         var completed = new PromptDraftService.Result("draft-run-1", CreativeRunStatus.COMPLETED,
-                "Official character turnaround model sheet, pure white background (#FFFFFF).", null);
+                "角色三视图，纯白无影底。", null);
         when(promptDrafts.start(eq(PROJECT), eq(USER), any(PromptDraftRequest.class))).thenReturn(accepted);
         when(promptDrafts.awaitResult(eq(PROJECT), eq(USER), eq("draft-run-1"), any(Duration.class)))
                 .thenReturn(completed);
@@ -170,7 +129,7 @@ class DirectorProjectTaskServiceTests {
                 .referenceVisualIds(List.of())
                 .width(1536)
                 .height(1024)
-                .userInstruction("Hold a cracked bronze mirror in right hand")
+                .userInstruction("右手扶住腰间玉佩")
                 .build();
         var started = service.startPromptDraft(command, context);
         var settled = service.awaitPromptDraft(started, context);
@@ -180,19 +139,9 @@ class DirectorProjectTaskServiceTests {
         assertThat(captor.getValue().visualId()).isNull();
         assertThat(captor.getValue().image()).isNotNull();
         assertThat(captor.getValue().image().visualKind()).isEqualTo(AssetVisualKind.TURNAROUND);
-        assertThat(captor.getValue().userInstruction()).isEqualTo("Hold a cracked bronze mirror in right hand");
+        assertThat(captor.getValue().userInstruction()).isEqualTo("右手扶住腰间玉佩");
         assertThat(settled.status()).isEqualTo(CreativeRunStatus.COMPLETED);
-        assertThat(settled.value()).contains("pure white background (#FFFFFF)");
-    }
-
-    @Test
-    void restoredDraftToolKeepsItsOriginalChildRequestId() {
-        var context = directorContext();
-        service.startPromptDraft(PromptDraftRequest.Field.VIDEO_PROMPT, 5L, null, null, TARGET, context);
-
-        var captor = ArgumentCaptor.forClass(PromptDraftRequest.class);
-        verify(promptDrafts).start(eq(PROJECT), eq(USER), captor.capture());
-        assertThat(captor.getValue().requestId()).isEqualTo("assistant-task-d67ee0e0-3dc1-33ad-810b-d442d3665161");
+        assertThat(settled.value()).contains("纯白无影底");
     }
 
     private AgentRuntimeContext directorContext() {

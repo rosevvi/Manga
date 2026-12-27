@@ -24,8 +24,6 @@ const versionPath = (key: string, version: string | number): string =>
 const write = <T>(token: string, path: string, value: unknown, method = 'POST'): Promise<T> =>
   authorizedRequest<T>(token, path, { method, body: JSON.stringify(value) })
 
-/** 当前启用的发布目录，不含 Prompt。 */
-export const listAgentCatalog = (token: string) => authorizedRequest(token, CATALOG_ENDPOINT)
 /** 当前用户可选的已启用对话模型。 */
 export const listAssistantModels = (token: string) =>
   authorizedRequest(token, `${CATALOG_ENDPOINT}/model-options`)
@@ -48,9 +46,6 @@ export const getAgentCapabilities = (token: string): Promise<AgentCapabilityOpti
 /** 已接入对话模型协议。 */
 export const getAgentModelProviders = (token: string): Promise<string[]> =>
   authorizedRequest<string[]>(token, `${ADMIN_AGENT_ENDPOINT}/model-providers`)
-/** 创建身份与首个草稿。 */
-export const createAgentProfile = (token: string, value: unknown): Promise<AgentProfileDetail> =>
-  write<AgentProfileDetail>(token, ADMIN_AGENT_ENDPOINT, value)
 /** 不改变发布指针的新草稿。 */
 export const createAgentDraft = (
   token: string,

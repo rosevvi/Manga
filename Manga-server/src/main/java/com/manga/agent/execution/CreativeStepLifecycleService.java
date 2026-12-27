@@ -1,9 +1,7 @@
 package com.manga.agent.execution;
 
 import com.manga.agent.application.CreativeEventService;
-import com.manga.agent.collaboration.CreativeStepSettled;
 import com.manga.agent.state.AgentStateSessionService;
-import org.springframework.context.ApplicationEventPublisher;
 import com.manga.agent.application.CreativeRunAggregationService;
 import com.manga.agent.config.CreativeExecutionProperties;
 import com.manga.agent.domain.CreativeErrorCode;
@@ -33,8 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.function.Supplier;
-import com.manga.agent.blueprint.AgentBlueprintCodec;
-import com.manga.agent.collaboration.DynamicAgentBlueprintFactory;
 
 /**
  * 使用 owner epoch 围栏提交执行中事件和 Step 终态。
@@ -50,8 +46,6 @@ public class CreativeStepLifecycleService {
     private final CreativeRunAggregationService aggregationService;
     private final CreativeExecutionProperties properties;
     private final AgentStateSessionService sessions;
-    private final ApplicationEventPublisher publisher;
-    private final AgentBlueprintCodec blueprints;
     private final ToolActivitySummaries summaries;
     private final CreativeProgressMetrics metrics;
 
@@ -139,9 +133,8 @@ public class CreativeStepLifecycleService {
                 || !current.getLeaseUntil().isAfter(LocalDateTime.now())) {
             return false;
         }
-        // Worker 执行细节写入 Journal，正文投影按 source 排除，时间线仍可重建。
         eventService.appendLocked(run, claimed.stepId(), eventType,
-                Objects.nonNull(current.getParentStepId()) ? CreativeEventSources.WORKER : CreativeEventSources.AGENT_SCOPE,
+                CreativeEventSources.AGENT_SCOPE,
                 null, payload);
         metrics.persisted(System.nanoTime() - started);
         log.debug("Agent event persisted stepId={} epoch={} type={} durationMs={}",
@@ -201,12 +194,6 @@ public class CreativeStepLifecycleService {
                 CreativeEventSources.RUNTIME, null,
                 new StepCompletedEventPayload(claimed.stepId(), claimed.ownerEpoch()));
         sessions.retireSession(claimed.stateSessionId());
-        if (Objects.nonNull(claimed.blueprintSnapshotJson()) && blueprints.deserialize(claimed.blueprintSnapshotJson()).profileId()
-                .startsWith(DynamicAgentBlueprintFactory.ID_PREFIX)) {
-            eventService.append(claimed.runId(), claimed.stepId(), CreativeEventType.DYNAMIC_AGENT_RESULT,
-                    CreativeEventSources.RUNTIME, null, new DynamicResult(claimed.stepId(), outputJson));
-        }
-        publisher.publishEvent(new CreativeStepSettled(claimed.runId()));
         aggregationService.aggregate(claimed.runId());
         return true;
     }
@@ -219,12 +206,6 @@ public class CreativeStepLifecycleService {
                 && Objects.nonNull(current.getLeaseUntil())
                 && current.getLeaseUntil().isAfter(now);
     }
-
-    /** 结构化结果的事件审计，不改变消息投影。 */
-    public record DynamicResult(
-            /** 来源步骤。 */ String stepId,
-            /** 经 Worker schema 校验后的不可变结果 JSON。 */ String resultJson
-    ) { }
 
     /** 使用围栏原子失败 Step，并触发 Run 聚合。 */
     @Transactional
@@ -243,7 +224,6 @@ public class CreativeStepLifecycleService {
         eventService.append(claimed.runId(), claimed.stepId(), CreativeEventType.STEP_FAILED,
                 CreativeEventSources.RUNTIME, null, new StepFailedEventPayload(2, claimed.ownerEpoch(), errorCode.code(), errorMessage));
         sessions.retireSession(claimed.stateSessionId());
-        publisher.publishEvent(new CreativeStepSettled(claimed.runId()));
         aggregationService.aggregate(claimed.runId());
     }
 
@@ -255,7 +235,6 @@ public class CreativeStepLifecycleService {
                 claimed.ownerEpoch(), LocalDateTime.now(), SystemActor.STEP_EXECUTION.code());
         if (cancelled) {
             sessions.retireSession(claimed.stateSessionId());
-            publisher.publishEvent(new CreativeStepSettled(claimed.runId()));
             aggregationService.aggregate(claimed.runId());
         }
     }

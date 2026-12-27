@@ -2,33 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { PROMPT_DRAFT_FIELD, PROMPT_USER_INSTRUCTION_MAX_LENGTH } from '@/api/promptDraftApi'
 import {
   buildPromptDraftPayload,
-  resolvePromptInstructionMode,
   resolvePromptInstructionPlaceholder,
 } from './promptDraftInstruction'
 
 describe('promptDraftInstruction', () => {
-  it('defaults to inline mode for media prompts and collapsible mode for script fields', () => {
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.IMAGE_PROMPT)).toBe('inline')
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.IMAGE_NEGATIVE_PROMPT)).toBe('inline')
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT)).toBe('inline')
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.VIDEO_PROMPT)).toBe('inline')
-
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.SHOT_CONTENT)).toBe('collapsible')
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.SHOT_DIALOGUE)).toBe('collapsible')
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.SHOT_SOUND_EFFECT)).toBe('collapsible')
-    expect(resolvePromptInstructionMode(undefined)).toBe('collapsible')
-
-    // 显式指定优先于默认推导
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.IMAGE_PROMPT, 'off')).toBe('off')
-    expect(resolvePromptInstructionMode(PROMPT_DRAFT_FIELD.SHOT_CONTENT, 'inline')).toBe('inline')
-  })
-
   it('selects contextual placeholders by field and asset visual kind', () => {
     expect(resolvePromptInstructionPlaceholder(PROMPT_DRAFT_FIELD.IMAGE_PROMPT, 'STATE')).toContain('古铜镜')
     expect(resolvePromptInstructionPlaceholder(PROMPT_DRAFT_FIELD.IMAGE_PROMPT, 'SCENE_DESIGN')).toContain('暴雨')
     expect(resolvePromptInstructionPlaceholder(PROMPT_DRAFT_FIELD.IMAGE_PROMPT, 'PROP_DESIGN')).toContain('古铜镜')
-    expect(resolvePromptInstructionPlaceholder(PROMPT_DRAFT_FIELD.SHOT_IMAGE_PROMPT)).toContain('镜子真身')
-    expect(resolvePromptInstructionPlaceholder(PROMPT_DRAFT_FIELD.VIDEO_PROMPT)).toContain('慢推近景')
     expect(resolvePromptInstructionPlaceholder(PROMPT_DRAFT_FIELD.IMAGE_PROMPT, 'FRONT', '自定义引导')).toBe('自定义引导')
   })
 

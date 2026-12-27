@@ -19,9 +19,7 @@ public record AssetEdit(
         /** 只在新建资产时指定类别。 */ ProjectAssetKind assetKind,
         /** 资产资料，更新时仅覆盖明确提供的字段。 */ @Valid FieldPatch fields,
         /** 要编辑或使用的项目图片项。 */ @Positive Long visualId,
-        /** 图片项保存请求。 */ @Valid SaveVisual visual,
-        /** 采用图片的镜头。 */ @Positive Long shotId,
-        /** 用户确认采用的当前图片产物。 */ @Positive Long artifactId
+        /** 图片项保存请求。 */ @Valid SaveVisual visual
 ) {
     /** 不同操作只接受有业务含义的目标和输入。 */
     @AssertTrue
@@ -32,18 +30,15 @@ public record AssetEdit(
         }
         boolean hasAssetDetails = assetKind != null || fields != null;
         boolean hasVisual = visualId != null || visual != null;
-        boolean hasShot = shotId != null || artifactId != null;
         return switch (action) {
             case CREATE_ASSET -> assetId == null && assetKind != null && fields != null
-                    && StringUtils.hasText(fields.displayName()) && !hasVisual && !hasShot;
+                    && StringUtils.hasText(fields.displayName()) && !hasVisual;
             case UPDATE_ASSET -> assetId != null && chapterId == null && assetKind == null && fields != null
-                    && (fields.displayName() == null || StringUtils.hasText(fields.displayName())) && !hasVisual && !hasShot;
-            case ATTACH_ASSET, DETACH_ASSET -> assetId != null && chapterId != null && !hasAssetDetails && !hasVisual && !hasShot;
-            case SAVE_VISUAL -> assetId != null && chapterId == null && !hasAssetDetails && visual != null && !hasShot;
+                    && (fields.displayName() == null || StringUtils.hasText(fields.displayName())) && !hasVisual;
+            case ATTACH_ASSET, DETACH_ASSET -> assetId != null && chapterId != null && !hasAssetDetails && !hasVisual;
+            case SAVE_VISUAL -> assetId != null && chapterId == null && !hasAssetDetails && visual != null;
             case SET_PRIMARY_VISUAL -> assetId != null && chapterId == null && !hasAssetDetails
-                    && visualId != null && visual == null && !hasShot;
-            case ADOPT_SHOT_IMAGE -> assetId == null && chapterId == null && !hasAssetDetails && visualId != null
-                    && visual == null && shotId != null && artifactId != null;
+                    && visualId != null && visual == null;
         };
     }
 
@@ -54,8 +49,7 @@ public record AssetEdit(
         /** 加入章节。 */ ATTACH_ASSET,
         /** 解除本章引用。 */ DETACH_ASSET,
         /** 新建或保存图片项。 */ SAVE_VISUAL,
-        /** 设为该资产的基准图。 */ SET_PRIMARY_VISUAL,
-        /** 采用当前资产图片作为同章镜头参考图。 */ ADOPT_SHOT_IMAGE
+        /** 设为该资产的基准图。 */ SET_PRIMARY_VISUAL
     }
 
     /** 未提供的字段从当前资产继承，空字符串可以清空描述。 */

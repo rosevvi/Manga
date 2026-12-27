@@ -3,21 +3,21 @@ package com.manga.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.manga.entity.AiProviderConfig;
 import com.manga.common.enums.AiModelType;
+import com.manga.common.enums.AiProviderType;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
+import java.util.Map;
 
 /** 定义用户 AI 服务配置的数据访问契约。 */
 public interface AiProviderConfigMapper extends BaseMapper<AiProviderConfig> {
 
-    /** 查询用户拥有的AI 服务配置列表。 */
-    List<AiProviderConfig> findAllOwnedBy(@Param("ownerUserId") long ownerUserId);
-
-    /** 按 ID 查询用户拥有的AI 服务配置。 */
-    AiProviderConfig findOwnedById(@Param("configId") long configId, @Param("ownerUserId") long ownerUserId);
-
-    /** 查询用户默认的AI 服务配置。 */
-    AiProviderConfig findDefaultOwnedBy(@Param("ownerUserId") long ownerUserId);
+    /** 只读取已注册供应商声明支持的模型类型，在映射枚举前过滤。 */
+    List<AiProviderConfig> findSupported(
+            @Param("ownerUserId") Long ownerUserId,
+            @Param("configId") Long configId,
+            @Param("defaultText") boolean defaultText,
+            @Param("providers") Map<AiModelType, List<AiProviderType>> providers);
 
     /** 统计用户同名的AI 服务配置数量。 */
     int countOwnedByName(

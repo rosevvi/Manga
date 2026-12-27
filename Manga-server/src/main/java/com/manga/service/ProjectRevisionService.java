@@ -19,6 +19,7 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class ProjectRevisionService {
     private final ProjectRevisionRepository revisions;
+    private final ScreenplayReader screenplay;
     private final ProjectScriptRepository scripts;
     private final ProjectScriptChapterRepository chapters;
 
@@ -35,6 +36,12 @@ public class ProjectRevisionService {
         return scripts.findByProjectId(projectId)
                 .flatMap(script -> chapters.findByIdAndScript(chapterId, script.getId()))
                 .orElseThrow(() -> new BusinessException(ChangeSetResponseCode.NOT_FOUND, HttpStatus.NOT_FOUND));
+    }
+
+    /** 资产识别和提示词优先使用渲染剧本，原文编辑与重新渲染仍读取 chapter。 */
+    @Transactional(readOnly = true)
+    public ProjectScriptChapter creationChapter(long projectId, long chapterId) {
+        return screenplay.forCreation(chapter(projectId, chapterId));
     }
 
     /** 审批事务中的乐观校验：先锁项目再读取章节，不存在或版本变化均返回冲突。 */

@@ -37,7 +37,6 @@ public class PromptDraftStepReader {
             return Optional.empty();
         }
         CreativeStep root = stepRepository.findByRunId(runId).stream()
-                .filter(step -> step.getParentStepId() == null)
                 .findFirst()
                 .orElse(null);
         if (root == null || !StringUtils.hasText(root.getInputJson()) || !StringUtils.hasText(root.getOutputJson())) {

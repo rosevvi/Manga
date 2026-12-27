@@ -67,7 +67,6 @@ public class WorldBiblePromptContextBuilder {
                 .worldChapters(worldChapters)
                 .references(List.of())
                 .anchorVisuals(List.of())
-                .shotAssets(List.of())
                 .userInstruction(PromptContextSupport.normalizeOptional(request.userInstruction()))
                 .build();
     }

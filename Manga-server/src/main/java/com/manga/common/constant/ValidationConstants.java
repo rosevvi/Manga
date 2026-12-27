@@ -54,32 +54,7 @@ public final class ValidationConstants {
     public static final int PROJECT_ART_STYLE_IMAGE_PROMPT_MAX_LENGTH = 2000;
     /** 项目画风参考图地址最大长度。 */
     public static final int PROJECT_ART_STYLE_IMAGE_URL_MAX_LENGTH = 1024;
-    /** 分镜标题最大长度。 */
-    public static final int SHOT_TITLE_MAX_LENGTH = 120;
-    /** 分镜场景名称最大长度。 */
-    public static final int SHOT_SCENE_NAME_MAX_LENGTH = 120;
-    /** 镜头类型最大长度。 */
-    public static final int SHOT_TYPE_MAX_LENGTH = 32;
-    /** 镜头运动方式最大长度。 */
-    public static final int SHOT_CAMERA_MOVEMENT_MAX_LENGTH = 64;
-    /** 分镜内容最大长度。 */
-    public static final int SHOT_CONTENT_MAX_LENGTH = 2000;
-    /** 分镜对白最大长度。 */
-    public static final int SHOT_DIALOGUE_MAX_LENGTH = 2000;
-    /** 分镜音效最大长度。 */
-    public static final int SHOT_SOUND_EFFECT_MAX_LENGTH = 500;
-    /** 分镜图片地址最大长度。 */
-    public static final int SHOT_IMAGE_URL_MAX_LENGTH = 1024;
-    /** 分镜导演演出方案与制作备注最大长度。 */
-    public static final int SHOT_NOTES_MAX_LENGTH = 6000;
-    /** 资产图片正向提示词、分镜静态生图提示词及其译文共用的最大字符数。 */
     public static final int GENERATION_PROMPT_MAX_LENGTH = 12000;
-    /** 镜头图片提示词与生成提案共用的最大字符数。 */
-    public static final int SHOT_IMAGE_PROMPT_MAX_LENGTH = GENERATION_PROMPT_MAX_LENGTH;
-    /** 镜头视频提示词、译文与视频生成提案共用的最大字符数。 */
-    public static final int SHOT_VIDEO_PROMPT_MAX_LENGTH = 15000;
-    /** 镜头时长最大秒数。 */
-    public static final int SHOT_DURATION_MAX_SECONDS = 3600;
     /** 项目名称必填校验提示。 */
     public static final String PROJECT_NAME_REQUIRED = "项目名称不能为空";
     /** 项目名称超出长度限制提示。 */
@@ -100,32 +75,6 @@ public final class ValidationConstants {
     public static final String PROJECT_ART_STYLE_IMAGE_PROMPT_TOO_LONG = "项目画风提示词不能超过 2000 个字符";
     /** 项目画风参考图地址超出长度限制提示。 */
     public static final String PROJECT_ART_STYLE_IMAGE_URL_TOO_LONG = "项目画风参考图地址不能超过 1024 个字符";
-    /** 分镜标题必填校验提示。 */
-    public static final String SHOT_TITLE_REQUIRED = "分镜标题不能为空";
-    /** 分镜标题超出长度限制提示。 */
-    public static final String SHOT_TITLE_TOO_LONG = "分镜标题不能超过 120 个字符";
-    /** 分镜场景名称超出长度限制提示。 */
-    public static final String SHOT_SCENE_NAME_TOO_LONG = "场景名称不能超过 120 个字符";
-    /** 镜头类型超出长度限制提示。 */
-    public static final String SHOT_TYPE_TOO_LONG = "景别不能超过 32 个字符";
-    /** 镜头运动方式超出长度限制提示。 */
-    public static final String SHOT_CAMERA_MOVEMENT_TOO_LONG = "镜头运动不能超过 64 个字符";
-    /** 镜头时长格式或取值无效提示。 */
-    public static final String SHOT_DURATION_INVALID = "分镜时长需要在 0 到 3600 秒之间";
-    /** 分镜内容超出长度限制提示。 */
-    public static final String SHOT_CONTENT_TOO_LONG = "画面内容不能超过 2000 个字符";
-    /** 分镜对白超出长度限制提示。 */
-    public static final String SHOT_DIALOGUE_TOO_LONG = "对白不能超过 2000 个字符";
-    /** 分镜音效超出长度限制提示。 */
-    public static final String SHOT_SOUND_EFFECT_TOO_LONG = "音效说明不能超过 500 个字符";
-    /** 分镜图片地址超出长度限制提示。 */
-    public static final String SHOT_IMAGE_URL_TOO_LONG = "分镜图片地址不能超过 1024 个字符";
-    /** 分镜备注超出长度限制提示。 */
-    public static final String SHOT_NOTES_TOO_LONG = "导演演出方案与备注不能超过 " + SHOT_NOTES_MAX_LENGTH + " 个字符";
-    /** 镜头视频提示词超长时的错误说明。 */
-    public static final String SHOT_VIDEO_PROMPT_TOO_LONG = "视频提示词不能超过 " + SHOT_VIDEO_PROMPT_MAX_LENGTH + " 个字符";
-    /** 分镜排序必填校验提示。 */
-    public static final String SHOT_ORDER_REQUIRED = "分镜排序列表不能为空";
     /** AI 配置名称最大长度。 */
     public static final int AI_CONFIG_NAME_MAX_LENGTH = 80;
     /** AI 服务基础地址最大长度。 */

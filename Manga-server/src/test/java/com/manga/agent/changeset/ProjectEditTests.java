@@ -1,18 +1,15 @@
 package com.manga.agent.changeset;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.manga.agent.generation.ArtifactApplicationService;
 import com.manga.common.enums.ProjectStatus;
 import com.manga.common.enums.ProjectVisibilityScope;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.ProjectUpdateRequest;
 import com.manga.entity.MangaProject;
-import com.manga.repository.StoryboardShotRepository;
 import com.manga.service.ProjectRevisionService;
 import com.manga.service.ProjectScriptService;
 import com.manga.service.ProjectService;
 import com.manga.service.ProjectWorkflowService;
-import com.manga.service.StoryboardShotService;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
 
@@ -43,7 +40,7 @@ class ProjectEditTests {
                     {"action":"DELETE_SCRIPT_CHAPTER","chapterId":21,"projectId":99}
                     """), ProjectEdit.class)).isInstanceOf(BusinessException.class);
             assertThatThrownBy(() -> codec.validate(codec.tree("""
-                    {"action":"DELETE_SCRIPT_CHAPTER","chapterId":21,"shotId":2}
+                    {"action":"DELETE_SCRIPT_CHAPTER","chapterId":21,"workflowStage":"SCRIPT"}
                     """), ProjectEdit.class)).isInstanceOf(BusinessException.class);
         }
     }
@@ -56,11 +53,9 @@ class ProjectEditTests {
             String actor = "user:9";
             var projects = mock(ProjectService.class);
             var scripts = mock(ProjectScriptService.class);
-            var artifacts = mock(ArtifactApplicationService.class);
             var codec = new ChangeSetCodec(new ObjectMapper(), validator.getValidator());
             var application = new ProjectEditorApplication(projects, mock(ProjectRevisionService.class),
-                    mock(ProjectWorkflowService.class), scripts, mock(StoryboardShotService.class),
-                    mock(StoryboardShotRepository.class), artifacts, codec);
+                    mock(ProjectWorkflowService.class), scripts, codec);
             when(projects.requireOwnedProject(projectId, userId)).thenReturn(MangaProject.builder()
                     .name("原项目").description("保留说明").coverUrl("existing-cover")
                     .visibilityScope(ProjectVisibilityScope.PRIVATE).status(ProjectStatus.IN_PROGRESS)
@@ -68,14 +63,14 @@ class ProjectEditTests {
             var edit = application.prepare(projectId, userId, codec.tree("""
                     {"action":"UPDATE_PROJECT_METADATA","metadata":{"name":"新项目名"}}
                     """));
-            var request = new ProjectUpdateRequest("新项目名", "保留说明", "existing-cover", null, null,
+            var request = new ProjectUpdateRequest("新项目名", "保留说明", "existing-cover", null, null, null,
                     ProjectVisibilityScope.PRIVATE, ProjectStatus.IN_PROGRESS, null, null, null, "existing-style");
-            verify(projects).validateSettings(request);
-            var ids = application.apply(projectId, userId, actor, 15L, edit.proposed());
+            verify(projects).validateSettings(request, null);
+            var ids = application.apply(projectId, userId, actor, edit.proposed());
             verify(projects).updateForUser(projectId, userId, actor, request);
             assertThat(ids).isEqualTo(List.of(projectId));
             assertThat(edit.proposed().requiresExplicitApproval()).isFalse();
-            verifyNoInteractions(scripts, artifacts);
+            verifyNoInteractions(scripts);
         }
     }
 }

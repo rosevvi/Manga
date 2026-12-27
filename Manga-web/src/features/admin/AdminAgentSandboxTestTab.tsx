@@ -8,14 +8,12 @@ import type {
   AgentVersionPreview,
 } from '@/types/agentProfile'
 import type { AiProviderConfig } from '@/types/aiProvider'
-import CreativeRunGraph from '@/components/CreativeRunGraph'
 import WorkspaceSelect from '@/components/WorkspaceSelect'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 
 interface AdminAgentSandboxTestTabProps {
-  accessToken: string
   projects: AdminProjectOption[]
   models: AiProviderConfig[]
   agentEnabled: boolean
@@ -37,7 +35,6 @@ interface AdminAgentSandboxTestTabProps {
 
 /** Agent 只读沙箱编译预览与实时测试面板。 */
 export default function AdminAgentSandboxTestTab({
-  accessToken,
   projects,
   models,
   agentEnabled,
@@ -168,7 +165,6 @@ export default function AdminAgentSandboxTestTab({
               <small className="mt-1 block text-[11px] text-zinc-500">{m.status}</small>
             </article>
           ))}
-          <CreativeRunGraph accessToken={accessToken} runId={testRun.runId} snapshot={null} />
         </div>
       )}
     </section>

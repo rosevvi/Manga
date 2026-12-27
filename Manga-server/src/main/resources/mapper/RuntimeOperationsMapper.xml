@@ -68,8 +68,8 @@
         VALUES(#{runId}, #{schemaVersion}, #{payloadJson}, #{sha256}, #{createdBy}, #{updatedBy})
     </insert>
     <select id="archiveSteps" resultType="map">
-        SELECT step_id, parent_step_id, step_type, status, blueprint_snapshot_json, input_json, result_json, output_json,
-        owner_epoch, state_session_id, delegation_plan_id, node_key FROM manga_creative_step WHERE run_id = #{runId} ORDER BY id LIMIT #{limit}
+        SELECT step_id, step_type, status, blueprint_snapshot_json, input_json, result_json, output_json,
+        owner_epoch, state_session_id FROM manga_creative_step WHERE run_id = #{runId} ORDER BY id LIMIT #{limit}
     </select>
     <select id="archiveEvents" resultType="map">
         SELECT sequence_no, event_type, step_id, payload_json, schema_version, source, correlation_id, created_at
@@ -78,9 +78,6 @@
     <select id="archiveMessages" resultType="map">
         SELECT id, conversation_id, run_id, role, status, content, projection_key, tool_call_id, tool_name, tool_status, first_sequence, last_sequence, created_at
         FROM manga_creative_message WHERE run_id = #{runId} ORDER BY id LIMIT #{limit}
-    </select>
-    <select id="archivePlans" resultType="map">
-        SELECT plan_id, parent_step_id, frozen_json, status, round_no FROM manga_creative_delegation WHERE run_id = #{runId} ORDER BY id LIMIT #{limit}
     </select>
     <select id="archiveChanges" resultType="map">
         SELECT change_set_id, step_id, status, kind, schema_version, base_project_revision, base_chapter_revision,
@@ -101,7 +98,6 @@
             FROM manga_creative_step WHERE run_id = #{runId})
         + (SELECT COALESCE(SUM(CHAR_LENGTH(payload_json)), 0) FROM manga_creative_event WHERE run_id = #{runId})
         + (SELECT COALESCE(SUM(CHAR_LENGTH(content)), 0) FROM manga_creative_message WHERE run_id = #{runId})
-        + (SELECT COALESCE(SUM(CHAR_LENGTH(frozen_json)), 0) FROM manga_creative_delegation WHERE run_id = #{runId})
         + (SELECT COALESCE(SUM(CHAR_LENGTH(before_json) + CHAR_LENGTH(payload_json) + CHAR_LENGTH(COALESCE(result_json, ''))), 0)
             FROM manga_creative_change_set WHERE run_id = #{runId})
         + (SELECT COALESCE(SUM(CHAR_LENGTH(COALESCE(a.comment, ''))), 0) FROM manga_creative_approval a

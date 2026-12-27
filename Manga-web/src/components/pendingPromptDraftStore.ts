@@ -114,16 +114,15 @@ function writeAll(entries: Record<string, PendingPromptDraftRecord>, emit = true
   if (emit) notifyPendingPromptDraftsChanged()
 }
 
-/** 为资产图片项或分镜字段构建稳定的提示词草稿续接键；新建图片传入 slotId 时支持多条并发生成。 */
+/** 为资产图片项构建稳定的提示词草稿续接键；新建图片传入 slotId 时支持多条并发生成。 */
 export function buildPromptDraftResumeKey(params: {
   projectId?: number | string | null
   field?: PromptDraftField | string | null
   visualId?: number | null
-  shotId?: number | null
   slotId?: string | null
   request?: any
 }): string | null {
-  const { projectId, field, visualId, shotId, slotId, request } = params
+  const { projectId, field, visualId, slotId, request } = params
   if (!projectId || !field) return null
 
   const resolvedVisualId = visualId ?? request?.visualId ?? null
@@ -137,16 +136,6 @@ export function buildPromptDraftResumeKey(params: {
     return slotId
       ? `p:${projectId}:f:${field}:v:new:a:${assetId}:k:${visualKind}:slot:${slotId}`
       : `p:${projectId}:f:${field}:v:new:a:${assetId}:k:${visualKind}`
-  }
-
-  const resolvedShotId = shotId ?? request?.shotId ?? null
-  if (resolvedShotId !== null && resolvedShotId !== undefined) {
-    return `p:${projectId}:f:${field}:s:${resolvedShotId}`
-  }
-
-  const chapterId = request?.chapterId ?? null
-  if (chapterId !== null) {
-    return `p:${projectId}:f:${field}:s:new:c:${chapterId}`
   }
 
   return null

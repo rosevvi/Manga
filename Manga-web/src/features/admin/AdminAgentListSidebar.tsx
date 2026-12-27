@@ -8,8 +8,6 @@ import { cn } from '@/lib/utils'
 interface AdminAgentListSidebarProps {
   agents: AgentProfileSummary[]
   selectedProfileId: string
-  creating: boolean
-  creatingDisplayName: string
   query: string
   busy: boolean
   onQueryChange: (next: string) => void
@@ -20,8 +18,6 @@ interface AdminAgentListSidebarProps {
 export default function AdminAgentListSidebar({
   agents,
   selectedProfileId,
-  creating,
-  creatingDisplayName,
   query,
   busy,
   onQueryChange,
@@ -46,25 +42,11 @@ export default function AdminAgentListSidebar({
       </div>
 
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
-        {creating && (
-          <div className="flex w-full flex-col items-start gap-1 rounded-xl border border-white/[0.22] bg-white/[0.09] px-3 py-2.5 text-left">
-            <div className="flex w-full items-center justify-between gap-2">
-              <strong className="truncate text-xs font-medium text-white">
-                {creatingDisplayName.trim() || t('adminAgents.list.newDraftTitle')}
-              </strong>
-              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
-                {t('adminAgents.list.draftBadge')}
-              </span>
-            </div>
-            <small className="text-[11px] text-zinc-400">{t('adminAgents.list.pendingCreate')}</small>
-          </div>
-        )}
-
         {agents.length === 0 ? (
           <p className="py-8 text-center text-xs text-zinc-500">{t('adminAgents.list.empty')}</p>
         ) : (
           agents.map((item) => {
-            const active = !creating && item.profileId === selectedProfileId
+            const active = item.profileId === selectedProfileId
             const displayName = agentDisplayName(item)
             return (
               <button

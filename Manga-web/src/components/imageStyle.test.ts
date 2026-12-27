@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest'
+import { splitImageStyle, withImageStyle, confirmedSamples, slotFor, styleMatch, writeReferenceHints } from './imageStyle'
+
+describe('image style editing', () => {
+  const header = '【统一画风】细线薄涂。避免：写实摄影'
+  const body = '【分类表现】湖面留白。\n【构图与视角】远景。'
+
+  it('keeps the project line separate and applies it exactly once', () => {
+    const full = withImageStyle(header, body)
+    expect(splitImageStyle(full)).toEqual({ header, body })
+    expect(withImageStyle(header, full)).toBe(full)
+  })
+
+  it('preserves manual text and never submits just a style for an empty body', () => {
+    expect(splitImageStyle('近景\n画风不变')).toEqual({ header: '', body: '近景\n画风不变' })
+    expect(withImageStyle(header, '')).toBe('')
+    expect(withImageStyle('', body)).toBe(body)
+  })
+
+  it('only recommends the confirmed edition and distinguishes fusion from character sheets', () => {
+    const samples = { FUSION: { visualId: 5, artifactId: 14, name: '湖岸' } }
+    const edition = { version: 1, createdAt: '', header, confirmed: true, samples }
+    const board = { editions: [edition], changed: false, previews: {} }
+    expect(slotFor('CHARACTER', 'CONTEXT')).toBe('FUSION')
+    expect(slotFor('CHARACTER', 'FRONT')).toBe('CHARACTER')
+    expect(confirmedSamples(board)).toEqual(samples)
+    const shared = { ...board, editions: [{ ...edition, version: 2 }, edition] }
+    expect(styleMatch(shared, withImageStyle(header, body))).toBe('提示词匹配当前画风')
+    expect(confirmedSamples({ ...board, changed: true })).toEqual({})
+    const next = { ...board, editions: [{ ...edition, version: 2, confirmed: false, header: '新画风' }, edition] }
+    expect(confirmedSamples(next)).toEqual({})
+    expect(styleMatch(next, withImageStyle(header, body))).toContain('旧画风')
+  })
+
+  it('refreshes the reference numbers without appending a second copy', () => {
+    const initial = writeReferenceHints(header + '\n' + body, ['主体', '画风'])
+    expect(writeReferenceHints(initial, ['画风'])).toBe(header + '\n' + body + '\n【参考图用途】参考图1用于画风。')
+  })
+})

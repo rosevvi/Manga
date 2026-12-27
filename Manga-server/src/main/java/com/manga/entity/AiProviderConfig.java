@@ -43,7 +43,7 @@ public class AiProviderConfig {
     private ModelCallTimeout callTimeout;
     /** 文本模型联网搜索模式。 */
     private ModelWebSearchMode webSearchMode;
-    /** 用户为自定义模型或私有网关显式声明的能力覆盖 JSON（覆盖视频时长、分辨率、首尾帧、原生音频与动作参考支持）。 */
+    /** 覆盖图片模型支持的原生尺寸及参考图上限。 */
     private String capabilityOverrideJson;
     /** AES-GCM 加密后的 API Key 密文。 */
     @ToString.Exclude

@@ -151,7 +151,6 @@ export default function ChildCreativeRunsPanel({
             const isFieldDraft = child.operationType === CREATIVE_OPERATION.ENHANCE_ASSET_CONCEPT
               || child.operationType === CREATIVE_OPERATION.GENERATE_WORLD_BIBLE
               || child.operationType === CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT
-              || child.operationType === CREATIVE_OPERATION.GENERATE_SHOT_STAGING
             const canExpand = (isCompleted && isFieldDraft) || Boolean(isFailed && child.errorMessage)
             const duration = formatRunDuration(child.startedAt, child.finishedAt)
             const title = child.targetLabel?.trim() || creativeTaskName(child)
@@ -220,7 +219,6 @@ export default function ChildCreativeRunsPanel({
                         accessToken={accessToken}
                         projectId={child.projectId ?? projectId}
                         runId={child.runId}
-                        operationType={child.operationType}
                       />
                     ) : child.errorMessage ? (
                       <p role="alert" className="text-xs leading-relaxed text-red-300">
@@ -242,12 +240,10 @@ function InlineChildDraftResult({
   accessToken,
   projectId,
   runId,
-  operationType,
 }: {
   accessToken: string
   projectId?: number | string | null
   runId: string
-  operationType?: string | null
 }) {
   const [result, setResult] = useState<any>(null)
   const [error, setError] = useState('')
@@ -265,7 +261,6 @@ function InlineChildDraftResult({
   if (!result) return <ConversationLoading>正在加载深化结果…</ConversationLoading>
   return (
     <StructuredTaskResultCard
-      operationType={operationType}
       value={result.value}
       valueZh={result.valueZh}
       compact

@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Compass, Image as ImageIcon, UserRound, X } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { resolveMediaUrl } from '@/api/mediaUrl'
+import { studioApi, type StyleEdition, type StyleSample } from '@/api/studioApi'
+import AssetVersions from './AssetVersions'
+import { confirmedSamples, slotFor, writeReferenceHints } from './imageStyle'
+import { useStyleBoard } from './useImagePrompt'
 import { listProjectReferenceVisuals } from '@/api/projectAssetApi'
-import { PROMPT_DRAFT_FIELD, PROMPT_LANGUAGE, type PromptLanguage } from '@/api/promptDraftApi'
+import { PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { getWorldVisualBible, setProjectStyleAnchor } from '@/api/worldVisualBibleApi'
 import { getErrorMessage } from '@/lib/errors'
 import { toast } from '@/stores/toastStore'
@@ -13,9 +19,12 @@ import type {
   ManualCreativeRunReceipt,
 } from '@/types/project'
 import {
+  ASSET_REFERENCE_ROLE_META,
   buildAutoRecommendedReferences,
+  imageSizeLabel,
   nextReferenceRole,
   resolveRecommendedImageSize,
+  type AssetArtGuide,
   type AssetVisualReferenceItem,
   type ProjectReferenceVisualOption,
   type WorldVisualBibleResponse,
@@ -24,7 +33,6 @@ import { shortVisualKindLabel } from './ChapterAssetCatalog'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import ImageLightboxDialog from './ImageLightboxDialog'
 import ModularVisualPromptEditor from './ModularVisualPromptEditor'
-import type { BilingualDisplayState } from './PromptDraftControl'
 import { buildPromptDraftResumeKey, clearPendingPromptDraft } from './pendingPromptDraftStore'
 import ScriptAssetDrawerFooter from './ScriptAssetDrawerFooter'
 import ScriptAssetPreviewBanner from './ScriptAssetPreviewBanner'
@@ -46,7 +54,6 @@ import { Input } from '@/components/ui/input'
 interface AssetDraftFormState {
   label: string
   prompt: string
-  promptZh: string
   model: string
   size: string
   references: AssetVisualReferenceItem[]
@@ -55,18 +62,13 @@ interface AssetDraftFormState {
 const modelKey = (model: { provider?: string | null; configId?: number | null; model?: string | null }) =>
   `${model.provider}:${model.configId || ''}:${model.model}`
 
-const sizeLabel = (value: string) => {
-  const [width, height] = value.split('x').map(Number)
-  const ratio = width === height ? '1:1' : width > height ? '3:2' : '2:3'
-  return `${width} × ${height}（${ratio}）`
-}
-
 interface ScriptAssetDrawerProps {
   asset: ChapterAssetView
   group: ChapterImageGroup
   image?: ChapterVisualItem | null
   /** 新建图片时的独立草稿槽位标识，支持同一分组并发生成多条提示词。 */
   draftSlotId?: string | null
+  trialSamples?: StyleEdition['samples']
   initialVisualKind?: string | null
   initialLabel?: string | null
   assets: ChapterAssetView[]
@@ -81,7 +83,7 @@ interface ScriptAssetDrawerProps {
     visualId: number | null,
     payload: AssetVisualSavePayload,
   ) => Promise<AssetVisualSaveResult>
-  onGenerate?: (visualId: number, promptLanguage?: PromptLanguage) => Promise<ManualCreativeRunReceipt | null>
+  onGenerate?: (visualId: number) => Promise<ManualCreativeRunReceipt | null>
   onBaseline?: (assetId: number, visualId: number) => Promise<void>
   onStyleAnchorChanged?: (next: WorldVisualBibleResponse) => void
   onDelete?: (assetId: number, visualId: number) => Promise<void>
@@ -95,6 +97,7 @@ export default function ScriptAssetDrawer({
   group,
   image,
   draftSlotId,
+  trialSamples,
   initialVisualKind,
   initialLabel,
   assets,
@@ -112,9 +115,9 @@ export default function ScriptAssetDrawer({
   onClose,
   readOnly = false,
 }: ScriptAssetDrawerProps) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const confirm = useWorkspaceConfirm()
-  const locale = i18n.language
+  const client = useQueryClient()
 
   const [ownerId, setOwnerId] = useState(asset.id)
   const [kind, setKind] = useState(image?.visualKind || initialVisualKind || group.types[0].value)
@@ -129,7 +132,6 @@ export default function ScriptAssetDrawer({
     return {
       label: image?.displayName || initialLabel || '',
       prompt: image?.prompt || '',
-      promptZh: image?.promptZh || '',
       model: image?.provider
         ? modelKey({ provider: image.provider, configId: image.modelConfigId, model: image.modelName })
         : '',
@@ -139,20 +141,14 @@ export default function ScriptAssetDrawer({
   })
 
   const [projectRefOptions, setProjectRefOptions] = useState<ProjectReferenceVisualOption[]>([])
+  const [guides, setGuides] = useState<Record<string, AssetArtGuide | undefined>>({})
   const [styleAnchorVisualId, setStyleAnchorVisualId] = useState<number | null>(null)
-  const [projectRefsLoaded, setProjectRefsLoaded] = useState(false)
-  const [autoPrefillNotice, setAutoPrefillNotice] = useState('')
   const [selecting, setSelecting] = useState(false)
   const [previewExpanded, setPreviewExpanded] = useState(false)
-  const [promptState, setPromptState] = useState<BilingualDisplayState>(() => ({
-    lang: !image?.prompt?.trim() && Boolean(image?.promptZh?.trim()) ? PROMPT_LANGUAGE.ZH : PROMPT_LANGUAGE.EN,
-    value: !image?.prompt?.trim() && Boolean(image?.promptZh?.trim()) ? (image?.promptZh ?? '') : (image?.prompt ?? ''),
-    translating: false,
-  }))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
-  const referencesTouchedRef = useRef(Boolean(image))
+  const pausedRefs = useRef<AssetVisualReferenceItem[]>([])
 
   const creating = !savedId
   const owner = assets.find((item) => item.id === ownerId) || asset
@@ -162,46 +158,17 @@ export default function ScriptAssetDrawer({
   // 1. 初始化项目级跨资产参考图与画风锚点（仅在项目或凭证变化时拉取一次，切换图片类型/所属对象绝不重复请求）
   useEffect(() => {
     let active = true
-    setProjectRefsLoaded(false)
     Promise.all([
       listProjectReferenceVisuals(accessToken, projectId).catch(() => [] as ProjectReferenceVisualOption[]),
       getWorldVisualBible(accessToken, projectId).catch(() => null as WorldVisualBibleResponse | null),
     ]).then(([options, bibleResp]) => {
       if (!active) return
       setProjectRefOptions(options)
+      setGuides(bibleResp?.bible?.guides ?? {})
       setStyleAnchorVisualId(bibleResp?.styleAnchorVisualId ?? null)
-      setProjectRefsLoaded(true)
     })
     return () => { active = false }
   }, [accessToken, projectId])
-
-  // 2. 纯内存状态同步：新建图片且用户尚未手工调整参考图时，按当前对象/类型自动推荐母场景与画风锚点
-  useEffect(() => {
-    if (!projectRefsLoaded || referencesTouchedRef.current || savedId || readOnly) return
-    const recommended = buildAutoRecommendedReferences({
-      targetAssetId: owner.id,
-      targetAssetKind: owner.assetKind,
-      targetParentAssetId: owner.parentAssetId,
-      visualKind: kind,
-      options: projectRefOptions,
-      styleAnchorVisualId,
-    })
-    if (recommended.length > 0) {
-      setDraft((current) => (current.references.length > 0 ? current : { ...current, references: recommended }))
-      setAutoPrefillNotice(t('assetDrawer.refs.autoPrefilled'))
-    }
-  }, [
-    projectRefsLoaded,
-    owner.id,
-    owner.assetKind,
-    owner.parentAssetId,
-    kind,
-    savedId,
-    readOnly,
-    projectRefOptions,
-    styleAnchorVisualId,
-    t,
-  ])
 
   const fallbackCurrentAssetOptions = useMemo<ProjectReferenceVisualOption[]>(() => (
     groups
@@ -246,13 +213,33 @@ export default function ScriptAssetDrawer({
     [draft.references],
   )
 
-  const matchingModels = modelOptions.filter((item) => !draft.references.length || item.supportsReferences)
+  const matchingModels = modelOptions.filter(item => !!item.configId)
   const selected = matchingModels.find((item) => modelKey(item) === draft.model)
-    || (!draft.model ? matchingModels.find((item) => item.configId) || matchingModels[0] : null)
-  const sizes = selected?.sizes || []
+
+  const sizes = (draft.references.length ? selected?.referenceSizes : selected?.sizes) ?? []
+  const limit = selected?.maxReferenceImages ?? 0
+  const guide = guides[owner.assetKind ?? '']
+  const board = useStyleBoard(accessToken, projectId)
+  const slot = slotFor(owner.assetKind, kind)
+  const samples = confirmedSamples(board.data)
+  const activeSampleId = (sample?: StyleSample) =>
+    sample && optionByVisualId.get(sample.visualId)?.artifactId === sample.artifactId ? sample.visualId : undefined
+  const sampleId = activeSampleId(samples[slot])
+  const guideId = guide?.visualId ?? sampleId
+  const suggested = buildAutoRecommendedReferences({
+    targetAssetId: owner.id,
+    targetAssetKind: owner.assetKind,
+    targetParentAssetId: owner.parentAssetId,
+    visualKind: kind,
+    options: projectRefOptions.filter(option => option.visualId !== savedId),
+    styleAnchorVisualId,
+    guideVisualId: guideId,
+    subjectVisualId: activeSampleId(trialSamples?.CHARACTER),
+    sceneVisualId: activeSampleId(trialSamples?.SCENE),
+  }).slice(0, limit)
   const recommendedSize = resolveRecommendedImageSize(sizes, kind, projectAspectRatio)
-  const size = sizes.includes(draft.size) ? draft.size : (recommendedSize || sizes[0])
-  const [imageWidth, imageHeight] = (size || draft.size || '').split('x').map(Number)
+  const size = sizes.includes(draft.size) ? draft.size : sizes.length === 1 ? sizes[0] : ''
+  const [imageWidth, imageHeight] = size.split('x').map(Number)
   const activeSlotId = savedId ? null : (draftSlotId ?? null)
   const promptScope = `${projectId}:${chapterId}:${owner.id}:${savedId ?? `${kind}:${activeSlotId ?? 'default'}`}`
   const promptTarget = {
@@ -291,16 +278,10 @@ export default function ScriptAssetDrawer({
     && styleAnchorVisualId
     && styleAnchorVisualId !== savedId
     && !draft.references.some((item) => item.referenceVisualId === styleAnchorVisualId)
-    && draft.references.length < CHAPTER_IMAGE_LIMITS.references
+    && draft.references.length < limit
     && optionByVisualId.has(styleAnchorVisualId),
   )
-  const activePromptText = promptState.lang === PROMPT_LANGUAGE.ZH
-    ? (draft.promptZh.trim() || promptState.value.trim())
-    : draft.prompt.trim()
-  const generatedAt = image?.generatedAt
-  const timeLabel = generatedAt
-    ? new Date(generatedAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
-    : '—'
+  const activePromptText = draft.prompt.trim()
 
   const dismiss = () => {
     if (!busy) onClose?.(!image && savedId ? owner.id : null)
@@ -310,8 +291,10 @@ export default function ScriptAssetDrawer({
     setDraft((current) => ({ ...current, ...patch }))
 
   const updateReferences = (next: AssetVisualReferenceItem[]) => {
-    referencesTouchedRef.current = true
-    setAutoPrefillNotice('')
+    if (next.length > limit && next.length >= draft.references.length) {
+      toast.warning('当前模型最多使用 ' + limit + ' 张参考图')
+      return
+    }
     changeDraft({ references: next })
   }
 
@@ -332,19 +315,29 @@ export default function ScriptAssetDrawer({
     updateReferences([...draft.references, { referenceVisualId: styleAnchorVisualId, role: 'STYLE_ANCHOR' }])
   }
 
-  const submit = async (generate: boolean) => {
+  const appendReferenceHints = () => {
+    const hints = draft.references.map(({ role }) =>
+      ASSET_REFERENCE_ROLE_META[role].label + '，' + ASSET_REFERENCE_ROLE_META[role].hint)
+    const prompt = writeReferenceHints(activePromptText, hints)
+    if (prompt.length > CHAPTER_IMAGE_LIMITS.prompt) {
+      toast.warning('提示词已超出长度限制，请先精简内容')
+      return
+    }
+    changeDraft({ prompt })
+  }
+
+  const submit = async (generate: boolean, upload?: File) => {
     if (!onSave) return
     setBusy(true)
     setError('')
     setStatus('')
     try {
       const model = selected || modelOptions.find((item) => modelKey(item) === draft.model)
-      const resolvedPromptZh = draft.promptZh || (promptState.lang === PROMPT_LANGUAGE.ZH ? promptState.value : '')
       const result = await onSave(owner.id, savedId, {
         visualKind: kind,
         displayName: draft.label,
-        prompt: draft.prompt,
-        promptZh: resolvedPromptZh,
+        prompt: activePromptText,
+        promptZh: '',
         negativePrompt: '',
         negativePromptZh: '',
         provider: model?.provider ?? image?.provider ?? null,
@@ -357,7 +350,13 @@ export default function ScriptAssetDrawer({
       })
       clearPendingPromptDraft(promptResumeKey)
       setSavedId(result.id)
-      const run = generate && onGenerate ? await onGenerate(result.id, promptState.lang) : null
+      if (upload) {
+        await studioApi(accessToken, projectId).upload(result.id, upload)
+        await client.invalidateQueries({ queryKey: ['visual-versions', projectId, result.id] })
+        toast.success('已上传候选图，点击「使用此图」可切换为当前版本')
+        return
+      }
+      const run = generate && onGenerate ? await onGenerate(result.id) : null
       onClose?.(owner.id, run)
     } catch (failure: unknown) {
       const message = getErrorMessage(failure)
@@ -495,6 +494,18 @@ export default function ScriptAssetDrawer({
               onExpandPreview={() => setPreviewExpanded(true)}
             />
 
+            {!readOnly && onSave && <label className="inline-flex cursor-pointer items-center rounded-md border border-white/10 px-3 py-2 text-xs hover:bg-white/5">
+              上传候选图
+              <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={waiting}
+                onChange={e => {
+                  const file = e.target.files?.[0]
+                  if (file) void submit(false, file)
+                  e.target.value = ''
+                }} />
+            </label>}
+            {savedId && <AssetVersions token={accessToken} project={projectId} id={savedId} slot={slot} waiting={waiting}
+              readOnly={readOnly} onUsePrompt={prompt => changeDraft({ prompt })} onAdopt={() => onClose?.(owner.id)} />}
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <AssetField label={t('assetDrawer.field.visualKind')}>
                 {readOnly ? (
@@ -520,7 +531,6 @@ export default function ScriptAssetDrawer({
                     disabled={!creating || waiting}
                     onChange={(id) => {
                       setOwnerId(Number(id))
-                      referencesTouchedRef.current = false
                       changeDraft({ references: [] })
                     }}
                   />
@@ -542,12 +552,17 @@ export default function ScriptAssetDrawer({
               </AssetField>
             </div>
 
+            {guide?.instruction && (
+              <details className="text-xs leading-relaxed text-zinc-400">
+                <summary className="cursor-pointer hover:text-zinc-200">分类画法 · 仅用于 AI 起草</summary>
+                <p className="mt-1 whitespace-pre-wrap break-words">{guide.instruction}</p>
+              </details>
+            )}
             <ModularVisualPromptEditor
               key={`${promptScope}:prompt`}
               label={t('assetDrawer.field.prompt')}
               required
               value={draft.prompt}
-              zhValue={draft.promptZh}
               limit={CHAPTER_IMAGE_LIMITS.prompt}
               accessToken={accessToken}
               projectId={projectId}
@@ -560,25 +575,10 @@ export default function ScriptAssetDrawer({
               disabled={waiting}
               readOnly={readOnly}
               onChange={(prompt) => changeDraft({ prompt })}
-              onChangeChinese={(promptZh) => changeDraft({ promptZh })}
-              onChangeBilingual={(prompt, promptZh) => changeDraft({ prompt, promptZh })}
-              onDisplayStateChange={setPromptState}
             />
+            <p className="text-[11px] text-zinc-400">画风锁定时首行与正文一起提交。保留模块标题，提交时不追加内容。</p>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <AssetField label={t('assetDrawer.field.size')}>
-                {readOnly ? (
-                  <span className="text-xs text-zinc-200">{draft.size ? sizeLabel(draft.size) : '—'}</span>
-                ) : (
-                  <WorkspaceSelect
-                    label={t('assetDrawer.field.size')}
-                    value={size || ''}
-                    options={sizes.map((value) => ({ value, label: sizeLabel(value) }))}
-                    disabled={!sizes.length || waiting}
-                    onChange={(value) => changeDraft({ size: String(value) })}
-                  />
-                )}
-              </AssetField>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <AssetField label={t('assetDrawer.field.model')}>
                 {readOnly ? (
                   <span className="text-xs text-zinc-200">
@@ -593,17 +593,42 @@ export default function ScriptAssetDrawer({
                       label: `${option.name} · ${option.model}`,
                     }))}
                     disabled={waiting || !matchingModels.length}
-                    onChange={(model) => changeDraft({ model: String(model) })}
+                    onChange={async (model) => {
+                      const option = matchingModels.find(item => modelKey(item) === String(model))
+                      if (option?.supportsReferences && draft.references.length > (option.maxReferenceImages ?? 0)) {
+                        if (!await confirm({ title: '需要调整参考图', message: '保留现有图片，减少到新模型上限后才能生成。', confirmLabel: '切换模型' })) return
+                      }
+                      if (draft.references.length && !option?.supportsReferences) {
+                        if (!await confirm({ title: '切换为纯文字生成', message: '已选参考图将暂停使用，切回后可恢复。', confirmLabel: '切换模型' })) return
+                        pausedRefs.current = draft.references
+                        updateReferences([])
+                      } else if (!selected?.supportsReferences && option?.supportsReferences && pausedRefs.current.length) {
+                        changeDraft({ references: pausedRefs.current })
+                        pausedRefs.current = []
+                      }
+                      changeDraft({ model: String(model) })
+                    }}
                   />
                 )}
               </AssetField>
-              <AssetField label={t('assetDrawer.field.generatedAt')}>
-                <span className="text-xs text-zinc-300">
-                  {generatedAt ? <time dateTime={generatedAt}>{timeLabel}</time> : '—'}
-                </span>
+              <AssetField label={t('assetDrawer.field.size')}>
+                {readOnly ? (
+                  <span className="text-xs text-zinc-200">{draft.size ? imageSizeLabel(draft.size) : '—'}</span>
+                ) : (
+                  <WorkspaceSelect
+                    label={t('assetDrawer.field.size')}
+                    value={size || ''}
+                    options={sizes.map((value) => ({ value, label: imageSizeLabel(value) + (recommendedSize === value ? ' · 推荐' : '') }))}
+                    disabled={!sizes.length || waiting}
+                    onChange={(value) => changeDraft({ size: String(value) })}
+                  />
+                )}
               </AssetField>
             </div>
 
+            {selected && !sizes.length && <p className="text-xs text-amber-200">当前生成方式没有可用尺寸，请检查所选模型的能力限定。</p>}
+            {selected && draft.references.length > limit &&
+              <p className="text-xs text-amber-200">该模型最多支持 {limit} 张参考图，请调整已选图片或切换模型。</p>}
             {modelError && (
               <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
                 {modelError}
@@ -613,29 +638,44 @@ export default function ScriptAssetDrawer({
               <p className="text-xs text-zinc-400">{t('assetDrawer.selectRefModelHint')}</p>
             )}
 
-            <ScriptAssetReferencesSection
+            {selected?.supportsReferences && !readOnly && suggested.length > 0 && !draft.references.length &&
+              <div className="flex items-center gap-2">
+                {suggested.map(item => {
+                  const option = optionByVisualId.get(item.referenceVisualId)
+                  return option && <img key={option.visualId} src={resolveMediaUrl(option.previewUrl)}
+                    alt={option.assetName + ' · ' + option.visualName} title={option.assetName + ' · ' + option.visualName}
+                    className="size-10 rounded-md border border-white/10 bg-black object-contain" />
+                })}
+                <Button type="button" variant="secondary" size="sm" className="text-xs" disabled={waiting}
+                  onClick={() => updateReferences(suggested)}>
+                  {suggested[0].referenceVisualId === sampleId ? '使用画风样板' : suggested[0].referenceVisualId === guideId ? '使用分类参考图' : '使用推荐参考图'} · {suggested.length} 张
+                </Button>
+              </div>}
+            {(selected?.supportsReferences || readOnly && draft.references.length > 0) && <ScriptAssetReferencesSection
               references={resolvedReferences}
               readOnly={readOnly}
               waiting={waiting}
               canQuickAttachAnchor={canQuickAttachAnchor}
-              autoPrefillNotice={autoPrefillNotice}
+              autoPrefillNotice={'实际发送 ' + draft.references.length + ' / ' + limit + ' 张'}
               onQuickAttachAnchor={quickAttachStyleAnchor}
               onCycleRole={cycleReferenceRole}
               onRemoveReference={removeReference}
               onOpenPicker={() => setSelecting(true)}
-            />
+            />}
+            {selected?.supportsReferences && !readOnly && draft.references.length > 0 && (
+              <Button type="button" size="sm" variant="secondary" className="text-xs" disabled={waiting}
+                onClick={appendReferenceHints}>将参考图用途写入提示词</Button>
+            )}
           </div>
 
           {!readOnly && (
             <ScriptAssetDrawerFooter
               creating={creating}
               waiting={waiting}
-              translating={promptState.translating}
               hasPreview={Boolean(image?.preview)}
               hasDeleteHandler={Boolean(onDelete)}
-              canGenerate={Boolean(selected && size)}
+              canGenerate={Boolean(selected && size && draft.references.length <= limit)}
               activePromptText={activePromptText}
-              promptLanguage={promptState.lang}
               isCurrentStyleAnchor={isCurrentStyleAnchor}
               isCurrentPrimary={owner.primaryVisualId === savedId}
               status={status}

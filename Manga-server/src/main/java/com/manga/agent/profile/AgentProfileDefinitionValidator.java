@@ -10,7 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import java.util.Set;
 
-/** 发布前检查可用能力、角色权限、模型适配器和预算，不执行任何模型或自定义代码。 */
+/** 发布前检查可用能力、角色权限、模型适配器，不执行任何模型或自定义代码。 */
 @Component
 @RequiredArgsConstructor
 public class AgentProfileDefinitionValidator {
@@ -22,31 +22,28 @@ public class AgentProfileDefinitionValidator {
     public Set<AiProviderType> supportedProviders() { return models.supportedTypes(); }
 
     /** 定义按角色收敛权限；内置身份不得被改为其他角色族。 */
-    public AgentProfileDefinition validate(String key, boolean builtIn, AgentProfileDefinition input) {
+    public AgentProfileDefinition validate(String key, AgentProfileDefinition input) {
         AgentProfileDefinition definition = codec.normalize(input);
         if (!key.matches(AgentProfileContracts.KEY_PATTERN)) invalid();
-        if (builtIn && definition.role() != AgentProfileKey.fromCode(key)) invalid();
+        if (definition.role() != AgentProfileKey.fromCode(key)) invalid();
         boolean director = definition.role() == AgentProfileKey.MANGA_DIRECTOR;
         boolean extractor = definition.role() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR;
         boolean singleTurnDraft = definition.role().isSingleTurnDraft();
-        if (extractor && (!builtIn || definition.permissionPolicy() != AgentPermissionPolicy.AUTOMATION
+        if (extractor && (definition.permissionPolicy() != AgentPermissionPolicy.AUTOMATION
                 || definition.model().selection() != AgentModelSelection.USER_DEFAULT
                 || !definition.capabilities().equals(CapabilityName.chapterAssetCapabilities()))) invalid();
-        if (singleTurnDraft && (!builtIn || definition.model().selection() != AgentModelSelection.USER_DEFAULT
+        if (singleTurnDraft && (definition.model().selection() != AgentModelSelection.USER_DEFAULT
                 || !definition.capabilities().isEmpty()
-                || definition.maxTurns() != AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS
-                || !AgentProfileContracts.PROMPT_DESIGNER_BUDGET.equals(definition.budget()))) invalid();
+                || definition.maxTurns() != AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS)) invalid();
         if ((!director && !extractor && definition.permissionPolicy() != AgentPermissionPolicy.READ_ONLY)
-                || (director && !AgentPermissionPolicy.PROPOSE_CHANGES.allows(definition.permissionPolicy()))
-                || definition.budget().maxReservedTurns() < definition.maxTurns() + 1) invalid();
-        Set<CapabilityName> allowed = extractor ? CapabilityName.chapterAssetCapabilities() : director ? CapabilityName.directorCapabilities() : CapabilityName.phaseTwoReadOnlyCapabilities();
+                || (director && !AgentPermissionPolicy.PROPOSE_CHANGES.allows(definition.permissionPolicy()))) invalid();
+        Set<CapabilityName> allowed = extractor ? CapabilityName.chapterAssetCapabilities() : director ? CapabilityName.directorCapabilities() : Set.of();
         if (!allowed.containsAll(definition.capabilities())) invalid();
         for (var name : definition.capabilities()) {
             var descriptor = capabilities.require(name).descriptor();
             if (!definition.permissionPolicy().allows(descriptor.requiredPermission()) || !descriptor.inputSchema().isObject()) invalid();
         }
         for (var provider : definition.model().providers()) if (!models.supports(provider)) invalid();
-        if (director && definition.model().selection() == AgentModelSelection.INHERIT_PARENT) invalid();
         return definition;
     }
 

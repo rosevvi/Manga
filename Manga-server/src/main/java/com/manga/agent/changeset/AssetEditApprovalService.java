@@ -6,16 +6,13 @@ import com.manga.common.exception.BusinessException;
 import com.manga.dto.ProjectAssetContracts.CreateAsset;
 import com.manga.dto.ProjectAssetContracts.Fields;
 import com.manga.dto.ProjectAssetContracts.SaveVisual;
-import com.manga.dto.ProjectAssetContracts.ShotAssetImage;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.AssetVisualReference;
 import com.manga.entity.CreativeChangeSet;
 import com.manga.entity.ProjectAsset;
 import com.manga.repository.ProjectAssetRepository;
-import com.manga.repository.StoryboardShotRepository;
 import com.manga.service.ProjectAssetService;
 import com.manga.service.ProjectRevisionService;
-import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -35,7 +32,6 @@ public class AssetEditApprovalService {
     private final ChangeSetCodec codec;
     private final ProjectAssetService assets;
     private final ProjectAssetRepository assetRepository;
-    private final StoryboardShotRepository shots;
     private final ProjectRevisionService revisions;
 
     /** 在当前项目锁内验证目标并生成无预览链接的审查快照。 */
@@ -70,13 +66,13 @@ public class AssetEditApprovalService {
         if (!Objects.equals(before, current)) {
             return new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.CONFLICTED, comment, List.of());
         }
-        List<Long> ids = applyEdit(projectId, userId, proposal.getBaseProjectRevision(), edit, before);
+        List<Long> ids = applyEdit(projectId, userId, edit, before);
         log.info("Creative asset edit applied projectId={} changeSetId={} action={} affected={}",
                 projectId, proposal.getChangeSetId(), edit.action(), ids.size());
         return new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.APPROVED, comment, ids);
     }
 
-    private List<Long> applyEdit(long projectId, long userId, long baseRevision, AssetEdit edit, Snapshot before) {
+    private List<Long> applyEdit(long projectId, long userId, AssetEdit edit, Snapshot before) {
         return switch (edit.action()) {
             case CREATE_ASSET -> List.of(assets.create(projectId, userId,
                     new CreateAsset(edit.assetKind(), edit.chapterId(), edit.fields().merge(null))));
@@ -93,10 +89,6 @@ public class AssetEditApprovalService {
                 assets.setPrimary(projectId, edit.assetId(), edit.visualId(), userId);
                 yield List.of(edit.visualId());
             }
-            case ADOPT_SHOT_IMAGE -> {
-                assets.adoptForShot(projectId, edit.shotId(), userId, new ShotAssetImage(edit.visualId(), edit.artifactId(), baseRevision));
-                yield List.of(edit.shotId());
-            }
         };
     }
 
@@ -104,22 +96,19 @@ public class AssetEditApprovalService {
         if (edit.action() == AssetEdit.Action.CREATE_ASSET) {
             return null;
         }
-        if (edit.action() == AssetEdit.Action.ADOPT_SHOT_IMAGE) {
-            return shotSnapshot(projectId, edit, lock);
-        }
         ProjectAsset asset = requireAsset(projectId, edit.assetId());
         String name = asset.getDisplayName();
         return switch (edit.action()) {
-            case UPDATE_ASSET -> new Snapshot(name, fields(asset), null, null, null, null, null);
+            case UPDATE_ASSET -> new Snapshot(name, fields(asset), null, null, null, null);
             case ATTACH_ASSET, DETACH_ASSET -> new Snapshot(name, null, null, null, null,
-                    assetRepository.linked(edit.chapterId(), edit.assetId()), null);
+                    assetRepository.linked(edit.chapterId(), edit.assetId()));
             case SAVE_VISUAL -> visualEditSnapshot(projectId, edit, asset, lock);
             case SET_PRIMARY_VISUAL -> {
                 AssetVisual visual = requireVisual(projectId, edit.assetId(), edit.visualId(), lock);
                 if (visual.getCurrentArtifactId() == null) {
                     throw new BusinessException(ProjectAssetError.NO_ARTIFACT);
                 }
-                yield new Snapshot(name, null, asset.getPrimaryVisualId(), null, visual.getCurrentArtifactId(), null, null);
+                yield new Snapshot(name, null, asset.getPrimaryVisualId(), null, visual.getCurrentArtifactId(), null);
             }
             default -> throw new BusinessException(ChangeSetResponseCode.INVALID);
         };
@@ -131,7 +120,7 @@ public class AssetEditApprovalService {
         }
         validateReferences(edit);
         if (edit.visualId() == null) {
-            return new Snapshot(asset.getDisplayName(), null, null, null, null, null, null);
+            return new Snapshot(asset.getDisplayName(), null, null, null, null, null);
         }
         AssetVisual visual = requireVisual(projectId, asset.getId(), edit.visualId(), lock);
         if (!assetRepository.busyVisualIds(projectId, List.of(visual.getId())).isEmpty()) {
@@ -140,25 +129,8 @@ public class AssetEditApprovalService {
         var refs = assetRepository.findReferences(List.of(visual.getId())).stream().map(AssetVisualReference::getReferenceVisualId).toList();
         var settings = new SaveVisual(visual.getVisualKind(), visual.getDisplayName(), visual.getPrompt(), visual.getNegativePrompt(),
                 visual.getImageWidth(), visual.getImageHeight(), visual.getProvider(), visual.getModelConfigId(), visual.getModelName(),
-                refs, visual.getPromptZh(), visual.getNegativePromptZh());
-        return new Snapshot(asset.getDisplayName(), null, null, settings, visual.getCurrentArtifactId(), null, null);
-    }
-
-    private Snapshot shotSnapshot(long projectId, AssetEdit edit, boolean lock) {
-        var shot = shots.findByProjectAndId(projectId, edit.shotId()).orElseThrow(AssetEditApprovalService::notFound);
-        AssetVisual visual = requireVisual(projectId, null, edit.visualId(), lock);
-        ProjectAsset asset = requireAsset(projectId, visual.getProjectAssetId());
-        if (shot.getChapterId() == null || !assetRepository.linked(shot.getChapterId(), asset.getId())) {
-            throw new BusinessException(ProjectAssetError.NOT_IN_CHAPTER);
-        }
-        if (!Objects.equals(visual.getCurrentArtifactId(), edit.artifactId())) {
-            throw new BusinessException(ProjectAssetError.VISUAL_REPLACED, HttpStatus.CONFLICT);
-        }
-        if (assetRepository.findArtifacts(List.of(edit.artifactId())).stream().noneMatch(artifact ->
-                Objects.equals(artifact.getProjectId(), projectId) && GeneratedMediaFormat.PNG.mimeType().equals(artifact.getMediaType()))) {
-            throw notFound();
-        }
-        return new Snapshot(asset.getDisplayName(), null, null, null, visual.getCurrentArtifactId(), true, shot.getImageArtifactId());
+                refs, null);
+        return new Snapshot(asset.getDisplayName(), null, null, settings, visual.getCurrentArtifactId(), null);
     }
 
     private void validateReferences(AssetEdit edit) {
@@ -178,7 +150,7 @@ public class AssetEditApprovalService {
 
     private AssetVisual requireVisual(long projectId, Long assetId, long visualId, boolean lock) {
         AssetVisual visible = assetRepository.findVisual(visualId).orElseThrow(AssetEditApprovalService::notFound);
-        if (assetId != null && !assetId.equals(visible.getProjectAssetId())) {
+        if (!assetId.equals(visible.getProjectAssetId())) {
             throw notFound();
         }
         requireAsset(projectId, visible.getProjectAssetId());
@@ -205,5 +177,5 @@ public class AssetEditApprovalService {
 
     /** 只包含当前目标的业务信息和需要比较的引用，避免引入预览地址。 */
     public record Snapshot(String assetName, Fields fields, Long primaryVisualId, SaveVisual visual, Long currentArtifactId,
-                           Boolean chapterLinked, Long shotImageArtifactId) { }
+                           Boolean chapterLinked) { }
 }

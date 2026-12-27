@@ -44,7 +44,8 @@ class CreativeStepDispatcherTests {
         when(registry.require(original.stepType())).thenReturn(executor);
         RuntimeException failure = new RuntimeException("test-late-worker");
         doThrow(failure).when(executor).execute(original);
-        var dispatcher = new CreativeStepDispatcher(claims, registry, lifecycle, Runnable::run);
+        var dispatcher = new CreativeStepDispatcher(claims, registry, lifecycle, Runnable::run,
+                Runnable::run, mock(CreativeStepRepository.class), mock(CreativeRunRepository.class));
         dispatcher.dispatchAsync("step", 1L);
         verify(lifecycle).fail(original, failure);
         verify(claims).claim("step", 1L);

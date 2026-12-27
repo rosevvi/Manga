@@ -13,11 +13,9 @@ import com.manga.agent.domain.CreativeRuntimeMessages;
 import com.manga.service.ProjectRevisionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -39,8 +37,7 @@ public class ToolExecutionSupport {
     }
     /** 仅授权不变的结果读取和带项目版本的领域读取进入缓存。 */
     public String cacheKey(CapabilityName name, String fingerprint, AgentRuntimeContext context) {
-        if (name == CapabilityName.READ_DELEGATED_RESULT) { return fingerprint; }
-        if (!CapabilityName.phaseTwoReadOnlyCapabilities().contains(name) || Objects.isNull(context.projectId())) { return null; }
+        if (!CapabilityName.projectReadCapabilities().contains(name) || Objects.isNull(context.projectId())) { return null; }
         return fingerprint + ":" + revisions.lock(context.projectId(), context.userId()).getRevision();
     }
     /** 时间线与模型只获得领域错误说明，不返回 SQL 或框架异常。 */

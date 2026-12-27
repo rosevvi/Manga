@@ -39,13 +39,13 @@ public class GetProjectOverviewCapability extends AbstractProjectReadCapability 
                 project.getName(),
                 project.getDescription(),
                 project.getGenre(),
+                project.getVisualTheme(),
                 project.getAspectRatio(),
                 project.getArtStyle(),
                 project.getArtStyleDescription(),
                 project.getStatus(),
-                project.getWorkflowStage(),
-                project.getShotCount()
-        ), CapabilitySummary.project(project.getId(), project.getName(), project.getShotCount()));
+                project.getWorkflowStage()
+        ), CapabilitySummary.project(project.getId(), project.getName()));
     }
 
     /** Director 可见的项目概览投影。 */
@@ -54,12 +54,12 @@ public class GetProjectOverviewCapability extends AbstractProjectReadCapability 
             /** 项目名称。 */ String name,
             /** 项目简介。 */ String description,
             /** 项目题材。 */ String genre,
+            /** 题材风格。 */ String visualTheme,
             /** 默认画面比例。 */ String aspectRatio,
             /** 画风预设。 */ String artStyle,
             /** 自定义画风说明。 */ String artStyleDescription,
             /** 项目状态。 */ ProjectStatus status,
-            /** 当前创作阶段。 */ ProjectWorkflowStage workflowStage,
-            /** 已创建分镜数量。 */ Integer shotCount
+            /** 当前创作阶段。 */ ProjectWorkflowStage workflowStage
     ) {
     }
 }

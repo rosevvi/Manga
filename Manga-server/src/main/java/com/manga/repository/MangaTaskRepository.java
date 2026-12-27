@@ -44,7 +44,5 @@ public class MangaTaskRepository {
         return Optional.ofNullable(unitMapper.selectOne(Wrappers.<MangaTaskUnit>lambdaQuery()
                 .eq(MangaTaskUnit::getTaskId, taskId).eq(MangaTaskUnit::getUnitIndex, index)));
     }
-    public List<MangaTaskUnit> findUnits(long taskId) { return unitMapper.findByTaskId(taskId); }
     public void update(MangaTask task) { taskMapper.updateProgress(task); }
-    public void updateUnit(MangaTaskUnit unit) { unitMapper.updateById(unit); }
 }

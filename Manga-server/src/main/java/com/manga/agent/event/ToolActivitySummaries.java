@@ -32,11 +32,6 @@ public class ToolActivitySummaries {
                         reused, callCount, visible.actionLabel(), visible.target(), failure));
     }
 
-    /** 开始事件可能先于工具结束，读取已有摘要时不提前移除。 */
-    public synchronized Summary peek(String runId, String stepId, long epoch, String callId) {
-        return summaries.get(key(runId, stepId, epoch, callId));
-    }
-
     /** 每个工具完成只消费一次；进程退出或旧事件缺失摘要时安全退回名称和状态。 */
     public synchronized Summary take(String runId, String stepId, long epoch, String callId) {
         String key = key(runId, stepId, epoch, callId);

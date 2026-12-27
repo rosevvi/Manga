@@ -29,8 +29,6 @@ public class CreativeStep {
     private String stepId;
     /** 所属 Run 标识。 */
     private String runId;
-    /** 可选父步骤标识。 */
-    private String parentStepId;
     /** 执行器路由使用的步骤类型。 */
     private CreativeStepType stepType;
     /** 当前步骤状态。 */
@@ -61,22 +59,8 @@ public class CreativeStep {
     private String blueprintFingerprint;
     /** AgentScope 状态恢复使用的会话标识。 */
     private String stateSessionId;
-    /** 所属委派计划，根步骤为空。 */
-    private String delegationPlanId;
-    /** 计划内节点名。 */
-    private String nodeKey;
-    /** 委派树深度，根为零。 */
-    private Integer delegationDepth;
-    /** 已物化的委派轮数。 */
-    private Integer delegationRound;
-    /** 经过校验的不可变 Worker 结果。 */
+    /** 章节资产写入后的可重放收据。 */
     private String resultJson;
-    /** 本步骤已读取的跨轮次候选及评审引用，仅用于修订来源校验。 */
-    private String readResultStepIdsJson;
-    /** 汇合后给父步骤的摘要和结果引用。 */
-    private String continuationJson;
-    /** 已预留模型预算的最近执行代次。 */
-    private Long reservedEpoch;
     /** 成功时固化的输出 JSON。 */
     private String outputJson;
     /** 失败错误机器编码。 */

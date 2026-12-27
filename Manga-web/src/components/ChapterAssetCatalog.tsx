@@ -92,7 +92,7 @@ function initialAssetSelection(): { category: string; assetId: number | null } {
   return { category: validCategory, assetId: parsedId }
 }
 
-/** 剧本和分镜共用章节资产的读取、选择和待生成图片刷新。 */
+/** 读取和选择章节资产，刷新待生成的图片。 */
 export function useChapterAssetCatalog(
   accessToken: string,
   projectId: number | string,
@@ -201,13 +201,13 @@ export function useChapterAssetCatalog(
 
   const select = (value: string, assetId: number | null = null) => setSelection({ category: value, assetId })
 
-  const refresh = useCallback(async (force = true) => {
+  const refresh = useCallback(async () => {
     const stamp = ++request.current
     try {
       const result = await queryClient.fetchQuery({
         queryKey: queryKeys.projects.chapterAssets(projectId, chapterId),
         queryFn: () => listChapterAssets(accessToken, projectId, chapterId),
-        ...(force ? { staleTime: 0 } : {}),
+        staleTime: 0,
       })
       if (stamp === request.current) {
         setChapterAssets(result)
@@ -223,10 +223,10 @@ export function useChapterAssetCatalog(
   useEffect(() => {
     const cached = queryClient.getQueryData<any[]>(queryKeys.projects.chapterAssets(projectId, chapterId)) ?? null
     setChapterAssets(cached)
-    void refresh(false)
+    void refresh()
     const onProjectChange = (event: Event) => {
       const detail = (event as CustomEvent).detail
-      if (String(detail?.projectId) === String(projectId)) void refresh(true)
+      if (String(detail?.projectId) === String(projectId)) void refresh()
     }
     window.addEventListener(CREATIVE_PROJECT_CHANGED, onProjectChange)
     window.addEventListener(OPEN_CREATIVE_TASK, onProjectChange)

@@ -8,9 +8,6 @@ import java.util.List;
 /** MiniMax 的文本目录和 H3 媒体协议使用同一服务根地址。 */
 public final class MiniMaxEndpoint {
     private static final int MAX_PORT = 65535;
-    public static final String MAX_VIDEO_MODEL = "MiniMax-H3-Max";
-    private static final List<String> VIDEO_MODELS = List.of(
-            "MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", MAX_VIDEO_MODEL);
 
     private MiniMaxEndpoint() { }
 
@@ -35,7 +32,7 @@ public final class MiniMaxEndpoint {
         return path.endsWith("/v1") || path.endsWith("/v2") ? base.substring(0, base.lastIndexOf('/')) : base;
     }
 
-    /** 模型目录、对话及图片使用 v1，视频由适配器单独拼接 v2。 */
+    /** 模型目录、对话及图片使用 v1。 */
     public static String v1BaseUrl(String address) {
         return rootBaseUrl(address) + "/v1";
     }
@@ -43,7 +40,6 @@ public final class MiniMaxEndpoint {
     /** 文本目录不保证包含媒体，按已实现的协议列出媒体选项。 */
     public static List<String> mediaModels(AiModelType type) {
         if (type == AiModelType.IMAGE) return List.of("MiniMax-H3-Image");
-        if (type == AiModelType.VIDEO) return VIDEO_MODELS;
         return List.of();
     }
 }

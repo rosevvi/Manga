@@ -2,13 +2,11 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowRight, Check, Copy, FileCode2, Save, ShieldCheck } from 'lucide-react'
 import {
-  AGENT_BUDGET_LABEL,
   AGENT_MODEL_SELECTION_LABEL,
   AGENT_PERMISSION_LABEL,
   AGENT_ROLE_LABEL,
   capabilityDisplayName,
   isSingleTurnDraftRole,
-  newAgentDefinition,
 } from '@/constants/agentProfile'
 import type { AgentCapabilityOption, AgentDefinitionDraft } from '@/types/agentProfile'
 import { toast } from '@/stores/toastStore'
@@ -20,23 +18,18 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 
 const COPY_FEEDBACK_MS = 1600
-const BUDGET_FIELDS = Object.keys(AGENT_BUDGET_LABEL) as Array<keyof AgentDefinitionDraft['budget']>
 
 interface AdminAgentConfigFormProps {
-  creating: boolean
-  builtIn: boolean
   canEdit: boolean
   busy: boolean
   versionNumber: number | null
   hasUnsavedDraftChanges: boolean
-  newProfileId: string
   definition: AgentDefinitionDraft
   modelNamesText: string
   providers: string[]
   allCapabilities: AgentCapabilityOption[]
   eligibleCapabilities: AgentCapabilityOption[]
   enabledCapabilities: AgentCapabilityOption[]
-  onNewProfileIdChange: (value: string) => void
   onUpdateField: <K extends keyof AgentDefinitionDraft>(field: K, value: AgentDefinitionDraft[K]) => void
   onModelNamesTextChange: (value: string) => void
   onOpenCapabilityDetail: (capabilityName: string) => void
@@ -46,20 +39,16 @@ interface AdminAgentConfigFormProps {
 
 /** Agent 基础信息、能力白名单、系统提示词、模型策略与预算配置表单。 */
 export default function AdminAgentConfigForm({
-  creating,
-  builtIn,
   canEdit,
   busy,
   versionNumber,
   hasUnsavedDraftChanges,
-  newProfileId,
   definition,
   modelNamesText,
   providers,
   allCapabilities,
   eligibleCapabilities,
   enabledCapabilities,
-  onNewProfileIdChange,
   onUpdateField,
   onModelNamesTextChange,
   onOpenCapabilityDetail,
@@ -79,13 +68,6 @@ export default function AdminAgentConfigForm({
     }
   }, [])
 
-  const roleOptions = useMemo(
-    () => Object.entries(AGENT_ROLE_LABEL)
-      .filter(([value]) => (value !== 'chapter_asset_extractor' && !isSingleTurnDraftRole(value)) || definition.role === value)
-      .map(([value, label]) => ({ value, label })),
-    [definition.role],
-  )
-
   const permissionOptions = useMemo(() => {
     const list = [{ value: 'READ_ONLY', label: AGENT_PERMISSION_LABEL.READ_ONLY }]
     if (isAssetExtractor) {
@@ -99,9 +81,8 @@ export default function AdminAgentConfigForm({
 
   const modelSelectionOptions = useMemo(
     () => Object.entries(AGENT_MODEL_SELECTION_LABEL)
-      .filter(([value]) => definition.role !== 'manga_director' || value !== 'INHERIT_PARENT')
       .map(([value, label]) => ({ value, label })),
-    [definition.role],
+    [],
   )
 
   const copyPrompt = async () => {
@@ -129,9 +110,7 @@ export default function AdminAgentConfigForm({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold text-zinc-200">{t('adminAgents.config.basicInfo')}</h3>
             <span className="text-[11px] text-zinc-500">
-              {creating
-                ? t('adminAgents.config.newDraftTag')
-                : t('adminAgents.config.versionTag', {
+              {t('adminAgents.config.versionTag', {
                     version: versionNumber ?? 1,
                     state: canEdit
                       ? t('adminAgents.config.draftEditable')
@@ -139,21 +118,6 @@ export default function AdminAgentConfigForm({
                   })}
             </span>
           </div>
-
-          {creating && (
-            <div className="space-y-1.5">
-              <Label>{t('adminAgents.config.profileId')}</Label>
-              <Input
-                required
-                disabled={busy}
-                value={newProfileId}
-                pattern="[a-z][a-z0-9_]{2,63}"
-                placeholder={t('adminAgents.config.profileIdPlaceholder')}
-                onChange={(event) => onNewProfileIdChange(event.target.value)}
-                className="font-mono text-xs"
-              />
-            </div>
-          )}
 
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1.5">
@@ -169,21 +133,7 @@ export default function AdminAgentConfigForm({
             </div>
             <div className="space-y-1.5">
               <Label>{t('adminAgents.config.roleFamily')}</Label>
-              <WorkspaceSelect
-                label={t('adminAgents.config.roleFamily')}
-                disabled={busy || !canEdit || (builtIn && !creating)}
-                value={definition.role}
-                options={roleOptions}
-                onChange={(val) => {
-                  const role = String(val)
-                  onUpdateField('role', role)
-                  onUpdateField('permissionPolicy', 'READ_ONLY')
-                  onUpdateField('capabilities', newAgentDefinition().capabilities)
-                  if (role === 'manga_director' && definition.model.selection === 'INHERIT_PARENT') {
-                    onUpdateField('model', { ...definition.model, selection: 'USER_SELECTABLE' })
-                  }
-                }}
-              />
+              <Input readOnly value={AGENT_ROLE_LABEL[definition.role]} />
             </div>
             <div className="space-y-1.5">
               <Label>{t('adminAgents.config.permissionPolicy')}</Label>
@@ -417,42 +367,18 @@ export default function AdminAgentConfigForm({
               </div>
             </div>
           </div>
-
-          <div className="space-y-3.5 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
-            <h3 className="text-xs font-semibold text-zinc-200">{t('adminAgents.config.budgetTitle')}</h3>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {BUDGET_FIELDS.map((field) => (
-                <div key={field} className="space-y-1.5">
-                  <Label className="truncate text-[11px]">{AGENT_BUDGET_LABEL[field]}</Label>
-                  <Input
-                    required
-                    disabled={busy || !canEdit || isPromptDesigner}
-                    type="number"
-                    min={field === 'maxRepairRounds' ? 0 : 1}
-                    value={definition.budget[field]}
-                    onChange={(event) => onUpdateField('budget', {
-                      ...definition.budget,
-                      [field]: Number(event.target.value),
-                    })}
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
         </section>
       </div>
 
       {canEdit && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.1] bg-[#141418] px-4 py-3">
           <span className="text-xs text-zinc-400">
-            {creating
-              ? t('adminAgents.config.footerCreateHint')
-              : hasUnsavedDraftChanges
+            {hasUnsavedDraftChanges
                 ? t('adminAgents.config.footerUnsavedHint')
                 : t('adminAgents.config.footerSyncedHint')}
           </span>
           <div className="flex items-center gap-2">
-            {!creating && !hasUnsavedDraftChanges && versionNumber != null && (
+            {!hasUnsavedDraftChanges && versionNumber != null && (
               <Button
                 type="button"
                 variant="secondary"
@@ -465,7 +391,7 @@ export default function AdminAgentConfigForm({
             )}
             <Button type="submit" size="sm" disabled={busy}>
               <Save size={13} />
-              <span>{creating ? t('adminAgents.config.createDraft') : t('adminAgents.header.saveDraft')}</span>
+              <span>{t('adminAgents.header.saveDraft')}</span>
             </Button>
           </div>
         </div>

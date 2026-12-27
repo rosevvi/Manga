@@ -41,7 +41,7 @@ public class GetProjectTaskCapability implements MangaAgentCapability {
             default -> "任务尚未结束";
         };
         return new CapabilityResult(mapper.valueToTree(result), new CapabilitySummary(null, summary,
-                "查询项目任务", new CapabilityTarget(CapabilityTarget.Kind.PROJECT_TASK, result.runId(), null)));
+                "查询项目任务", new CapabilityTarget(CapabilityTarget.Kind.PROJECT_TASK, result.runId())));
     }
 
 }

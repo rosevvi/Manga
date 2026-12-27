@@ -39,11 +39,13 @@ class CreativeRunQueryServiceTests {
                 .permissionPolicy(AgentPermissionPolicy.READ_ONLY)
                 .engineVersion("durable-v1")
                 .workflowVersion("v1")
-                .status(CreativeRunStatus.QUEUED)
+                .status(CreativeRunStatus.QUEUED).nextSequence(8L)
                 .build();
         when(repository.findOwned(RUN_ID, USER_ID)).thenReturn(Optional.of(run));
 
-        assertThat(service.findOwned(RUN_ID, USER_ID).status()).isEqualTo(CreativeRunStatus.QUEUED);
+        var response = service.findOwned(RUN_ID, USER_ID);
+        assertThat(response.status()).isEqualTo(CreativeRunStatus.QUEUED);
+        assertThat(response.throughSequence()).isEqualTo(7L);
     }
 
     @Test

@@ -35,21 +35,14 @@ class PromptDraftStepReaderTests {
     private CreativeStepRepository stepRepository;
 
     @Test
-    void readsRootStepPayloadAndIgnoresChildSteps() {
+    void readsPromptStepPayload() {
         PromptDraftStepReader reader = new PromptDraftStepReader(stepRepository, codec);
-        CreativeStep child = new CreativeStep();
-        child.setStepId("step-child");
-        child.setParentStepId("step-root");
-        child.setInputJson("{}");
-        child.setOutputJson("{}");
-
         CreativeStep root = new CreativeStep();
         root.setStepId("step-root");
-        root.setParentStepId(null);
         root.setInputJson(codec.write(new CreativeStepInput("{\"snapshot\":true}", CreativeOperationType.GENERATE_WORLD_BIBLE, null)));
         root.setOutputJson(codec.write(new AgentStepResult("{\"renderingMedium\":\"2D\"}")));
 
-        when(stepRepository.findByRunId("run-1")).thenReturn(List.of(child, root));
+        when(stepRepository.findByRunId("run-1")).thenReturn(List.of(root));
 
         Optional<CompletedPromptDraftStep> result = reader.readCompletedRoot("run-1");
 

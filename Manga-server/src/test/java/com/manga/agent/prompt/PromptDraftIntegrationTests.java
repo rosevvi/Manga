@@ -2,10 +2,8 @@ package com.manga.agent.prompt;
 
 import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 
-import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.harness.MangaAgentInvoker;
-import com.manga.agent.profile.AgentProfileKey;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetKind;
@@ -13,10 +11,8 @@ import com.manga.common.exception.BusinessException;
 import com.manga.entity.AiProviderConfig;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.ProjectAsset;
-import com.manga.entity.StoryboardShot;
 import com.manga.repository.AiProviderConfigRepository;
 import com.manga.repository.ProjectAssetRepository;
-import com.manga.repository.StoryboardShotRepository;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import org.junit.jupiter.api.Test;
@@ -49,41 +45,9 @@ class PromptDraftIntegrationTests {
     private static final String ACTOR = "test:prompt-draft";
     @Autowired private PromptDraftService drafts;
     @Autowired private ProjectAssetRepository assets;
-    @Autowired private StoryboardShotRepository shots;
     @Autowired private JdbcTemplate db;
     @MockitoBean private MangaAgentInvoker model;
     @MockitoBean private AiProviderConfigRepository configs;
-
-    @Test
-    void videoDraftUsesUnsavedFieldsAndActualVideoSettingsWithoutWritingToShot() {
-        long project = project();
-        long shot = shots.create(StoryboardShot.builder().projectId(project).shotNumber("1").sortOrder(1)
-                .title("已保存的镜头").content("早晨海岸").videoPrompt("旧提示词").createdBy(ACTOR).updatedBy(ACTOR).build()).getId();
-        configureModel();
-        var instruction = new AtomicReference<String>();
-        String candidate = "夜雨里阿宁跨上渡船。阿宁低声说「快走」，木桨入水。竖幅，8秒。";
-        when(model.invoke(any(), any(), any())).thenAnswer(call -> {
-            AgentBlueprint blueprint = call.getArgument(0);
-            assertThat(blueprint.profileKey()).isEqualTo(AgentProfileKey.PROMPT_DESIGNER);
-            assertThat(blueprint.capabilities()).isEmpty();
-            instruction.set(call.getArgument(2));
-            return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block", "{\"value\":\"" + candidate + "\"}"));
-        });
-        var form = new PromptDraftRequest.ShotDraft("渡口", "石阶", "中景", "缓推", 12,
-                "夜雨里阿宁跨上渡船", "阿宁：快走", "木桨入水", "", 8, "9:16");
-        var request = new PromptDraftRequest(UUID.randomUUID().toString(), PromptDraftRequest.Field.VIDEO_PROMPT,
-                null, null, null, shot, null, form);
-        var started = drafts.start(project, USER, request);
-        var result = complete(project, started);
-        assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
-        assertThat(result.value()).isEqualTo(candidate);
-        assertThat(instruction.get()).contains("The downstream video model ONLY sees your compiled prompt", "夜雨里阿宁跨上渡船", "阿宁：快走", "木桨入水",
-                "\"seconds\":8", "\"aspectRatio\":\"9:16\"").doesNotContain("早晨海岸", "旧提示词");
-        assertThat(shots.findByProjectAndId(project, shot).orElseThrow().getVideoPrompt()).isEqualTo("旧提示词");
-        assertThat(drafts.start(project, USER, request)).isEqualTo(result);
-        long otherProject = project();
-        assertThatThrownBy(() -> drafts.find(otherProject, USER, result.runId())).isInstanceOf(BusinessException.class);
-    }
 
     @Test
     void imageDraftUsesUnsavedVisualSettingsAndOnlySameAssetReferences() {
@@ -98,7 +62,7 @@ class PromptDraftIntegrationTests {
             return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block", "{\"value\":\"阿宁的三视图\"}"));
         });
         var draft = new PromptDraftRequest.ImageDraft(AssetVisualKind.TURNAROUND, "三视图同一比例", null,
-                List.of(front), 1536, 1024);
+                List.of(front), null, 1536, 1024);
         var result = complete(project, drafts.start(project, USER, imageRequest(character, draft)));
         assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
         assertThat(result.value()).isEqualTo("阿宁的三视图");
@@ -106,34 +70,36 @@ class PromptDraftIntegrationTests {
         assertThat(assets.findVisuals(List.of(character))).hasSize(1);
         var foreignFront = front(character(project(), "异域旅人"), "异界披风");
         var wrongReference = new PromptDraftRequest.ImageDraft(AssetVisualKind.TURNAROUND, "", null,
-                List.of(foreignFront), 1536, 1024);
+                List.of(foreignFront), null, 1536, 1024);
         assertThatThrownBy(() -> drafts.start(project, USER, imageRequest(character, wrongReference)))
                 .isInstanceOf(BusinessException.class);
     }
 
     @Test
-    void frontImageDraftResolvesArtStylePresetEnforcesWhiteBackgroundAndSupportsLongEnglishPrompts() {
+    void frontImageDraftResolvesArtStylePresetEnforcesWhiteBackgroundAndSupportsLongChinesePrompts() {
         long project = projectWithPresetStyle("玄鉴仙族", "家族修仙群像古风世界观", "anime_cn", "16:9");
         long character = character(project, "李通崖");
         configureModel();
         var instruction = new AtomicReference<String>();
-        String longEnglishPrompt = "Official anime character design reference sheet, full-body front view, "
-                + "pure solid seamless white background (#FFFFFF). " + "Detailed layered robe texture. ".repeat(35);
+        String longChinesePrompt = "【视图与构图】全身正视，纯白背景（#FFFFFF）。"
+                + "【服饰与配饰】青色外袍采用棉麻质地，袖口为深蓝镶边。".repeat(32);
         when(model.invoke(any(), any(), any())).thenAnswer(call -> {
             instruction.set(call.getArgument(2));
             return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block",
-                    "{\"value\":\"" + longEnglishPrompt + "\"}"));
+                    "{\"value\":\"" + longChinesePrompt + "\"}"));
         });
 
-        var draft = new PromptDraftRequest.ImageDraft(AssetVisualKind.FRONT, "", "", List.of(), 1024, 1536);
+        var draft = new PromptDraftRequest.ImageDraft(AssetVisualKind.FRONT, "", "", List.of(), null, 1024, 1536);
         var request = new PromptDraftRequest(UUID.randomUUID().toString(), PromptDraftRequest.Field.IMAGE_PROMPT,
-                null, character, null, null, draft, null, "Add a subtle scar above his left eyebrow");
+                null, character, null, draft, "Add a subtle scar above his left eyebrow", null);
         var result = complete(project, drafts.start(project, USER, request));
 
         assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
-        assertThat(result.value()).hasSizeGreaterThan(500).isEqualTo(longEnglishPrompt.strip());
+        assertThat(result.value()).startsWith("【统一画风】2D手绘动画").containsOnlyOnce("【统一画风】")
+                .contains("避免：3D建模渲染").endsWith("\n" + longChinesePrompt);
         assertThat(instruction.get())
-                .contains("PURE ENGLISH", "#FFFFFF", "Modern Chinese animation style",
+                .doesNotContain("PURE ENGLISH", "NO Chinese inside value")
+                .contains("简体中文", "【视图与构图】", "#FFFFFF", "白底设定图补充：2D手绘设定图",
                         "家族修仙群像古风世界观", "Add a subtle scar above his left eyebrow");
     }
 
@@ -151,37 +117,12 @@ class PromptDraftIntegrationTests {
                     "{\"value\":\"Official character design reference sheet, full-body 90-degree side profile view.\"}"));
         });
 
-        var sideDraft = new PromptDraftRequest.ImageDraft(AssetVisualKind.SIDE, "", "", List.of(), 1024, 1536);
+        var sideDraft = new PromptDraftRequest.ImageDraft(AssetVisualKind.SIDE, "", "", List.of(), null, 1024, 1536);
         var result = complete(project, drafts.start(project, USER, imageRequest(character, sideDraft)));
 
         assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
         assertThat(instruction.get())
                 .contains("90-degree side profile view", "Tall young cultivator in muted indigo linen robe with bronze belt");
-    }
-
-    @Test
-    void translatesEnglishPromptToChineseAndBackToEnglish() {
-        long project = project();
-        configureModel();
-        var instruction = new AtomicReference<String>();
-        when(model.invoke(any(), any(), any())).thenAnswer(call -> {
-            instruction.set(call.getArgument(2));
-            return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block",
-                    "{\"value\":\"官方动画角色正面全身设定图，纯白无影底（#FFFFFF）。\"}"));
-        });
-
-        var translateRequest = new PromptTranslateRequest(
-                UUID.randomUUID().toString(),
-                PromptDraftRequest.Field.IMAGE_PROMPT,
-                "Official anime character design reference sheet, pure solid white background (#FFFFFF).",
-                PromptLanguage.EN,
-                PromptLanguage.ZH,
-                AssetVisualKind.FRONT);
-        var result = complete(project, drafts.startTranslation(project, USER, translateRequest));
-
-        assertThat(result.status()).as(result.errorMessage()).isEqualTo(CreativeRunStatus.COMPLETED);
-        assertThat(result.value()).contains("纯白无影底");
-        assertThat(instruction.get()).contains("Simplified Chinese", "pureWhiteBackground=true");
     }
 
     private long projectWithPresetStyle(String title, String description, String artStyle, String aspectRatio) {
@@ -205,7 +146,7 @@ class PromptDraftIntegrationTests {
 
     private static PromptDraftRequest imageRequest(long asset, PromptDraftRequest.ImageDraft image) {
         return new PromptDraftRequest(UUID.randomUUID().toString(), PromptDraftRequest.Field.IMAGE_PROMPT,
-                null, asset, null, null, image, null);
+                null, asset, null, image, null, null);
     }
 
     private long character(long project, String name) {

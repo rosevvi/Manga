@@ -9,7 +9,6 @@ import com.manga.entity.AssetVisual;
 import com.manga.entity.CreativeChangeSet;
 import com.manga.entity.ProjectAsset;
 import com.manga.repository.ProjectAssetRepository;
-import com.manga.repository.StoryboardShotRepository;
 import com.manga.service.ProjectAssetService;
 import com.manga.service.ProjectRevisionService;
 import jakarta.validation.Validation;
@@ -92,7 +91,7 @@ class AssetEditApprovalServiceTests {
     }
 
     private AssetEditApprovalService service(ChangeSetCodec codec) {
-        return new AssetEditApprovalService(codec, assets, repository, mock(StoryboardShotRepository.class), mock(ProjectRevisionService.class));
+        return new AssetEditApprovalService(codec, assets, repository, mock(ProjectRevisionService.class));
     }
 
     private ProjectAsset asset() {

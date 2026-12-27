@@ -22,8 +22,6 @@ import {
 import {
   AI_CONFIG_LIMITS,
   AI_PROXY_OPTIONS,
-  MODEL_LIST_UNSUPPORTED_PROVIDERS,
-  VECTRON_MODEL_EXAMPLE,
 } from '@/constants/aiProvider'
 import { toast } from '@/stores/toastStore'
 import type {
@@ -116,9 +114,8 @@ export default function AiProviderEditorDialog({
 
   const proxyEnabled = form.proxyType !== 'NONE'
   const proxyInvalid = isProxyInvalid(form)
-  const modelListSupported = !MODEL_LIST_UNSUPPORTED_PROVIDERS.has(form.providerType)
   const gatewayAddressChanged = editingConfig?.providerType === form.providerType
-    && ['MINIMAX', 'VECTRON_MINIMAX'].includes(form.providerType)
+    && form.providerType === 'MINIMAX'
     && form.baseUrl.trim().replace(/\/+$/, '') !== editingConfig.baseUrl
   const savedKey = Boolean(
     editingConfig?.hasApiKey && !replacingKey && !gatewayAddressChanged && form.providerType === editingConfig.providerType,
@@ -153,10 +150,6 @@ export default function AiProviderEditorDialog({
     configId: number | undefined,
     { silent = false, openMenu = true }: { silent?: boolean; openMenu?: boolean } = {},
   ) => {
-    if (MODEL_LIST_UNSUPPORTED_PROVIDERS.has(targetForm.providerType)) {
-      if (!silent) toast.info(t('aiConfig.modelListUnsupported'))
-      return
-    }
     if (!targetForm.baseUrl.trim() || isProxyInvalid(targetForm)) {
       return
     }
@@ -204,7 +197,7 @@ export default function AiProviderEditorDialog({
       const initialForm = formFromConfig(editingConfig)
       setForm(initialForm)
       // 编辑已有配置时静默预拉取模型列表，点击模型框即可直接选择
-      if (initialForm.baseUrl.trim() && !MODEL_LIST_UNSUPPORTED_PROVIDERS.has(initialForm.providerType)) {
+      if (initialForm.baseUrl.trim()) {
         void fetchModelList(initialForm, editingConfig.id, { silent: true, openMenu: false })
       }
     } else {
@@ -309,8 +302,7 @@ export default function AiProviderEditorDialog({
     setForm((current) => {
       const changed = providerType !== current.providerType
       const previousProvider = providerLookup.get(current.providerType)
-      const vectron = providerType === 'VECTRON_MINIMAX'
-      const applyUrl = !current.baseUrl || current.baseUrl === previousProvider?.baseUrl || (changed && vectron)
+      const applyUrl = !current.baseUrl || current.baseUrl === previousProvider?.baseUrl
       const modelType: AiCapability = provider.capabilities.includes(current.modelType)
         ? current.modelType
         : provider.capabilities[0] ?? 'TEXT'
@@ -321,7 +313,7 @@ export default function AiProviderEditorDialog({
         apiKey: changed ? '' : current.apiKey,
         name: usePresetName && !current.name ? provider.label : current.name,
         baseUrl: applyUrl ? provider.baseUrl ?? '' : current.baseUrl,
-        defaultModel: changed ? (vectron ? VECTRON_MODEL_EXAMPLE : '') : current.defaultModel,
+        defaultModel: changed ? '' : current.defaultModel,
       }
     })
   }
@@ -408,12 +400,11 @@ export default function AiProviderEditorDialog({
     onSubmit(buildConfigPayload(form), editingConfig?.id ?? null)
   }
 
-  const vectron = form.providerType === 'VECTRON_MINIMAX'
   const miniMax = form.providerType === 'MINIMAX'
-  const miniMaxExample = { TEXT: 'MiniMax-M3', IMAGE: 'MiniMax-H3-Image', VIDEO: 'MiniMax-H3' }[form.modelType]
+  const miniMaxExample = { TEXT: 'MiniMax-M3', IMAGE: 'MiniMax-H3-Image' }[form.modelType]
   const currentProvider = providerLookup.get(form.providerType)
   const currentCapabilities = currentProvider?.capabilities ?? ['TEXT']
-  const canFetchModels = Boolean(modelListSupported && form.baseUrl.trim() && !proxyInvalid && !fetchingModels && !saving)
+  const canFetchModels = Boolean(form.baseUrl.trim() && !proxyInvalid && !fetchingModels && !saving)
 
   return (
     <Dialog
@@ -540,15 +531,9 @@ export default function AiProviderEditorDialog({
                     placeholder="https://api.example.com"
                     className="h-8.5 text-[13px]"
                   />
-                  {vectron && (
-                    <p className="text-[11px] text-zinc-400">
-                      支持 Vectron 或自建网关，填写根地址或 /v2 地址。测试连接只查询任务列表。
-                      {gatewayAddressChanged && '更换地址后请重新填写该网关的 API Key。'}
-                    </p>
-                  )}
                   {miniMax && (
                     <p className="text-[11px] text-zinc-400">
-                      支持 MiniMax 官方地址或自建 HTTP / HTTPS 网关，例如 https://ai.example.com:8443/minimax/v1。请为文本、图片、视频分别保存配置。
+                      支持 MiniMax 官方地址或自建 HTTP / HTTPS 网关，例如 https://ai.example.com:8443/minimax/v1。请为文本、图片分别保存配置。
                       {gatewayAddressChanged && '更换地址后请重新填写该网关的 API Key。'}
                       {form.modelType !== 'TEXT' && '媒体模型列表仅供参考，可手动输入其他模型名。连接测试仅检查服务访问，不会生成内容。'}
                     </p>
@@ -612,19 +597,17 @@ export default function AiProviderEditorDialog({
                         </span>
                       )}
                     </div>
-                    {modelListSupported && (
-                      <button
-                        type="button"
-                        disabled={!canFetchModels}
-                        onClick={() => { void fetchModelList(form, editingConfig?.id, { silent: false, openMenu: true }) }}
-                        className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 text-[10px] font-medium text-zinc-200 transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        {fetchingModels
-                          ? <LoaderCircle className="h-2.5 w-2.5 animate-spin" />
-                          : <RefreshCw className="h-2.5 w-2.5" />}
-                        <span>{t(fetchingModels ? 'aiConfig.fetchingModels' : 'aiConfig.fetchModels')}</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={!canFetchModels}
+                      onClick={() => { void fetchModelList(form, editingConfig?.id, { silent: false, openMenu: true }) }}
+                      className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 text-[10px] font-medium text-zinc-200 transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {fetchingModels
+                        ? <LoaderCircle className="h-2.5 w-2.5 animate-spin" />
+                        : <RefreshCw className="h-2.5 w-2.5" />}
+                      <span>{t(fetchingModels ? 'aiConfig.fetchingModels' : 'aiConfig.fetchModels')}</span>
+                    </button>
                   </div>
 
                   <div className="relative">
@@ -652,7 +635,7 @@ export default function AiProviderEditorDialog({
                         }
                       }}
                       onKeyDown={handleModelKeyDown}
-                      placeholder={vectron ? VECTRON_MODEL_EXAMPLE : miniMax ? miniMaxExample : t('aiConfig.modelPlaceholder')}
+                      placeholder={miniMax ? miniMaxExample : t('aiConfig.modelPlaceholder')}
                       className={cn('h-8.5 text-[13px]', fetchedModels && fetchedModels.length > 0 && 'pr-8')}
                     />
 
@@ -727,12 +710,6 @@ export default function AiProviderEditorDialog({
                       </div>
                     )}
                   </div>
-
-                  {vectron && (
-                    <p className="text-[10px] leading-tight text-muted-foreground">
-                      Vectron 推荐填写 {VECTRON_MODEL_EXAMPLE}，可改为网关实际使用的模型名。
-                    </p>
-                  )}
                 </div>
 
                 <div
@@ -887,61 +864,30 @@ export default function AiProviderEditorDialog({
                   </div>
                 )}
 
-                {form.modelType === 'VIDEO' && (
-                  <div className="space-y-2 rounded-xl border border-sky-500/25 bg-sky-500/[0.05] p-2.5 sm:col-span-2">
+                {form.modelType === 'IMAGE' && (
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:col-span-2">
                     <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <strong className="block text-xs font-medium text-sky-100">自定义视频模型能力声明（可选覆盖）</strong>
-                        <small className="block text-[10px] text-zinc-400">
-                          适用于新上线模型或私有网关，开启后精确控制首尾帧、多图参考、原生音频与动作参考支持，不再依赖模型名猜测。
-                        </small>
-                      </div>
-                      <Switch
-                        checked={form.enableCapabilityOverride}
-                        onCheckedChange={(checked) => updateForm('enableCapabilityOverride', checked)}
-                        aria-label="启用自定义视频能力声明"
-                      />
+                      <strong className="text-xs text-zinc-200">限定该模型的生图能力</strong>
+                      <Switch aria-label="限定生图能力" checked={form.enableCapabilityOverride}
+                        onCheckedChange={v => updateForm('enableCapabilityOverride', v)} />
                     </div>
-                    {form.enableCapabilityOverride && (
-                      <div className="space-y-2 border-t border-white/[0.08] pt-2">
-                        <div className="grid grid-cols-2 gap-1.5 text-[11px] text-zinc-200 sm:grid-cols-4">
-                          <label className="inline-flex items-center gap-1.5">
-                            <input type="checkbox" checked={form.capSupportsLastFrame} onChange={(e) => updateForm('capSupportsLastFrame', e.target.checked)} />
-                            <span>支持尾帧 (FLF2V)</span>
-                          </label>
-                          <label className="inline-flex items-center gap-1.5">
-                            <input type="checkbox" checked={form.capSupportsAudio} onChange={(e) => updateForm('capSupportsAudio', e.target.checked)} />
-                            <span>支持音频生成</span>
-                          </label>
-                          <label className="inline-flex items-center gap-1.5">
-                            <input type="checkbox" checked={form.capSupportsSeed} onChange={(e) => updateForm('capSupportsSeed', e.target.checked)} />
-                            <span>支持固定 Seed</span>
-                          </label>
-                          <label className="inline-flex items-center gap-1.5">
-                            <input type="checkbox" checked={form.capSupportsMotionRef} onChange={(e) => updateForm('capSupportsMotionRef', e.target.checked)} />
-                            <span>支持动作参考 (P5)</span>
-                          </label>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                          <div className="space-y-0.5 sm:col-span-2">
-                            <Label className="text-[10px] text-zinc-400">支持分辨率 (逗号分隔)</Label>
-                            <Input value={form.capResolutions} onChange={(e) => updateForm('capResolutions', e.target.value)} placeholder="720P,1080P" className="h-7 text-xs" />
-                          </div>
-                          <div className="space-y-0.5">
-                            <Label className="text-[10px] text-zinc-400">最短秒数</Label>
-                            <Input type="number" min={1} max={30} value={form.capMinSeconds} onChange={(e) => updateForm('capMinSeconds', e.target.value)} placeholder="4" className="h-7 text-xs" />
-                          </div>
-                          <div className="space-y-0.5">
-                            <Label className="text-[10px] text-zinc-400">最长秒数</Label>
-                            <Input type="number" min={1} max={60} value={form.capMaxSeconds} onChange={(e) => updateForm('capMaxSeconds', e.target.value)} placeholder="12" className="h-7 text-xs" />
-                          </div>
-                          <div className="space-y-0.5">
-                            <Label className="text-[10px] text-zinc-400">最大参考图数</Label>
-                            <Input type="number" min={0} max={12} value={form.capMaxRefImages} onChange={(e) => updateForm('capMaxRefImages', e.target.value)} placeholder="4" className="h-7 text-xs" />
-                          </div>
-                        </div>
+                    {form.enableCapabilityOverride && <>
+                      <p className="text-xs text-zinc-400">留空沿用接口支持的范围。多个尺寸用逗号分隔，超出接口范围的尺寸不会开放。</p>
+                      <div className="grid gap-2 text-xs sm:grid-cols-3">
+                        <label>纯文字尺寸
+                          <Input className="mt-1 h-8 text-xs" value={form.imageSizes} placeholder="1248x832"
+                            onChange={e => updateForm('imageSizes', e.target.value)} />
+                        </label>
+                        <label>参考图上限（0 关闭）
+                          <Input type="number" min={0} className="mt-1 h-8 text-xs" value={form.imageReferenceLimit}
+                            onChange={e => updateForm('imageReferenceLimit', e.target.value)} />
+                        </label>
+                        {form.imageReferenceLimit !== '0' && <label>使用参考图时的尺寸
+                          <Input className="mt-1 h-8 text-xs" value={form.referenceSizes} placeholder="1248x832"
+                            onChange={e => updateForm('referenceSizes', e.target.value)} />
+                        </label>}
                       </div>
-                    )}
+                    </>}
                   </div>
                 )}
 

@@ -31,7 +31,7 @@ public class AgentProfileDefinitionCodec {
             if (Objects.isNull(value) || !validator.validate(value).isEmpty()) throw new BusinessException(AgentProfileResponseCode.INVALID);
             return new AgentProfileDefinition(value.schemaVersion(), value.role(), value.displayName(), value.description(), value.systemPrompt(),
                     Collections.unmodifiableSet(value.capabilities().isEmpty() ? EnumSet.noneOf(CapabilityName.class)
-                            : EnumSet.copyOf(value.capabilities())), value.permissionPolicy(), value.maxTurns(), value.model(), value.budget());
+                            : EnumSet.copyOf(value.capabilities())), value.permissionPolicy(), value.maxTurns(), value.model());
         } catch (IOException | IllegalArgumentException failure) { throw new BusinessException(AgentProfileResponseCode.INVALID); }
     }
 

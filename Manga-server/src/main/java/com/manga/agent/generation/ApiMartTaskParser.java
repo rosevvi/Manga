@@ -19,12 +19,12 @@ public final class ApiMartTaskParser {
     }
 
     /** 从提交响应中提取并校验 task_id；若包含错误或缺少合法 ID 则抛出 SUBMISSION_UNKNOWN。 */
-    public static String extractSubmittedTaskId(JsonNode response, String mediaLabel) {
+    public static String extractSubmittedTaskId(JsonNode response) {
         if (response == null || response.isNull()) {
             throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN,
-                    "APIMart 未返回" + mediaLabel + "提交响应");
+                    "APIMart 未返回图片提交响应");
         }
-        checkEnvelopeError(response, GenerationError.SUBMISSION_UNKNOWN, "APIMart " + mediaLabel + "提交失败");
+        checkEnvelopeError(response, GenerationError.SUBMISSION_UNKNOWN, "APIMart 图片提交失败");
         JsonNode data = response.path("data");
         String taskId = null;
         if (data.isArray() && !data.isEmpty()) {
@@ -43,7 +43,7 @@ public final class ApiMartTaskParser {
         }
         if (taskId == null || !ApiMartConstants.TASK_ID_PATTERN.matcher(taskId).matches()) {
             String detail = GenerationErrorFormatter.fromProviderPayload(
-                    "APIMart 未返回有效的" + mediaLabel + "任务标识（task_id）",
+                    "APIMart 未返回有效的图片任务标识（task_id）",
                     extractMessage(response),
                     response.path("error"));
             throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN, detail);
@@ -51,17 +51,15 @@ public final class ApiMartTaskParser {
         return taskId;
     }
 
-    /** 从 GET /v1/tasks/{task_id} 响应构建平台统一作业状态快照（同时支持图片与视频任务）。 */
+    /** 从 GET /v1/tasks/{task_id} 响应构建平台统一作业状态快照。 */
     public static GenerationSnapshot parseTaskSnapshot(
             JsonNode response,
-            GenerationJobStatus current,
-            boolean video,
-            String mediaLabel) {
+            GenerationJobStatus current) {
         if (response == null || response.isNull()) {
             throw new GenerationException(GenerationError.TRANSIENT,
                     "APIMart 任务查询返回空响应");
         }
-        checkEnvelopeError(response, GenerationError.TRANSIENT, "APIMart " + mediaLabel + "任务查询失败");
+        checkEnvelopeError(response, GenerationError.TRANSIENT, "APIMart 图片任务查询失败");
         JsonNode payload = response.path("data").isObject() ? response.path("data") : response;
         String rawStatus = textOrNull(payload.path("status"));
         String normalizedStatus = rawStatus == null ? "" : rawStatus.toLowerCase(Locale.ROOT);
@@ -77,15 +75,15 @@ public final class ApiMartTaskParser {
                     GenerationJobStatus.RUNNING, progress, null, null);
             case ApiMartConstants.STATUS_COMPLETED,
                  ApiMartConstants.STATUS_SUCCEEDED -> {
-                String resultUrl = extractResultMediaUrl(payload.path("result"), video);
+                String resultUrl = extractResultMediaUrl(payload.path("result"));
                 URI validated = validateHttpUrl(resultUrl, GenerationError.PROTOCOL,
-                        "APIMart " + mediaLabel + "结果地址无效");
+                        "APIMart 图片结果地址无效");
                 yield new GenerationSnapshot(GenerationJobStatus.MATERIALIZING, progress, null, null,
                         validated.toString());
             }
             case ApiMartConstants.STATUS_FAILED -> {
                 String detail = GenerationErrorFormatter.fromProviderPayload(
-                        "APIMart " + mediaLabel + "生成失败",
+                        "APIMart 图片生成失败",
                         extractMessage(payload),
                         payload.path("error"));
                 yield new GenerationSnapshot(GenerationJobStatus.FAILED, progress, null,
@@ -96,26 +94,26 @@ public final class ApiMartTaskParser {
                     GenerationJobStatus.CANCELLED, progress, null, null);
             default -> {
                 String safe = safeStatus(rawStatus);
-                log.warn("APIMart task returned unknown status={} media={}", safe, mediaLabel);
+                log.warn("APIMart task returned unknown status={}", safe);
                 throw new GenerationException(GenerationError.PROTOCOL,
-                        "APIMart 返回未知" + mediaLabel + "任务状态：" + safe);
+                        "APIMart 返回未知图片任务状态：" + safe);
             }
         };
     }
 
-    /** 从 /v1/uploads/images 或 /v1/uploads/audios 响应中提取并校验可公开访问的素材 URL。 */
-    public static String extractUploadedUrl(JsonNode response, String mediaLabel) {
+    /** 从 /v1/uploads/images 响应中提取并校验可公开访问的素材 URL。 */
+    public static String extractUploadedUrl(JsonNode response) {
         if (response == null || response.isNull()) {
             throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE,
-                    "APIMart " + mediaLabel + "上传返回空响应");
+                    "APIMart 图片上传返回空响应");
         }
-        checkEnvelopeError(response, GenerationError.REFERENCE_UNAVAILABLE, "APIMart " + mediaLabel + "上传失败");
+        checkEnvelopeError(response, GenerationError.REFERENCE_UNAVAILABLE, "APIMart 图片上传失败");
         String url = textOrNull(response.path("url"));
         if (url == null) {
             url = textOrNull(response.path("data").path("url"));
         }
         URI validated = validateHttpUrl(url, GenerationError.REFERENCE_UNAVAILABLE,
-                "APIMart " + mediaLabel + "上传未返回有效的公网地址");
+                "APIMart 图片上传未返回有效的公网地址");
         return validated.toString();
     }
 
@@ -138,20 +136,19 @@ public final class ApiMartTaskParser {
         throw new GenerationException(error, detailMessage);
     }
 
-    /** 从任务结果对象中按媒体类型读取第一条产物下载地址，兼容数组与单字符串 url 字段。 */
-    private static String extractResultMediaUrl(JsonNode result, boolean video) {
+    /** 从任务结果对象中读取第一条产物下载地址，兼容数组与单字符串 url 字段。 */
+    private static String extractResultMediaUrl(JsonNode result) {
         if (result == null || result.isMissingNode() || result.isNull()) {
             return null;
         }
-        String primaryKey = video ? "videos" : "images";
-        String url = extractUrlFromMediaArray(result.path(primaryKey));
+        String url = extractUrlFromMediaArray(result.path("images"));
         if (url != null) {
             return url;
         }
         return extractUrlValue(result.path("url"));
     }
 
-    /** 读取 images/videos 数组首元素中的 url 字段。 */
+    /** 读取 images 数组首元素中的 url 字段。 */
     private static String extractUrlFromMediaArray(JsonNode arrayNode) {
         if (!arrayNode.isArray() || arrayNode.isEmpty()) {
             return null;

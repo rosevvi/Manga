@@ -17,15 +17,14 @@ public record AgentProfileDefinition(
         /** 当前版本名称。 */ @NotBlank @Size(max = 120) String displayName,
         /** 对用户及 Director 展示的职责说明。 */ @NotBlank @Size(max = 2000) String description,
         /** 本版本系统提示词。 */ @NotBlank @Size(max = 24000) String systemPrompt,
-        /** 已注册能力白名单；Worker 平台结果工具由运行时添加。 */ @NotNull @Size(max = 32) Set<@NotNull CapabilityName> capabilities,
+        /** 已注册能力白名单。 */ @NotNull @Size(max = 32) Set<@NotNull CapabilityName> capabilities,
         /** 最高业务权限，不能超过角色上限。 */ @NotNull AgentPermissionPolicy permissionPolicy,
         /** 单次推理轮数上限。 */ @Min(1) @Max(32) int maxTurns,
-        /** 不含密钥的模型策略。 */ @NotNull @Valid AgentModelPolicy model,
-        /** 发布后冻结的预算上限。 */ @NotNull @Valid AgentBudgetLimits budget
+        /** 不含密钥的模型策略。 */ @NotNull @Valid AgentModelPolicy model
 ) {
     /** 将已校验的版本变成运行时定义，稳定身份从聚合提供。 */
     public AgentProfile profile(String profileId, long version) {
         return new AgentProfile(role, version, displayName, description, systemPrompt, capabilities,
-                permissionPolicy, maxTurns, new AgentExecutionPolicy(profileId, displayName, model, budget, false));
+                permissionPolicy, maxTurns, new AgentExecutionPolicy(profileId, displayName, model, false));
     }
 }

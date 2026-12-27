@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   getCreativeRun,
-  getCreativeRunGraph,
   getCreativeRunTimeline,
-  getRepairDecisions,
   streamCreativeRunEvents,
 } from '../api/creativeRunApi'
 import { CREATIVE_TERMINAL_STATUSES } from '../constants/changeSet'
@@ -28,9 +26,7 @@ export default function useCreativeRunActivity(
 ) {
   const historyOnly = callbacks?.historyOnly === true
   const [run, setRun] = useState<any>(null)
-  const [graph, setGraph] = useState<any>(null)
   const [events, setEvents] = useState<any[]>([])
-  const [repairs, setRepairs] = useState<any[]>([])
   const [error, setError] = useState('')
   const [appliedSequence, setAppliedSequence] = useState(0)
   const refreshRef = useRef<(() => Promise<void>) | null>(null)
@@ -45,7 +41,6 @@ export default function useCreativeRunActivity(
     let replayPending = false
     let replayAgain = false
     let latestRun: any
-    let latestGraph: any
     let timer: number | undefined
     let reconnect: number | undefined
     let wakeTimer: number | null | undefined
@@ -55,14 +50,12 @@ export default function useCreativeRunActivity(
     const sequence = createSequenceBuffer()
     const all = new Map<number, any>()
     setRun(null)
-    setGraph(null)
     setEvents([])
-    setRepairs([])
     setError('')
     setAppliedSequence(0)
 
     const cancelSnapshotPollIfSettled = () => {
-      if (terminal && latestGraph && sequence.cursor >= (latestGraph.throughSequence || 0)) {
+      if (terminal && latestRun && sequence.cursor >= (latestRun.throughSequence || 0)) {
         window.clearTimeout(timer)
         timer = undefined
       }
@@ -129,7 +122,7 @@ export default function useCreativeRunActivity(
           if (
             !stopped &&
             sequence.cursor > beforeCursor &&
-            sequence.cursor < (latestGraph?.throughSequence || 0)
+            sequence.cursor < (latestRun?.throughSequence || 0)
           ) {
             replayAgain = true
           }
@@ -151,45 +144,32 @@ export default function useCreativeRunActivity(
       try {
         do {
           snapshotAgain = false
-          await Promise.all([
-            getCreativeRun(accessToken, runId).then((value) => {
-              if (stopped) return
-              if (
-                latestRun &&
-                !CREATIVE_TERMINAL_STATUSES.has(latestRun.status) &&
-                CREATIVE_TERMINAL_STATUSES.has(value.status) &&
-                value.projectId
-              ) {
-                notifyCreativeProjectChanged(value.projectId)
-              }
-              latestRun = value
-              if (CREATIVE_TERMINAL_STATUSES.has(value.status)) {
-                terminal = true
-                controller?.abort()
-                window.clearTimeout(reconnect)
-              }
-              setRun(value)
-              callbackRef.current?.onChanged?.(value)
-            }),
-            getCreativeRunGraph(accessToken, runId).then((value) => {
-              if (stopped) return
-              latestGraph = value
-              setGraph(value)
-              if (sequence.cursor < value.throughSequence && !replayPending) void replay()
-            }),
-            historyOnly
-              ? Promise.resolve()
-              : getRepairDecisions(accessToken, runId).then((value) => {
-                  if (!stopped) setRepairs(value)
-                }),
-          ])
-          if (!stopped) setError('')
+          const value = await getCreativeRun(accessToken, runId)
+          if (stopped) return
+          if (
+            latestRun &&
+            !CREATIVE_TERMINAL_STATUSES.has(latestRun.status) &&
+            CREATIVE_TERMINAL_STATUSES.has(value.status) &&
+            value.projectId
+          ) {
+            notifyCreativeProjectChanged(value.projectId)
+          }
+          latestRun = value
+          if (CREATIVE_TERMINAL_STATUSES.has(value.status)) {
+            terminal = true
+            controller?.abort()
+            window.clearTimeout(reconnect)
+          }
+          setRun(value)
+          callbackRef.current?.onChanged?.(value)
+          if (sequence.cursor < value.throughSequence && !replayPending) void replay()
+          setError('')
         } while (snapshotAgain && !stopped)
       } catch (failure: unknown) {
         if (!stopped) setError(getErrorMessage(failure))
       } finally {
         snapshotPending = false
-        const caughtUp = latestGraph ? sequence.cursor >= (latestGraph.throughSequence || 0) : false
+        const caughtUp = latestRun ? sequence.cursor >= (latestRun.throughSequence || 0) : false
         if (!historyOnly && !stopped && (!terminal || !caughtUp)) {
           window.clearTimeout(timer)
           timer = window.setTimeout(snapshot, 3000)
@@ -252,5 +232,5 @@ export default function useCreativeRunActivity(
     }
   }, [accessToken, historyOnly, runId])
 
-  return { run, graph, events, repairs, error, setError, appliedSequence, refreshRef }
+  return { run, events, error, setError, appliedSequence, refreshRef }
 }

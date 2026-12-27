@@ -14,7 +14,7 @@ describe('pendingPromptDraftStore', () => {
     resetPendingPromptDraftStoreForTest()
   })
 
-  it('builds stable distinct resume keys for saved visuals, new visuals, and shots', () => {
+  it('builds stable distinct resume keys for saved and new visuals', () => {
     expect(
       buildPromptDraftResumeKey({
         projectId: 7,
@@ -30,14 +30,6 @@ describe('pendingPromptDraftStore', () => {
         request: { assetId: 101, image: { visualKind: 'FRONT' } },
       }),
     ).toBe('p:7:f:IMAGE_PROMPT:v:new:a:101:k:FRONT')
-
-    expect(
-      buildPromptDraftResumeKey({
-        projectId: 7,
-        field: 'VIDEO_PROMPT',
-        request: { shotId: 55 },
-      }),
-    ).toBe('p:7:f:VIDEO_PROMPT:s:55')
   })
 
   it('saves, reads, respects expectedRunId on clear, and expires stale entries', () => {

@@ -106,7 +106,7 @@ public class ProjectScriptService {
                 nextSortOrder(script.getId()), ScriptChapterParseStatus.COMPLETED);
         refreshChapterCount(script);
         events.publishEvent(new ChapterImported(projectId, chapter.getId(), SecurityUtils.requireCurrentUserId()));
-        workflowService.advanceTo(projectId, ProjectWorkflowStage.STORYBOARD, SecurityUtils.requireCurrentUsername());
+        workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, SecurityUtils.requireCurrentUsername());
         return toChapterResponse(chapter, chapterNumber(script.getId(), chapter.getId()));
     }
 
@@ -131,7 +131,7 @@ public class ProjectScriptService {
         chapterRepository.update(chapter);
         replaceScenes(chapter, request.scenes(), SecurityUtils.requireCurrentUsername());
         refreshChapterCount(script);
-        workflowService.advanceTo(projectId, ProjectWorkflowStage.STORYBOARD, SecurityUtils.requireCurrentUsername());
+        workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, SecurityUtils.requireCurrentUsername());
         return toChapterResponse(chapter, chapterNumber(script.getId(), chapter.getId()));
     }
 
@@ -212,6 +212,8 @@ public class ProjectScriptService {
 
     /** 替换章节结构并把真实操作者写入场景和对白审计字段。 */
     private void replaceScenes(ProjectScriptChapter chapter, List<ProjectScriptSaveRequest.Scene> scenes, String actor) {
+        // 改编稿已与导演场次和台词逐条关联，由改编编辑器维护它们的稳定 ID。
+        if (sceneMapper.findByChapterId(chapter.getId()).stream().anyMatch(part -> part.getAdaptationJson() != null)) return;
         dialogueMapper.deleteByChapterId(chapter.getId());
         sceneMapper.deleteByChapterId(chapter.getId());
         if (scenes == null) return;
@@ -303,7 +305,7 @@ public class ProjectScriptService {
         }
         replaceScenes(chapter, proposal.scenes(), actor);
         refreshChapterCount(script);
-        workflowService.advanceTo(projectId, ProjectWorkflowStage.STORYBOARD, actor);
+        workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, actor);
         if (Objects.isNull(proposal.chapterId())) {
             events.publishEvent(new ChapterImported(projectId, chapter.getId(), userId));
         }

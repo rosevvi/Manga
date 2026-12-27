@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { RefreshCw, Square } from 'lucide-react'
-import { cancelCreativeRun, createConversationRun, createManualRun, retryCreativeRun } from '@/api/creativeRunApi'
+import { cancelCreativeRun, retryCreativeRun } from '@/api/creativeRunApi'
 import { getPromptDraft } from '@/api/promptDraftApi'
-import { CHANGE_SET_KIND, CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
-import { CREATIVE_OPERATION, CREATIVE_TRIGGER } from '@/constants/creative'
-import { isRetryableCreativeRun, resolveRunMediaKind } from './assistantActivitySummary'
-import { CHAPTER_EXTRACTION_STARTED, creativeTaskName } from './creativeTaskEvents'
+import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
+import { CREATIVE_OPERATION } from '@/constants/creative'
+import { isRetryableCreativeRun } from './assistantActivitySummary'
+import { CHAPTER_EXTRACTION_STARTED } from './creativeTaskEvents'
 import CreativeChangeSetPanel from './CreativeChangeSetPanel'
 import GenerationJobsPanel from './GenerationJobsPanel'
-import CreativeExecutionTimeline from './CreativeExecutionTimeline'
 import ConversationTimeline, { ConversationLoading } from './ConversationTimeline'
 import { ConversationAssistantTurn } from './ConversationTurns'
-import CreativeRepairPanel from './CreativeRepairPanel'
 import ChildCreativeRunsPanel from './ChildCreativeRunsPanel'
 import StructuredTaskResultCard from './StructuredTaskResultCard'
 import useCreativeRunActivity from './useCreativeRunActivity'
-import { imageProposalInstruction, imageRegenerationRequest, regenerationInstruction, shotImageRunRequest } from './changeSetPreview'
+import { regenerationInstruction } from './changeSetPreview'
 import { taskActionSequences } from './creativeTimeline'
 import { Button } from '@/components/ui/button'
 
@@ -60,7 +58,7 @@ export function ConversationTurnHistory({ accessToken, runId, answer, onOpenTask
 }
 
 function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask, onRetried }: ConversationTurnHistoryProps) {
-  const { run, graph, events, error, setError, refreshRef } = useCreativeRunActivity(accessToken, runId, { historyOnly: true })
+  const { run, events, error, setError, refreshRef } = useCreativeRunActivity(accessToken, runId, { historyOnly: true })
   const [retrying, setRetrying] = useState(false)
   const canRetry = Boolean(isRetryableCreativeRun(run) && onRetried)
 
@@ -79,7 +77,7 @@ function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask, onRe
 
   return (
     <div className="space-y-3">
-      <ConversationTimeline events={events} graph={graph} run={run} persistedAnswer={answer} onOpenTask={onOpenTask} historyOnly />
+      <ConversationTimeline events={events} run={run} persistedAnswer={answer} onOpenTask={onOpenTask} historyOnly />
       {run?.projectId && (
         <GenerationJobsPanel
           accessToken={accessToken}
@@ -92,7 +90,7 @@ function RestoredConversationTurn({ accessToken, runId, answer, onOpenTask, onRe
         accessToken={accessToken}
         runId={runId}
         onOpenTask={onOpenTask}
-        mediaFailed={Boolean(run?.status === 'FAILED' && resolveRunMediaKind(run?.operationType))}
+        mediaFailed={run?.status === 'FAILED'}
         historyOnly
       />
       {run?.errorMessage && (
@@ -135,12 +133,10 @@ function PromptDraftTaskResult({
   accessToken,
   projectId,
   runId,
-  operationType,
 }: {
   accessToken: string
   projectId: number | string
   runId: string
-  operationType?: string | null
 }) {
   const [result, setResult] = useState<any>(null)
   const [error, setError] = useState('')
@@ -157,7 +153,6 @@ function PromptDraftTaskResult({
   if (!result) return <ConversationLoading>正在读取草稿…</ConversationLoading>
   return (
     <StructuredTaskResultCard
-      operationType={operationType}
       value={result.value}
       valueZh={result.valueZh}
     />
@@ -168,7 +163,6 @@ interface CreativeRunDetailsProps {
   accessToken: string
   runId: string
   assistantFallback?: string
-  originalInstruction?: string
   onRunChanged?: (runId: string) => void
   onRetried?: (run: any) => void
   onChanged?: (run: any) => void
@@ -179,12 +173,10 @@ interface CreativeRunDetailsProps {
   onOpenTask?: (runId: string) => void
 }
 
-/** 对话与项目任务统一呈现：文字直出文字、图片直出图片、视频直出视频、操作浓缩为紧凑折叠摘要。 */
 export default function CreativeRunDetails({
   accessToken,
   runId,
   assistantFallback,
-  originalInstruction,
   onRunChanged,
   onRetried,
   onChanged,
@@ -195,18 +187,16 @@ export default function CreativeRunDetails({
   onOpenTask,
 }: CreativeRunDetailsProps) {
   const [busy, setBusy] = useState(false)
-  const callbacks = useRef({ onRunChanged, onRegenerate, onRetried })
-  callbacks.current = { onRunChanged, onRegenerate, onRetried }
+  const callbacks = useRef({ onRunChanged, onRetried })
+  callbacks.current = { onRunChanged, onRetried }
 
-  const { run, graph, events, repairs, error, setError, appliedSequence, refreshRef } = useCreativeRunActivity(
+  const { run, events, error, setError, appliedSequence, refreshRef } = useCreativeRunActivity(
     accessToken,
     runId,
     { onChanged },
   )
   const terminal = CREATIVE_TERMINAL_STATUSES.has(run?.status)
-  const chatOutput = conversationView || taskView
-  const runMediaKind = resolveRunMediaKind(run?.operationType)
-  const isDirectMediaTask = Boolean(taskView && runMediaKind)
+  const isDirectMediaTask = taskView && run?.operationType === CREATIVE_OPERATION.GENERATE_ASSET_IMAGE
 
   const stop = async () => {
     setBusy(true)
@@ -235,81 +225,10 @@ export default function CreativeRunDetails({
     }
   }
 
-  const regenerate = async (proposal?: any) => {
-    if (!run || busy || !CREATIVE_TERMINAL_STATUSES.has(run.status)) return
-    setBusy(true)
-    try {
-      const conversational = run.triggerSource === CREATIVE_TRIGGER.CONVERSATION
-      if (!conversational && run.operationType === CREATIVE_OPERATION.GENERATE_SHOT_IMAGE
-        && proposal?.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed?.shotId != null) {
-        const next = await createManualRun(accessToken, shotImageRunRequest(run.projectId, globalThis.crypto.randomUUID(), {
-          ...proposal.proposed, shotId: run.targetId,
-        }))
-        callbacks.current.onRunChanged?.(next.runId)
-        return
-      }
-      const prompt = run.operationType === CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS
-        ? '重新识别当前章节资产并登记。'
-        : run.operationType === CREATIVE_OPERATION.GENERATE_ASSET_IMAGE
-          ? '生成资产图片'
-          : run.operationType === CREATIVE_OPERATION.GENERATE_CHAPTER_STORYBOARD
-            ? '重新为当前章节生成分镜并自动保存。'
-            : run.operationType === CREATIVE_OPERATION.AUTO_DIRECT_CHAPTER
-              ? JSON.stringify({ chapterId: Number(run.targetId) })
-            : proposal?.kind === CHANGE_SET_KIND.VIDEO_GENERATION
-              ? JSON.stringify(proposal.proposed)
-              : proposal?.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed.shotId != null
-                ? imageProposalInstruction(proposal.proposed)
-                : proposal
-                  ? regenerationInstruction(proposal)
-                  : conversational
-                    ? originalInstruction
-                    : `重新执行${creativeTaskName(run)}。读取当前目标的最新内容并直接执行。`
-      if (!prompt?.trim()) return
-      if (conversational && callbacks.current.onRegenerate) { callbacks.current.onRegenerate(prompt); return }
-      const request = {
-        requestId: globalThis.crypto.randomUUID(),
-        projectId: run.projectId,
-        operationType: run.operationType,
-        target: { resourceType: run.targetType, resourceId: run.targetId },
-        conversationId: run.conversationId,
-        permissionPolicy: run.permissionPolicy,
-        instruction: prompt,
-      }
-      const next = conversational
-        ? await createConversationRun(accessToken, request)
-        : await createManualRun(accessToken, request)
-      if (run.operationType === CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS) {
-        window.dispatchEvent(new CustomEvent(CHAPTER_EXTRACTION_STARTED, {
-          detail: { projectId: run.projectId, chapterId: run.targetId },
-        }))
-      }
-      callbacks.current.onRunChanged?.(next.runId)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const regenerateImage = async (proposal: any, job: any, prompt: string) => {
-    const next = await createManualRun(
-      accessToken,
-      imageRegenerationRequest(proposal, job, prompt, globalThis.crypto.randomUUID()),
-    )
-    callbacks.current.onRunChanged?.(next.runId)
-  }
-
-  const current = ['RUNNING', 'WAITING_REPAIR_CONFIRMATION', 'WAITING_APPROVAL', 'WAITING_JOB', 'READY', 'WAITING_CHILDREN']
-    .map((status) => graph?.nodes?.find((node: any) => node.status === status))
-    .find(Boolean)
   const { approval, media } = taskActionSequences(events)
   const isFieldDraftTask = run?.operationType === CREATIVE_OPERATION.GENERATE_PROMPT_DRAFT
-    || run?.operationType === CREATIVE_OPERATION.GENERATE_SHOT_STAGING
     || run?.operationType === CREATIVE_OPERATION.ENHANCE_ASSET_CONCEPT
-  const finalSummary = taskView && run?.status === 'COMPLETED' && !isDirectMediaTask && !isFieldDraftTask
-    ? graph?.nodes?.find((node: any) => !node.parentStepId && node.resultSummary)?.resultSummary
-    : undefined
+    || run?.operationType === CREATIVE_OPERATION.GENERATE_WORLD_BIBLE
   const canRetry = isRetryableCreativeRun(run)
   const showInlineStop = !conversationView && !stopInComposer && Boolean(run && !terminal)
   const showBottomRetry = canRetry && !run?.errorMessage
@@ -320,12 +239,8 @@ export default function CreativeRunDetails({
       projectId={run.projectId}
       runId={runId}
       wakeSequence={media}
-      waitingForJob={graph?.nodes?.some((node: any) => node.status === 'WAITING_JOB')}
-      pendingMediaKind={!terminal ? runMediaKind : null}
+      pendingImage={isDirectMediaTask && !terminal}
       runErrorMessage={run?.errorMessage}
-      canRegenerate={terminal}
-      onImageRegenerate={regenerateImage}
-      onAdopted={() => { void refreshRef.current?.() }}
     />
   ) : null
 
@@ -335,10 +250,10 @@ export default function CreativeRunDetails({
       runId={runId}
       wakeSequence={approval}
       terminal={terminal}
-      mediaFailed={Boolean(isDirectMediaTask && run?.status === 'FAILED')}
+      mediaFailed={run?.status === 'FAILED'}
       onDecided={() => refreshRef.current?.()}
       onOpenTask={onOpenTask}
-      onRegenerate={terminal ? regenerate : undefined}
+      onRegenerate={conversationView && terminal && onRegenerate ? proposal => onRegenerate(regenerationInstruction(proposal)) : undefined}
     />
   )
 
@@ -372,31 +287,19 @@ export default function CreativeRunDetails({
         </>
       ) : (
         <>
-          {chatOutput ? (
-            <ConversationTimeline
-              events={events}
-              graph={graph}
-              run={run}
-              persistedAnswer={isFieldDraftTask ? undefined : (assistantFallback || finalSummary)}
-              loadingText={taskView ? current?.waitingReason || (!run ? '正在读取…' : undefined) : undefined}
-              onOpenTask={onOpenTask}
-            />
-          ) : (
-            <CreativeExecutionTimeline
-              runId={runId}
-              graph={graph}
-              events={events}
-              run={run}
-              assistantFallback={assistantFallback}
-            />
-          )}
+          <ConversationTimeline
+            events={events}
+            run={run}
+            persistedAnswer={isFieldDraftTask ? undefined : assistantFallback}
+            loadingText={taskView && !run ? '正在读取…' : undefined}
+            onOpenTask={onOpenTask}
+          />
 
           {taskView && run?.projectId && isFieldDraftTask && run.status === 'COMPLETED' && (
             <PromptDraftTaskResult
               accessToken={accessToken}
               projectId={run.projectId}
               runId={runId}
-              operationType={run.operationType}
             />
           )}
 
@@ -413,13 +316,6 @@ export default function CreativeRunDetails({
           {changeSetSummary}
         </>
       )}
-
-      <CreativeRepairPanel
-        accessToken={accessToken}
-        runId={runId}
-        decisions={repairs}
-        onChanged={() => refreshRef.current?.()}
-      />
 
       {(showInlineStop || showBottomRetry) && (
         <div className="flex flex-wrap items-center gap-2">
@@ -458,5 +354,5 @@ export default function CreativeRunDetails({
     </section>
   )
 
-  return chatOutput ? <ConversationAssistantTurn>{detail}</ConversationAssistantTurn> : detail
+  return <ConversationAssistantTurn>{detail}</ConversationAssistantTurn>
 }

@@ -17,8 +17,6 @@ public final class CreativeMemoryConstants {
     public static final String PAYLOAD_INVALID = "消息投影事件载荷无法解析";
     /** 用户不存在或无权访问会话时的响应消息。 */
     public static final String CONVERSATION_UNAVAILABLE = "会话不存在或无权访问";
-    /** 并发恢复时缺少 Agent 步骤的故障消息。 */
-    public static final String SESSION_REQUIRED = "Agent Step 缺少状态会话";
     /** 摘要中的省略标记。 */ public static final String EXCERPT_MARKER = " … ";
     /** 禁止实例化常量类。 */ private CreativeMemoryConstants() { }
 }

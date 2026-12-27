@@ -32,38 +32,22 @@
         <result property="updatedBy" column="updated_by"/>
     </resultMap>
 
-    <select id="findAllOwnedBy" resultMap="aiProviderConfigResultMap">
+    <select id="findSupported" resultMap="aiProviderConfigResultMap">
         SELECT id, owner_user_id, name, provider_type, base_url, default_model, model_type, call_timeout, web_search_mode,
                capability_override_json, api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
                proxy_username, proxy_password_ciphertext, proxy_password_hint,
                enabled, default_config, remark, created_at, updated_at, created_by, updated_by
         FROM manga_ai_provider_config
-        WHERE owner_user_id = #{ownerUserId}
+        WHERE
+        <foreach collection="providers" index="model" item="types" open="(" close=")" separator=" OR ">
+            (model_type = #{model} AND provider_type IN
+            <foreach collection="types" item="provider" open="(" close=")" separator=",">#{provider}</foreach>)
+        </foreach>
+        <if test="ownerUserId != null">AND owner_user_id = #{ownerUserId}</if>
+        <if test="configId != null">AND id = #{configId}</if>
+        <if test="defaultText">AND model_type = 'TEXT' AND default_config = TRUE AND enabled = TRUE</if>
         ORDER BY default_config DESC, enabled DESC, updated_at DESC, id DESC
-    </select>
-
-    <select id="findOwnedById" resultMap="aiProviderConfigResultMap">
-        SELECT id, owner_user_id, name, provider_type, base_url, default_model, model_type, call_timeout, web_search_mode,
-               capability_override_json, api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
-               proxy_username, proxy_password_ciphertext, proxy_password_hint,
-               enabled, default_config, remark, created_at, updated_at, created_by, updated_by
-        FROM manga_ai_provider_config
-        WHERE id = #{configId}
-          AND owner_user_id = #{ownerUserId}
-    </select>
-
-    <select id="findDefaultOwnedBy" resultMap="aiProviderConfigResultMap">
-        SELECT id, owner_user_id, name, provider_type, base_url, default_model, model_type, call_timeout, web_search_mode,
-               capability_override_json, api_key_ciphertext, api_key_hint, proxy_type, proxy_host, proxy_port,
-               proxy_username, proxy_password_ciphertext, proxy_password_hint,
-               enabled, default_config, remark, created_at, updated_at, created_by, updated_by
-        FROM manga_ai_provider_config
-        WHERE owner_user_id = #{ownerUserId}
-          AND default_config = TRUE
-          AND model_type = 'TEXT'
-          AND enabled = TRUE
-        ORDER BY updated_at DESC, id DESC
-        LIMIT 1
+        <if test="defaultText">LIMIT 1</if>
     </select>
 
     <select id="countOwnedByName" resultType="int">

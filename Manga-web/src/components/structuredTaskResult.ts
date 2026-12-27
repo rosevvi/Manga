@@ -237,7 +237,7 @@ export function parseWorldVisualBibleResult(rawValue?: string | null): ParsedWor
   }
 }
 
-/** 解析【中文模块】或 [English Section] 分行结构化文本（适用于导演演出方案与分模块提示词）。 */
+/** 解析【中文模块】或 [English Section] 分行结构化文本。 */
 export function parseModularTextBlocks(rawValue?: string | null): ModularTextBlock[] | null {
   const trimmed = rawValue?.trim()
   if (!trimmed) return null

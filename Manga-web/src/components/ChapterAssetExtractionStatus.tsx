@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, LoaderCircle, RotateCcw, ScanText } from 'lucide-react'
+import { LoaderCircle, RotateCcw, ScanText } from 'lucide-react'
 import { getChapterExtraction } from '@/api/projectAssetApi'
 import { createManualRun, listChildCreativeRuns } from '@/api/creativeRunApi'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
-import { CHAPTER_EXTRACTION_STARTED, openCreativeTask, RUN_STATUS_LABEL } from './creativeTaskEvents'
+import { CHAPTER_EXTRACTION_STARTED, openCreativeTask } from './creativeTaskEvents'
 import { queryClient, queryKeys } from '@/lib/queryClient'
 import { getErrorCode, getErrorMessage, getErrorStatus } from '@/lib/errors'
-import { cn } from '@/lib/utils'
+import { Button } from './ui/button'
 
 const STATUS_POLL_INTERVAL_MS = 3000
 const STATUS_RETRY_INTERVAL_MS = 5000
@@ -30,7 +30,6 @@ export default function ChapterAssetExtractionStatus({
 }: ChapterAssetExtractionStatusProps) {
   const initialCached = queryClient.getQueryData<any>(queryKeys.projects.chapterExtraction(projectId, chapterId))
   const [attempt, setAttempt] = useState<any>(() => initialCached ?? null)
-  const [childProgress, setChildProgress] = useState<{ total: number; completed: number; active: number } | null>(null)
   const [loading, setLoading] = useState(() => initialCached === undefined)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
@@ -69,7 +68,6 @@ export default function ChapterAssetExtractionStatus({
         setError('')
         if (latest && !CREATIVE_TERMINAL_STATUSES.has(latest.status)) {
           sawActive.current = true
-          setChildProgress(null)
           timer = window.setTimeout(() => { void check(true) }, STATUS_POLL_INTERVAL_MS)
         } else if (latest?.status === 'COMPLETED') {
           let shouldRefresh = false
@@ -90,11 +88,6 @@ export default function ChapterAssetExtractionStatus({
             if (children.length > 0) {
               const completedChildren = children.filter((item: any) => item.status === 'COMPLETED').length
               activeChildCount = children.filter((item: any) => !CREATIVE_TERMINAL_STATUSES.has(item.status)).length
-              setChildProgress(activeChildCount > 0 ? {
-                total: children.length,
-                completed: completedChildren,
-                active: activeChildCount,
-              } : null)
               const prev = lastCompletedChildCount.current
               if (!prev || prev.runId !== latest.runId) {
                 lastCompletedChildCount.current = { runId: latest.runId, count: completedChildren }
@@ -105,8 +98,6 @@ export default function ChapterAssetExtractionStatus({
                 lastCompletedChildCount.current = { runId: latest.runId, count: completedChildren }
                 shouldRefresh = true
               }
-            } else {
-              setChildProgress(null)
             }
           } catch {
             // 子任务查询偶发失败时不影响主状态展示
@@ -119,8 +110,6 @@ export default function ChapterAssetExtractionStatus({
           if (activeChildCount > 0) {
             timer = window.setTimeout(() => { void check(true) }, STATUS_POLL_INTERVAL_MS)
           }
-        } else {
-          setChildProgress(null)
         }
       } catch (failure: unknown) {
         if (!active) return
@@ -169,79 +158,21 @@ export default function ChapterAssetExtractionStatus({
     }
   }
 
-  const running = Boolean(attempt && !CREATIVE_TERMINAL_STATUSES.has(attempt.status))
-
+  const running = starting || Boolean(attempt && !CREATIVE_TERMINAL_STATUSES.has(attempt.status))
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {attempt && (
-          <button
-            type="button"
-            data-failed={attempt.status === 'FAILED' || undefined}
-            onClick={() => openCreativeTask(attempt.runId, projectId)}
-            className={cn(
-              'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
-              attempt.status === 'FAILED'
-                ? 'border-red-500/35 bg-red-500/10 text-red-300 hover:bg-red-500/18'
-                : 'border-white/[0.1] bg-[#18181c] text-zinc-200 hover:border-white/[0.18] hover:bg-[#202026]',
-            )}
-          >
-            <ScanText size={13} aria-hidden="true" />
-            <span>资产识别 · {(RUN_STATUS_LABEL as Record<string, string>)[attempt.status] ?? attempt.status}</span>
-            <ChevronRight size={12} aria-hidden="true" />
-          </button>
-        )}
-
-        {childProgress && childProgress.active > 0 && attempt && (
-          <button
-            type="button"
-            onClick={() => openCreativeTask(attempt.runId, projectId)}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/18"
-          >
-            <LoaderCircle size={12} className="animate-spin text-amber-300" aria-hidden="true" />
-            <span>后台深化中 {childProgress.completed}/{childProgress.total}</span>
-          </button>
-        )}
-
-        {!running && !loading && (
-          <button
-            type="button"
-            disabled={starting}
-            onClick={() => { void start() }}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-2.5 text-xs font-medium text-zinc-950 transition-all hover:bg-zinc-200 active:scale-[0.985] disabled:opacity-45"
-          >
-            {attempt ? <RotateCcw size={12} aria-hidden="true" /> : <ScanText size={12} aria-hidden="true" />}
-            <span>{attempt ? '重新识别' : '识别章节资产'}</span>
-          </button>
-        )}
-      </div>
-
-      <div aria-live="polite">
-        {running && attempt.status !== 'CANCEL_REQUESTED' && (
-          <p className="text-xs text-zinc-400">
-            {attempt.status === 'QUEUED' ? '章节资产识别已排队。' : 'AI 正在识别本章的角色、场景和道具。'}
-            完成后会自动更新本页。
-          </p>
-        )}
-      </div>
-
-      {(error || attempt?.errorMessage) && (
-        <p
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
-        >
-          <span>{error || attempt.errorMessage}</span>
-          {error && (
-            <button
-              type="button"
-              onClick={() => setReload((value) => value + 1)}
-              className="cursor-pointer rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] text-zinc-100 hover:bg-white/15"
-            >
-              刷新状态
-            </button>
-          )}
-        </p>
+    <>
+      <Button variant="secondary" size="sm" disabled={loading || running} aria-busy={running}
+        onClick={() => { void start() }}>
+        {running ? <LoaderCircle size={14} className="animate-spin" /> :
+          attempt ? <RotateCcw size={14} /> : <ScanText size={14} />}
+        {running ? '识别中' : attempt ? '重新识别' : '识别资产'}
+      </Button>
+      {!running && (error || attempt?.errorMessage) && (
+        <button type="button" role="alert" className="text-xs text-red-300"
+          onClick={() => error ? setReload(value => value + 1) : openCreativeTask(attempt.runId, projectId)}>
+          {error || attempt.errorMessage} · {error ? '刷新状态' : '查看任务'}
+        </button>
       )}
-    </div>
+    </>
   )
 }

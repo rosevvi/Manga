@@ -1,6 +1,5 @@
 package com.manga.agent.blueprint;
 
-import com.manga.agent.application.DirectorProjectTask;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.capability.CapabilityRegistry;
 import com.manga.agent.config.CreativeAgentProperties;
@@ -11,7 +10,6 @@ import com.manga.agent.model.AgentModelProviderRegistry;
 import com.manga.agent.profile.AgentProfile;
 import com.manga.agent.profile.AgentProfileSource;
 import com.manga.agent.profile.AgentExecutionPolicy;
-import com.manga.agent.profile.AgentBudgetLimits;
 import com.manga.agent.profile.AgentModelSelection;
 import com.manga.agent.profile.AgentProfileContracts;
 import com.manga.agent.profile.AgentProfileResponseCode;
@@ -25,7 +23,6 @@ import com.manga.repository.AiProviderConfigRepository;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.EnumSet;
 import java.util.Objects;
 
 /**
@@ -61,12 +58,11 @@ public class AgentBlueprintCompiler {
 
     /** 编译并序列化 Blueprint；密钥只参与内存中的摘要计算，不进入快照。 */
     public CompiledAgentBlueprint compile(AgentBlueprintCompileRequest request) {
-        AgentProfile profile = Objects.isNull(request.profileId()) ? profileSource.require(request.profileKey())
-                : profileSource.require(request.profileId());
+        AgentProfile profile = profileSource.require(request.profileKey());
         return compileResolved(profile, request, false, profile.maxTurns());
     }
 
-    /** 管理员测试精确版本；只读工具子集和预算固定进快照，不调用模型。 */
+    /** 管理员测试精确版本；只读工具子集和轮数固定进快照，不调用模型。 */
     public CompiledAgentBlueprint compileSandbox(AgentProfile profile, AgentBlueprintCompileRequest request, int maxTurns) {
         return compileResolved(profile, request, true, Math.min(profile.maxTurns(), maxTurns));
     }
@@ -76,12 +72,12 @@ public class AgentBlueprintCompiler {
         requirePermission(profile, request.permissionPolicy());
         AgentExecutionPolicy policy = profile.executionPolicy();
         boolean chapterImport = request.profileKey() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR
-                && request.profileId() == null && profile.key() == request.profileKey();
+                && profile.key() == request.profileKey();
         boolean fieldDraft = request.profileKey().isSingleTurnDraft();
         boolean singleTurnProfile = profile.key().isSingleTurnDraft();
         if ((fieldDraft || singleTurnProfile) && (!fieldDraft || !singleTurnProfile
                 || profile.key() != request.profileKey() || sandbox
-                || Objects.nonNull(request.profileId()) || Objects.nonNull(request.modelConfigId())
+                || Objects.nonNull(request.modelConfigId())
                 || turns != AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS
                 || !profile.allowedCapabilities().isEmpty())) {
             throw new BusinessException(AgentProfileResponseCode.INVALID);
@@ -98,22 +94,13 @@ public class AgentBlueprintCompiler {
             if (Objects.isNull(policy) || request.permissionPolicy() != AgentPermissionPolicy.READ_ONLY) {
                 throw new BusinessException(AgentProfileResponseCode.INVALID);
             }
-            policy = new AgentExecutionPolicy(policy.profileId(), policy.displayName(), policy.model(),
-                    new AgentBudgetLimits(1, 1, 1, 0, 1, turns + 1), true);
+            policy = new AgentExecutionPolicy(policy.profileId(), policy.displayName(), policy.model(), true);
         }
-        boolean projectDirector = !sandbox && profile.key() == AgentProfileKey.MANGA_DIRECTOR
-                && (request.profileId() == null || AgentProfileKey.MANGA_DIRECTOR.code().equals(request.profileId()));
-        var allowed = EnumSet.noneOf(CapabilityName.class);
-        allowed.addAll(profile.allowedCapabilities());
-        if (projectDirector) {
-            allowed.addAll(CapabilityName.directorProjectCapabilities());
-        }
-        List<CapabilityManifest> capabilities = capabilityRegistry.manifests(allowed).stream()
+        List<CapabilityManifest> capabilities = capabilityRegistry.manifests(profile.allowedCapabilities()).stream()
                 .filter(capability -> request.permissionPolicy().allows(capability.requiredPermission()))
-                .filter(capability -> !sandbox || CapabilityName.phaseTwoReadOnlyCapabilities().contains(capability.name()))
+                .filter(capability -> !sandbox || CapabilityName.projectReadCapabilities().contains(capability.name()))
                 .toList();
-        String prompt = profile.systemPrompt() + (sandbox ? AgentProfileContracts.SANDBOX_PROMPT
-                : projectDirector ? DirectorProjectTask.DIRECTOR_GUIDANCE : "");
+        String prompt = profile.systemPrompt() + (sandbox ? AgentProfileContracts.SANDBOX_PROMPT : "");
         var material = new AgentBlueprintFingerprintMaterial(profile.key(), profile.version(), model, prompt,
                 request.stableVariables(), capabilities, request.permissionPolicy(), turns, policy);
         String fingerprint = blueprintCodec.fingerprint(material);

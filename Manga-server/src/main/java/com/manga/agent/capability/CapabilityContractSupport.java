@@ -117,20 +117,6 @@ public final class CapabilityContractSupport {
         return value.longValue();
     }
 
-    /** 读取可选的正整数型输入字段。 */
-    public static Long optionalPositiveLong(CapabilityCommand command, String fieldName) {
-        JsonNode input = Objects.isNull(command) ? null : command.input();
-        JsonNode value = Objects.isNull(input) ? null : input.get(fieldName);
-        if (Objects.isNull(value) || value.isNull()) {
-            return null;
-        }
-        if (!value.canConvertToLong() || value.longValue() <= 0) {
-            throw new IllegalArgumentException(
-                    CreativeRuntimeMessages.CAPABILITY_INPUT_INVALID_TEMPLATE.formatted(fieldName));
-        }
-        return value.longValue();
-    }
-
     /** 返回十六进制 SHA-256 摘要。 */
     public static String sha256(String value) {
         try {

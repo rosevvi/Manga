@@ -5,6 +5,5 @@ public enum TaskType {
     SCRIPT_IMPORT,
     SCRIPT_PARSE,
     SCRIPT_CHAPTER_GENERATE,
-    STORYBOARD_GENERATE,
     AGENT_RUN
 }

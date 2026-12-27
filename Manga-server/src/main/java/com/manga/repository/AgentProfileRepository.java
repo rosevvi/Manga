@@ -32,18 +32,12 @@ public class AgentProfileRepository {
     public AgentProfileVersion lockVersion(String key, long version) { return queries.lockVersion(key, version); }
     /** 查询有界版本记录。 */
     public List<AgentProfileVersion> versions(String key, int limit) { return queries.versions(key, limit); }
-    /** 批量查询发布目录。 */
-    public List<AgentProfileVersion> activeVersions(int limit) { return queries.activeVersions(limit); }
     /** 批量查询全部配置的当前生效或最新草稿定义。 */
     public List<AgentProfileVersion> latestVersions(int limit) { return queries.latestVersions(limit); }
     /** 查询审计下一页。 */
     public List<AgentProfileAudit> audits(String key, Long beforeId, int limit) { return queries.audits(key, beforeId, limit); }
-    /** 统计目录大小。 */
-    public int countProfiles() { return queries.countProfiles(); }
     /** 初始化缺失内置身份。 */
     public void seed(String key, String actor) { queries.seed(key, actor); }
-    /** 创建专业 Agent 身份。 */
-    public void create(AgentProfileRecord value) { profiles.insert(value); }
     /** 创建新的版本。 */
     public void create(AgentProfileVersion value) { versions.insert(value); }
     /** 追加审计，不提供更新或删除入口。 */

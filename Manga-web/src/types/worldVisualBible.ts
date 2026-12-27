@@ -10,6 +10,7 @@ export interface AssetVisualReferenceItem {
 /** 项目内可选跨资产参考图候选，由 /assets/reference-visuals 返回。 */
 export interface ProjectReferenceVisualOption {
   visualId: number
+  artifactId?: number
   assetId: number
   assetKind: 'CHARACTER' | 'SCENE' | 'PROP'
   assetName: string
@@ -21,13 +22,19 @@ export interface ProjectReferenceVisualOption {
   previewUrl: string
 }
 
-/** 项目级《世界美术圣经》5 维结构化规范。 */
+export interface AssetArtGuide {
+  instruction?: string | null
+  visualId?: number | null
+}
+
+/** 世界美术圣经中的公共规范与分类画法。 */
 export interface WorldVisualBible {
   renderingMedium?: string | null
   colorScript?: string | null
   architectureMaterials?: string | null
   natureLandscape?: string | null
   avoidRules?: string | null
+  guides?: Partial<Record<ProjectReferenceVisualOption['assetKind'], AssetArtGuide>>
 }
 
 /** 场景空间拓扑条目。 */
@@ -90,14 +97,14 @@ export const ASSET_REFERENCE_ROLE_ORDER: readonly AssetReferenceRole[] = ['SUBJE
 
 /** 世界美术圣经 5 个编辑维度的统一元数据。 */
 export const WORLD_VISUAL_BIBLE_SECTIONS: ReadonlyArray<{
-  key: keyof WorldVisualBible
+  key: keyof Omit<WorldVisualBible, 'guides'>
   label: string
   placeholder: string
 }> = [
   {
     key: 'renderingMedium',
-    label: '渲染介质与技法铁律',
-    placeholder: '锁死全项目唯一的渲染介质、线条粗细/笔触、上色方式与画面完成度，确保人物、场景、道具完全同次元…',
+    label: '共用媒介与画面基调',
+    placeholder: '描述作品共用的媒介与光影关系，具体笔触、景深和材质可在分类画法中分别设置…',
   },
   {
     key: 'colorScript',
@@ -124,6 +131,7 @@ export const WORLD_VISUAL_BIBLE_SECTIONS: ReadonlyArray<{
 /** 判断世界美术圣经是否尚未填写任何内容。 */
 export function isWorldVisualBibleEmpty(bible?: WorldVisualBible | null): boolean {
   if (!bible) return true
+  if (Object.values(bible.guides ?? {}).some(guide => guide?.instruction?.trim() || guide?.visualId)) return false
   return WORLD_VISUAL_BIBLE_SECTIONS.every((section) => !bible[section.key]?.trim())
 }
 
@@ -151,6 +159,15 @@ export function resolveDefaultReferenceRole(
 export function nextReferenceRole(current: AssetReferenceRole): AssetReferenceRole {
   const index = ASSET_REFERENCE_ROLE_ORDER.indexOf(current)
   return ASSET_REFERENCE_ROLE_ORDER[(index + 1) % ASSET_REFERENCE_ROLE_ORDER.length]
+}
+
+export function imageSizeLabel(value: string) {
+  const [width, height] = value.split('x').map(Number)
+  let a = width
+  let b = height
+  while (b) [a, b] = [b, a % b]
+  const ratio = `${width / a}:${height / a}`
+  return `${width} × ${height}（${ratio}）`
 }
 
 /**
@@ -207,6 +224,9 @@ export function buildAutoRecommendedReferences(params: {
   visualKind: string
   options: ProjectReferenceVisualOption[]
   styleAnchorVisualId?: number | null
+  guideVisualId?: number | null
+  subjectVisualId?: number
+  sceneVisualId?: number
 }): AssetVisualReferenceItem[] {
   const { targetAssetId, targetAssetKind, targetParentAssetId, visualKind, options, styleAnchorVisualId } = params
   const result: AssetVisualReferenceItem[] = []
@@ -218,33 +238,27 @@ export function buildAutoRecommendedReferences(params: {
     result.push({ referenceVisualId: visualId, role })
   }
 
-  if (targetAssetKind === 'SCENE' && visualKind === 'SCENE_DESIGN') {
-    if (targetParentAssetId) {
-      const parentPreferred = options.find((opt) => opt.assetId === targetParentAssetId && opt.primaryVisual)
-        || options.find((opt) => opt.assetId === targetParentAssetId)
-      if (parentPreferred) {
-        pushIfValid(parentPreferred.visualId, 'WORLD_ENV')
-      }
-    }
-    if (styleAnchorVisualId) {
-      const anchor = options.find((opt) => opt.visualId === styleAnchorVisualId && opt.assetId !== targetAssetId)
-      if (anchor) {
-        pushIfValid(anchor.visualId, 'STYLE_ANCHOR')
-      }
-    }
-  } else if (targetAssetKind === 'CHARACTER' && visualKind === 'CONTEXT') {
-    const selfPrimary = options.find((opt) => opt.assetId === targetAssetId && opt.primaryVisual)
-      || options.find((opt) => opt.assetId === targetAssetId && opt.visualKind === 'FRONT')
-      || options.find((opt) => opt.assetId === targetAssetId)
-    if (selfPrimary) {
-      pushIfValid(selfPrimary.visualId, 'SUBJECT')
-    }
-    if (styleAnchorVisualId) {
-      const anchor = options.find((opt) => opt.visualId === styleAnchorVisualId && opt.assetId !== targetAssetId)
-      if (anchor) {
-        pushIfValid(anchor.visualId, 'STYLE_ANCHOR')
-      }
-    }
+  const fusion = targetAssetKind === 'CHARACTER' && visualKind === 'CONTEXT'
+  const scene = targetAssetKind === 'SCENE' && visualKind === 'SCENE_DESIGN'
+  // 融合试制优先保留角色身份和选定的场景，参考图限额不足时先舍弃画风图。
+  if (fusion) {
+    const actor = options.filter(opt => opt.assetId === targetAssetId)
+    const subject = actor.find(opt => opt.visualId === params.subjectVisualId)
+      ?? actor.find(opt => opt.primaryVisual) ?? actor.find(opt => opt.visualKind === 'FRONT') ?? actor[0]
+    if (subject) pushIfValid(subject.visualId, 'SUBJECT')
+    const location = options.find(opt => opt.assetKind === 'SCENE' && opt.visualId === params.sceneVisualId)
+    if (location) pushIfValid(location.visualId, 'WORLD_ENV')
+  }
+  const guide = options.find(opt => opt.visualId === params.guideVisualId)
+  if (guide) pushIfValid(guide.visualId, 'STYLE_ANCHOR')
+  if (scene && targetParentAssetId) {
+    const parent = options.filter(opt => opt.assetId === targetParentAssetId)
+    const preferred = parent.find(opt => opt.primaryVisual) ?? parent[0]
+    if (preferred) pushIfValid(preferred.visualId, 'WORLD_ENV')
+  }
+  if ((scene || fusion) && !guide && styleAnchorVisualId) {
+    const anchor = options.find(opt => opt.visualId === styleAnchorVisualId && opt.assetId !== targetAssetId)
+    if (anchor) pushIfValid(anchor.visualId, 'STYLE_ANCHOR')
   }
   return result
 }

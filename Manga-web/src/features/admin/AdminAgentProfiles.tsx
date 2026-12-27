@@ -15,7 +15,6 @@ import {
 } from 'lucide-react'
 import {
   createAgentDraft,
-  createAgentProfile,
   getAdminAgent,
   getAgentAudits,
   getAgentCapabilities,
@@ -39,7 +38,7 @@ import {
   agentDisplayName,
   capabilityDisplayName,
   isSingleTurnDraftRole,
-  newAgentDefinition,
+  emptyAgentDefinition,
 } from '@/constants/agentProfile'
 import { APPROVAL_POLL_MS } from '@/constants/changeSet'
 import { compareAgentDefinitions } from '@/components/agentProfileComparison'
@@ -95,12 +94,10 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   const [providers, setProviders] = useState<string[]>([])
   const [models, setModels] = useState<AiProviderConfig[]>([])
   const [key, setKey] = useState('')
-  const [newKey, setNewKey] = useState('')
-  const [creating, setCreating] = useState(false)
   const [detail, setDetail] = useState<AgentProfileDetail | null>(null)
   const [number, setNumber] = useState<number | null>(null)
   const [version, setVersion] = useState<AgentVersionDetail | null>(null)
-  const [definition, setDefinition] = useState<AgentDefinitionDraft>(newAgentDefinition)
+  const [definition, setDefinition] = useState<AgentDefinitionDraft>(emptyAgentDefinition)
   const [modelNamesText, setModelNamesText] = useState('')
   const [compareNumber, setCompareNumber] = useState('')
   const [comparison, setComparison] = useState<AgentDefinitionDraft | null>(null)
@@ -120,7 +117,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   const [notice, setNotice] = useState('')
   const scope = useRef(0)
 
-  const canEdit = creating || version?.status === AGENT_VERSION_STATUS.DRAFT
+  const canEdit = version?.status === AGENT_VERSION_STATUS.DRAFT
   const isPromptDesigner = isSingleTurnDraftRole(definition.role)
   const isAssetExtractor = definition.role === 'chapter_asset_extractor'
   const detailProfileId = detail?.profile.profileId ?? null
@@ -174,7 +171,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
     setTestMessages([])
     setTestActive(false)
     setComment('')
-    if (!key || creating || !token) {
+    if (!key || !token) {
       setLoadingDetail(false)
       return () => { stopped = true }
     }
@@ -197,7 +194,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
       stopped = true
       scope.current += 1
     }
-  }, [token, key, creating])
+  }, [token, key])
 
   // 3. 选中版本同步：加载指定版本的完整定义
   useEffect(() => {
@@ -206,7 +203,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
     setPreview(null)
     setComparison(null)
     setCompareNumber('')
-    if (!key || !number || creating || detailProfileId !== key || !token) {
+    if (!key || !number || detailProfileId !== key || !token) {
       return () => { stopped = true }
     }
     setLoadingDetail(true)
@@ -225,7 +222,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
         }
       })
     return () => { stopped = true }
-  }, [token, key, number, creating, detailProfileId])
+  }, [token, key, number, detailProfileId])
 
   // 4. 单轮草稿角色隐藏沙箱测试页签
   useEffect(() => {
@@ -334,13 +331,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   const save = async (event?: FormEvent) => {
     event?.preventDefault()
     await perform(async () => {
-      if (creating) {
-        const value = await createAgentProfile(token, { profileId: newKey, definition })
-        setItems(await listAdminAgents(token))
-        setCreating(false)
-        setKey(value.profile.profileId)
-        setAgentSubTab('config')
-      } else if (number != null && detail) {
+      if (number != null && detail) {
         await updateAgentDraft(token, key, number, { expectedRevision: detail.profile.revision, definition })
         await reload()
       }
@@ -401,7 +392,6 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   }
 
   const openAgentFromCapability = (profileId: string) => {
-    setCreating(false)
     setKey(profileId)
     setMainTab('agents')
     setAgentSubTab('config')
@@ -418,12 +408,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
 
   const eligibleCapabilities = useMemo(
     () => options
-      .filter((item) => (IMPORT_ASSET_TOOLS.has(item.name)
-        ? isAssetExtractor
-        : !isAssetExtractor
-          && (definition.role === 'manga_director'
-            || newAgentDefinition().capabilities.includes(item.name)
-            || item.name === 'list_storyboard_shots')))
+      .filter((item) => isAssetExtractor ? IMPORT_ASSET_TOOLS.has(item.name) : definition.role === 'manga_director' && !IMPORT_ASSET_TOOLS.has(item.name))
       .sort((left, right) => capabilityDisplayName(left.name).localeCompare(capabilityDisplayName(right.name), 'zh-CN')),
     [options, isAssetExtractor, definition.role],
   )
@@ -434,12 +419,10 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   )
 
   const hasUnsavedDraftChanges = Boolean(
-    !creating && version && canEdit && compareAgentDefinitions(version.definition, definition).length > 0,
+    version && canEdit && compareAgentDefinitions(version.definition, definition).length > 0,
   )
   const diffs = useMemo(() => compareAgentDefinitions(comparison, definition), [comparison, definition])
-  const activeAgentTitle = creating
-    ? (definition.displayName.trim() || t('adminAgents.list.newDraftTitle'))
-    : (definition.displayName.trim() || agentDisplayName(detail?.profile || { profileId: key }))
+  const activeAgentTitle = definition.displayName.trim() || agentDisplayName(detail?.profile || { profileId: key })
 
   const versionSelectOptions = useMemo(
     () => (detail?.versions ?? []).map((item) => {
@@ -467,24 +450,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
         </div>
 
         <div className="flex items-center gap-2">
-          {mainTab === 'agents' ? (
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                setCreating(true)
-                setAgentSubTab('config')
-                setDefinition(newAgentDefinition())
-                setModelNamesText('')
-                setNewKey('')
-                setError('')
-                setNotice('')
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t('adminAgents.newAgent')}</span>
-            </Button>
-          ) : (
+          {mainTab !== 'agents' && (
             <Button
               variant="secondary"
               size="sm"
@@ -566,13 +532,10 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
           <AdminAgentListSidebar
             agents={filteredAgents}
             selectedProfileId={key}
-            creating={creating}
-            creatingDisplayName={definition.displayName}
             query={agentQuery}
             busy={busy}
             onQueryChange={setAgentQuery}
             onSelectAgent={(profileId) => {
-              setCreating(false)
               setKey(profileId)
               setError('')
               setNotice('')
@@ -581,29 +544,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
 
           <main className="min-w-0 space-y-4">
             {/* 顶部统一详情卡 + 子页签 */}
-            {creating ? (
-              <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#111113] px-5 py-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-[17px] font-semibold tracking-tight text-zinc-50">
-                      {t('adminAgents.header.creatingTitle')}
-                    </h2>
-                    <Badge variant="secondary" className="text-[10px]">
-                      {t('adminAgents.list.draftBadge')}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-zinc-400">{t('adminAgents.header.creatingHint')}</p>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => { setCreating(false); setError(''); setNotice('') }}
-                >
-                  {t('adminAgents.header.cancelCreate')}
-                </Button>
-              </section>
-            ) : detail ? (
+            {detail ? (
               <section className="space-y-3.5 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1.5">
@@ -717,7 +658,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
             ) : null}
 
             {/* 加载态 */}
-            {!creating && loadingDetail && !version && (
+            {loadingDetail && !version && (
               <div className="flex items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-[#111113] py-20 text-xs text-zinc-400">
                 <LoaderCircle size={15} className="animate-spin" />
                 <span>{t('adminAgents.loadingDetail')}</span>
@@ -725,22 +666,18 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
             )}
 
             {/* 子页签 1：配置定义 */}
-            {(creating || (version && agentSubTab === 'config')) && (
+            {((version && agentSubTab === 'config')) && (
               <AdminAgentConfigForm
-                creating={creating}
-                builtIn={Boolean(detail?.profile.builtIn)}
                 canEdit={canEdit}
                 busy={busy}
                 versionNumber={number}
                 hasUnsavedDraftChanges={hasUnsavedDraftChanges}
-                newProfileId={newKey}
                 definition={definition}
                 modelNamesText={modelNamesText}
                 providers={providers}
                 allCapabilities={options}
                 eligibleCapabilities={eligibleCapabilities}
                 enabledCapabilities={enabledCapabilities}
-                onNewProfileIdChange={setNewKey}
                 onUpdateField={updateField}
                 onModelNamesTextChange={setModelNamesText}
                 onOpenCapabilityDetail={openCapabilityDetail}
@@ -750,7 +687,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
             )}
 
             {/* 子页签 2：版本与发布 */}
-            {!creating && detail && version && number != null && agentSubTab === 'releases' && (
+            {detail && version && number != null && agentSubTab === 'releases' && (
               <AdminAgentReleasesTab
                 detail={detail}
                 version={version}
@@ -770,9 +707,8 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
             )}
 
             {/* 子页签 3：沙箱测试 */}
-            {!creating && detail && version && !isPromptDesigner && agentSubTab === 'test' && (
+            {detail && version && !isPromptDesigner && agentSubTab === 'test' && (
               <AdminAgentSandboxTestTab
-                accessToken={token}
                 projects={projects}
                 models={models}
                 agentEnabled={detail.profile.enabled}
@@ -797,7 +733,7 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
             )}
 
             {/* 子页签 4：审计日志 */}
-            {!creating && version && agentSubTab === 'audits' && (
+            {version && agentSubTab === 'audits' && (
               <AdminAgentAuditsTab
                 audits={audits}
                 moreAudits={moreAudits}

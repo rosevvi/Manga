@@ -29,8 +29,6 @@ public class CreativeArtifact {
     private Long userId;
     /** 所属项目。 */
     private Long projectId;
-    /** 目标镜头。 */
-    private Long shotId;
     /** 平台转存地址。 */
     private String url;
     /** 媒体类型。 */
@@ -41,14 +39,6 @@ public class CreativeArtifact {
     private String sha256;
     /** 发布的物理对象登记记录，回收程序不得删除该引用。 */
     private Long mediaObjectId;
-    /** 最近一次采用请求预览的项目版本，重复请求只返回原结果。 */
-    private Long adoptionRequestRevision;
-    /** 最近采用后的项目版本。 */
-    private Long adoptedProjectRevision;
-    /** 最近采用时间。 */
-    private LocalDateTime adoptedAt;
-    /** 最近采用的认证用户。 */
-    private Long adoptedBy;
     /** 创建时间。 */
     private LocalDateTime createdAt;
     /** 更新时间。 */

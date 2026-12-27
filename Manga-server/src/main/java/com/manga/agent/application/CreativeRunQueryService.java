@@ -59,7 +59,8 @@ public class CreativeRunQueryService {
                 run.getErrorCode(),
                 run.getErrorMessage(),
                 run.getParentRunId(),
-                run.getTargetLabel()
+                run.getTargetLabel(),
+                run.getNextSequence() == null ? 0 : run.getNextSequence() - 1
         );
     }
 }

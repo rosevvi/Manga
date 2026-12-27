@@ -49,7 +49,6 @@ public class RuntimeOperationsRepository {
     /** 有界读取消息投影。 */
     public List<Map<String,Object>> messages(String runId, int limit) { return mapper.archiveMessages(runId, limit); }
     /** 有界读取冻结协作计划。 */
-    public List<Map<String,Object>> plans(String runId, int limit) { return mapper.archivePlans(runId, limit); }
     /** 有界读取候选变更。 */
     public List<Map<String,Object>> changes(String runId, int limit) { return mapper.archiveChanges(runId, limit); }
     /** 有界读取审批轨迹。 */

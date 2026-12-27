@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { getCreativeRun, getCreativeRunGraph } from '@/api/creativeRunApi'
+import { getCreativeRun } from '@/api/creativeRunApi'
 import { APPROVAL_POLL_MS, CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { openCreativeTask, RUN_STATUS_LABEL } from './creativeTaskEvents'
@@ -24,7 +24,6 @@ export default function ProjectTaskApprovalStatus({
   onOpenTask,
 }: ProjectTaskApprovalStatusProps) {
   const [run, setRun] = useState<any>(null)
-  const [summary, setSummary] = useState('')
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
 
@@ -61,18 +60,6 @@ export default function ProjectTaskApprovalStatus({
     return () => { active = false; window.clearTimeout(timer) }
   }, [accessToken, taskRunId, projectId, reload])
 
-  const completed = run?.status === 'COMPLETED'
-  useEffect(() => {
-    if (!completed) return undefined
-    let active = true
-    void getCreativeRunGraph(accessToken, taskRunId)
-      .then((graph) => {
-        if (active) setSummary(graph.nodes.find((node: any) => node.parentStepId == null)?.resultSummary || '')
-      })
-      .catch((failure: Error) => { if (active) setError(failure.message) })
-    return () => { active = false }
-  }, [accessToken, taskRunId, completed, reload])
-
   const openTask = () => {
     if (onOpenTask) onOpenTask(taskRunId)
     else openCreativeTask(taskRunId, projectId)
@@ -84,7 +71,6 @@ export default function ProjectTaskApprovalStatus({
         <p className="font-medium text-zinc-200">
           任务状态 · {(RUN_STATUS_LABEL as Record<string, string>)[run?.status] || '正在读取'}
         </p>
-        {completed && summary && <p className="text-zinc-300">{summary}</p>}
       </div>
       {run?.errorMessage && <p role="alert" className="text-red-300">{run.errorMessage}</p>}
       {error && <p role="alert" className="text-red-300">{error}</p>}

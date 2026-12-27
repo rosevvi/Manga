@@ -4,9 +4,8 @@ import com.manga.agent.api.CreativeRuntimeResponseCode;
 import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.changeset.ChangeSetResponseCode;
-import com.manga.agent.collaboration.CollaborationGuard;
-import com.manga.agent.collaboration.CreativeStepResult;
-import com.manga.agent.collaboration.StepResultKind;
+import com.manga.agent.execution.CreativeStepGuard;
+import com.manga.agent.execution.AgentStepResult;
 import com.manga.agent.domain.*;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.common.exception.BusinessException;
@@ -39,7 +38,6 @@ public class ChapterAssetExtraction {
     private static final int PAGE_CHARS = 12000;
     private final CreativeRunRepository runs;
     private final CreativeStepRepository steps;
-    private final CreativeGraphRepository graph;
     private final ProjectRevisionService revisions;
     private final ProjectAssetService assets;
     private final ProjectService projects;
@@ -60,7 +58,7 @@ public class ChapterAssetExtraction {
         var run = runs.findByRunId(context.runId()).orElse(null);
         checkScope(run, steps.findByStepId(context.stepId()).orElse(null), context);
         projects.requireOwnedProject(run.getProjectId(), run.getUserId());
-        var chapter = revisions.chapter(run.getProjectId(), run.getTargetId());
+        var chapter = revisions.creationChapter(run.getProjectId(), run.getTargetId());
         String body = chapter.getRawContent();
         int from = Math.min(offset, body.length());
         int end = from + Math.min(PAGE_CHARS, body.length() - from);
@@ -83,7 +81,7 @@ public class ChapterAssetExtraction {
         checkScope(run, step, context);
         long projectId = run.getProjectId(), chapterId = run.getTargetId(), userId = run.getUserId();
         if (step.getResultJson() != null) {
-            String replayed = codec.read(step.getResultJson(), CreativeStepResult.class).content();
+            String replayed = codec.read(step.getResultJson(), AgentStepResult.class).content();
             return new RegistrationReceipt(replayed, projectId, chapterId, userId, List.of());
         }
         revisions.lock(projectId, userId);
@@ -101,8 +99,8 @@ public class ChapterAssetExtraction {
             chapters.update(chapter);
         }
         String summary = "本章已识别 " + count + " 项资产";
-        var result = new CreativeStepResult(StepResultKind.ANALYSIS, summary, null, null, List.of(), List.of());
-        if (!graph.saveResult(step.getStepId(), context.ownerInstanceId(), context.ownerEpoch(), codec.write(result), actor)) {
+        var result = new AgentStepResult(summary);
+        if (!steps.saveResult(step.getStepId(), context.ownerInstanceId(), context.ownerEpoch(), codec.write(result), actor)) {
             throw new AgentRuntimeException(CreativeErrorCode.OWNER_LEASE_LOST, CreativeRuntimeMessages.AGENT_STEP_OWNER_LEASE_LOST);
         }
         log.info("Chapter assets registered projectId={} chapterId={} runId={} count={} newlyCreated={}",
@@ -111,8 +109,8 @@ public class ChapterAssetExtraction {
     }
 
     private void checkScope(CreativeRun run, CreativeStep step, AgentRuntimeContext context) {
-        CollaborationGuard.requireRun(run, step, context);
-        if (step.getParentStepId() != null || run.getOperationType() != CreativeOperationType.EXTRACT_CHAPTER_ASSETS
+        CreativeStepGuard.requireRun(run, step, context);
+        if (run.getOperationType() != CreativeOperationType.EXTRACT_CHAPTER_ASSETS
                 || run.getTargetType() != CreativeResourceType.CHAPTER || run.getTargetId() == null
                 || context.permissionPolicy() != AgentPermissionPolicy.AUTOMATION || run.getPermissionPolicy() != context.permissionPolicy()) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.FORBIDDEN);

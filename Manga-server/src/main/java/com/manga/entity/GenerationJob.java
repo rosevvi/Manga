@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.agent.generation.GenerationJobStatus;
 import com.manga.agent.generation.GenerationProviderKey;
 import lombok.AllArgsConstructor;
@@ -32,9 +31,6 @@ public class GenerationJob {
     private String stepId;
     /** 批准的唯一媒体生成提案。 */
     private String changeSetId;
-    /** 查询时从批准提案读取的媒体类型，供 worker 和作业视图使用。 */
-    @TableField(exist = false)
-    private ChangeSetKind mediaKind;
     /** 随列表快照读取的产物元数据，等待或失败的作业可以为空。 */
     @TableField(exist = false)
     @ToString.Exclude
@@ -43,8 +39,6 @@ public class GenerationJob {
     private Long userId;
     /** 归属项目。 */
     private Long projectId;
-    /** 目标镜头。 */
-    private Long shotId;
     /** 项目资产图的目标图片项。 */
     private Long targetVisualId;
     /** 供应商路由。 */
@@ -63,13 +57,13 @@ public class GenerationJob {
     private String providerJobId;
     /** 真实百分比，未知时为空。 */
     private Integer progress;
-    /** 已撤销结果采用权；已提交的供应商作业可能继续执行。 */
+    /** 已取消图片发布；已提交的供应商作业可能继续执行。 */
     private Boolean cancelRequested;
     /** 已生成 PNG 暂存数据；转存后清除。 */
     @TableField(select = false)
     @ToString.Exclude
     private String resultBase64;
-    /** 临时视频下载地址，完成后清除。 */
+    /** 临时图片下载地址，完成后清除。 */
     @ToString.Exclude
     private String resultUrl;
     /** 公开错误编码。 */
@@ -105,4 +99,3 @@ public class GenerationJob {
     /** 最后更新操作者。 */
     private String updatedBy;
 }
-

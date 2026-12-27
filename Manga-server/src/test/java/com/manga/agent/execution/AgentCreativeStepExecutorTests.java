@@ -10,14 +10,8 @@ import com.manga.agent.blueprint.AgentKernelKey;
 import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.changeset.ChangeSetApprovalService;
 import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.agent.changeset.ChangeSetConstants;
 import com.manga.agent.config.CreativeExecutionProperties;
 import com.manga.agent.config.CreativeJournalProperties;
-import com.manga.agent.collaboration.CreativeDelegationService;
-import com.manga.agent.collaboration.CreativeGraphService;
-import com.manga.agent.collaboration.CreativeStepResultService;
-import com.manga.agent.collaboration.CreativeRunBudgetService;
-import com.manga.agent.collaboration.CreativeReviewGate;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeOperationType;
@@ -36,15 +30,11 @@ import com.manga.agent.prompt.PromptAssetContext;
 import com.manga.agent.prompt.PromptDraftContext;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftSnapshot;
-import com.manga.agent.prompt.PromptLanguage;
-import com.manga.agent.prompt.PromptTranslationContext;
-import com.manga.agent.prompt.PromptTranslationPersistenceService;
 import com.manga.agent.application.CreativeEventService;
 import com.manga.agent.application.CreativeRunAggregationService;
 import com.manga.agent.domain.CreativeStepStatus;
 import com.manga.agent.event.ToolActivitySummaries;
 import com.manga.agent.state.AgentStateSessionService;
-import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.dto.ProjectAssetContracts;
 import com.manga.entity.CreativeStep;
@@ -76,7 +66,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -108,23 +97,19 @@ class AgentCreativeStepExecutorTests {
         MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
         ChangeSetApprovalService approvals = mock(ChangeSetApprovalService.class);
         when(approvals.instruction(any(), any())).thenAnswer(invocation -> invocation.getArgument(1));
-        CreativeGraphService graph = mock(CreativeGraphService.class);
-        when(graph.instruction(any(), any())).thenAnswer(invocation -> invocation.getArgument(1));
         CreativeStepLifecycleService lifecycleService = mock(CreativeStepLifecycleService.class);
-        CreativeRunBudgetService budgets = mock(CreativeRunBudgetService.class);
         TaskScheduler scheduler = mock(TaskScheduler.class);
         @SuppressWarnings("rawtypes")
         ScheduledFuture scheduledFuture = mock(ScheduledFuture.class);
         AgentBlueprint blueprint = blueprint();
         ClaimedCreativeStep claimed = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
-                "解析剧本", CreativeOperationType.PARSE_SCRIPT,
-                new CreativeResourceReference(CreativeResourceType.SCRIPT, 31L))));
+                "阅读剧本", CreativeOperationType.ASSISTANT_CHAT, null)));
         when(blueprintCodec.deserialize(claimed.blueprintSnapshotJson())).thenReturn(blueprint);
         doReturn(scheduledFuture).when(scheduler).scheduleAtFixedRate(
                 any(Runnable.class), any(Instant.class), eq(Duration.ofSeconds(10)));
         ArgumentCaptor<AgentRuntimeContext> context = ArgumentCaptor.forClass(AgentRuntimeContext.class);
         when(invoker.invokeUntil(eq(blueprint), context.capture(),
-                eq("解析剧本" + ChangeSetConstants.TARGET_TEMPLATE.formatted(CreativeResourceType.SCRIPT, 31L)), any())).thenReturn(Flux.just(
+                eq("阅读剧本"), any())).thenReturn(Flux.just(
                 new TextBlockDeltaEvent("reply-1", "block-1", "第一段"),
                 new ToolResultStartEvent("reply-1", "tool-1", "get_script_structure"),
                 new ToolResultEndEvent("reply-1", "tool-1", "get_script_structure", ToolResultState.SUCCESS),
@@ -144,9 +129,8 @@ class AgentCreativeStepExecutorTests {
                 mock(CreativeProgressMetrics.class),
                 scheduler,
                 Schedulers.immediate(), streamTimer,
-                objectMapper, new ChangeSetCodec(objectMapper, mock(Validator.class)), approvals, mock(CreativeDelegationService.class), graph,
-                mock(CreativeStepResultService.class), budgets, mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
-                mock(PromptTranslationPersistenceService.class));
+                objectMapper, new ChangeSetCodec(objectMapper, mock(Validator.class)), approvals, mock(CreativeStepRepository.class), mock(ChapterAssetBlueprintPreparation.class),
+                mock(AssetConceptPersistenceService.class), mock(WorldVisualBibleService.class));
 
         executor.execute(claimed);
 
@@ -159,10 +143,9 @@ class AgentCreativeStepExecutorTests {
         verify(lifecycleService).appendText(claimed, "第二段", "reply-1", "block-1", CreativeTextChannel.CONTENT);
         verify(lifecycleService).complete(claimed, "{\"content\":\"第一段第二段\"}");
         verify(scheduledFuture).cancel(false);
-        var order = inOrder(scheduler, blueprintCodec, budgets, lifecycleService, scheduledFuture);
+        var order = inOrder(scheduler, blueprintCodec, lifecycleService, scheduledFuture);
         order.verify(scheduler).scheduleAtFixedRate(any(Runnable.class), any(Instant.class), eq(Duration.ofSeconds(10)));
         order.verify(blueprintCodec).deserialize(claimed.blueprintSnapshotJson());
-        order.verify(budgets).reserve(claimed, blueprint);
         order.verify(lifecycleService).complete(claimed, "{\"content\":\"第一段第二段\"}");
         order.verify(scheduledFuture).cancel(false);
     }
@@ -179,7 +162,7 @@ class AgentCreativeStepExecutorTests {
                 1L, null, "生成单字段草稿", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
                 AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
         String snapshot = """
-                {"context":{"field":"VIDEO_PROMPT","shot":{"content":"窗边的烛火熄灭","dialogue":"走吧","soundEffect":"雨声"}}}
+                {"context":{"field":"IMAGE_NEGATIVE_PROMPT","image":{"visualKind":"SCENE_DESIGN"},"userInstruction":"去除水印和文字"}}
                 """;
         ClaimedCreativeStep claim = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
                 snapshot, CreativeOperationType.GENERATE_PROMPT_DRAFT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
@@ -188,116 +171,23 @@ class AgentCreativeStepExecutorTests {
         when(lifecycle.appendText(eq(claim), any(), any(), any(), eq(CreativeTextChannel.REASONING))).thenReturn(true);
         ArgumentCaptor<String> instruction = ArgumentCaptor.forClass(String.class);
         when(invoker.invoke(eq(blueprint), any(), instruction.capture())).thenReturn(Flux.just(
-                new ThinkingBlockDeltaEvent("reply", "analysis", "先梳理雨夜窗边光影与对白节奏"),
+                new ThinkingBlockDeltaEvent("reply", "analysis", "先核对画面要求"),
                 new TextBlockDeltaEvent("reply", "body", "{\"value\":\""),
-                new TextBlockDeltaEvent("reply", "body", "雨声中烛火熄灭，主角轻声说：走吧。\"}")).cast(AgentEvent.class));
+                new TextBlockDeltaEvent("reply", "body", "文字、水印、过曝\"}")).cast(AgentEvent.class));
         AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
                 blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
                 mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
                 new ChangeSetCodec(objectMapper, mock(Validator.class)), mock(ChangeSetApprovalService.class),
-                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
-                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
-                mock(PromptTranslationPersistenceService.class));
+                mock(CreativeStepRepository.class), mock(ChapterAssetBlueprintPreparation.class),
+                mock(AssetConceptPersistenceService.class), mock(WorldVisualBibleService.class));
 
         executor.execute(claim);
 
-        assertThat(instruction.getValue()).contains("窗边的烛火熄灭", "走吧", "雨声");
-        verify(lifecycle).appendText(claim, "先梳理雨夜窗边光影与对白节奏", "reply", "analysis", CreativeTextChannel.REASONING);
+        assertThat(instruction.getValue()).contains("去除水印和文字");
+        verify(lifecycle).appendText(claim, "先核对画面要求", "reply", "analysis", CreativeTextChannel.REASONING);
         verify(lifecycle, never()).appendText(any(), any(), any(), any(), eq(CreativeTextChannel.CONTENT));
-        verify(lifecycle).complete(claim, "{\"content\":\"雨声中烛火熄灭，主角轻声说：走吧。\"}");
+        verify(lifecycle).complete(claim, "{\"content\":\"文字、水印、过曝\"}");
         verify(lifecycle, never()).appendDelta(any(), any());
-    }
-
-    @Test
-    void shouldNotBackfillChineseTranslationWhenCompleteFenceRejectsCancelledOrLostStep() throws Exception {
-        AgentBlueprintCodec blueprintCodec = mock(AgentBlueprintCodec.class);
-        MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
-        CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
-        TaskScheduler scheduler = mock(TaskScheduler.class);
-        PromptTranslationPersistenceService translationPersistence = mock(PromptTranslationPersistenceService.class);
-        doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleAtFixedRate(
-                any(Runnable.class), any(Instant.class), eq(STEP_LEASE.dividedBy(3)));
-        AgentBlueprint blueprint = new AgentBlueprint(new AgentKernelKey("kernel-1"), AgentProfileKey.PROMPT_DESIGNER,
-                1L, null, "提示词翻译", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
-                AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
-        ChangeSetCodec codec = new ChangeSetCodec(objectMapper, mock(Validator.class));
-        String snapshot = codec.write(PromptDraftSnapshot.translate(
-                "fp-tr-cancelled",
-                PromptTranslationContext.builder()
-                        .field(PromptDraftRequest.Field.IMAGE_PROMPT)
-                        .sourceText("Official anime character sheet, pure white background (#FFFFFF).")
-                        .sourceLanguage(PromptLanguage.EN)
-                        .targetLanguage(PromptLanguage.ZH)
-                        .visualKind(AssetVisualKind.FRONT)
-                        .visualId(501L)
-                        .build()));
-        ClaimedCreativeStep claim = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
-                snapshot, CreativeOperationType.GENERATE_PROMPT_DRAFT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
-        when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
-        when(lifecycle.canContinue(claim)).thenReturn(true);
-        // 模拟在 canContinue 之后、complete 提交之前任务被取消或执行租约失效。
-        when(lifecycle.complete(eq(claim), any())).thenReturn(false);
-        when(invoker.invoke(eq(blueprint), any(), any())).thenReturn(Flux.just(
-                new TextBlockDeltaEvent("reply", "body", "{\"value\":\"官方动画角色设定图，纯白无影底。\"}")).cast(AgentEvent.class));
-
-        AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
-                blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
-                mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
-                codec, mock(ChangeSetApprovalService.class),
-                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
-                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
-                translationPersistence);
-
-        executor.execute(claim);
-
-        verify(lifecycle).complete(claim, "{\"content\":\"官方动画角色设定图，纯白无影底。\"}");
-        verify(translationPersistence, never()).backfillIfApplicable(any(), any(), any());
-    }
-
-    @Test
-    void shouldBackfillChineseTranslationOnlyAfterCompleteFenceSucceeds() throws Exception {
-        AgentBlueprintCodec blueprintCodec = mock(AgentBlueprintCodec.class);
-        MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
-        CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
-        TaskScheduler scheduler = mock(TaskScheduler.class);
-        PromptTranslationPersistenceService translationPersistence = mock(PromptTranslationPersistenceService.class);
-        doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleAtFixedRate(
-                any(Runnable.class), any(Instant.class), eq(STEP_LEASE.dividedBy(3)));
-        AgentBlueprint blueprint = new AgentBlueprint(new AgentKernelKey("kernel-1"), AgentProfileKey.PROMPT_DESIGNER,
-                1L, null, "提示词翻译", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
-                AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
-        ChangeSetCodec codec = new ChangeSetCodec(objectMapper, mock(Validator.class));
-        String snapshot = codec.write(PromptDraftSnapshot.translate(
-                "fp-tr-ok",
-                PromptTranslationContext.builder()
-                        .field(PromptDraftRequest.Field.IMAGE_PROMPT)
-                        .sourceText("Official anime character sheet, pure white background (#FFFFFF).")
-                        .sourceLanguage(PromptLanguage.EN)
-                        .targetLanguage(PromptLanguage.ZH)
-                        .visualKind(AssetVisualKind.FRONT)
-                        .visualId(502L)
-                        .build()));
-        ClaimedCreativeStep claim = claimed(objectMapper.writeValueAsString(new CreativeStepInput(
-                snapshot, CreativeOperationType.GENERATE_PROMPT_DRAFT, new CreativeResourceReference(CreativeResourceType.PROJECT, 21L))));
-        when(blueprintCodec.deserialize(claim.blueprintSnapshotJson())).thenReturn(blueprint);
-        when(lifecycle.canContinue(claim)).thenReturn(true);
-        when(lifecycle.complete(eq(claim), any())).thenReturn(true);
-        when(invoker.invoke(eq(blueprint), any(), any())).thenReturn(Flux.just(
-                new TextBlockDeltaEvent("reply", "body", "{\"value\":\"官方动画角色设定图，纯白无影底。\"}")).cast(AgentEvent.class));
-
-        AgentCreativeStepExecutor executor = new AgentCreativeStepExecutor(
-                blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
-                mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
-                codec, mock(ChangeSetApprovalService.class),
-                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
-                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
-                translationPersistence);
-
-        executor.execute(claim);
-
-        var order = inOrder(lifecycle, translationPersistence);
-        order.verify(lifecycle).complete(claim, "{\"content\":\"官方动画角色设定图，纯白无影底。\"}");
-        order.verify(translationPersistence).backfillIfApplicable(21L, snapshot, "官方动画角色设定图，纯白无影底。");
     }
 
     @Test
@@ -306,7 +196,6 @@ class AgentCreativeStepExecutorTests {
         MangaAgentInvoker invoker = mock(MangaAgentInvoker.class);
         CreativeStepLifecycleService lifecycle = mock(CreativeStepLifecycleService.class);
         TaskScheduler scheduler = mock(TaskScheduler.class);
-        PromptTranslationPersistenceService translationPersistence = mock(PromptTranslationPersistenceService.class);
         AssetConceptPersistenceService assetConceptPersistence = mock(AssetConceptPersistenceService.class);
         doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleAtFixedRate(
                 any(Runnable.class), any(Instant.class), eq(STEP_LEASE.dividedBy(3)));
@@ -314,7 +203,7 @@ class AgentCreativeStepExecutorTests {
                 1L, null, "美术概念深化", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
                 AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
         ChangeSetCodec codec = new ChangeSetCodec(objectMapper, mock(Validator.class));
-        String snapshot = codec.write(PromptDraftSnapshot.generate(
+        String snapshot = codec.write(new PromptDraftSnapshot(
                 "fp-concept-auto",
                 PromptDraftContext.builder()
                         .field(PromptDraftRequest.Field.ASSET_PROFILE)
@@ -343,9 +232,8 @@ class AgentCreativeStepExecutorTests {
                 blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
                 mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
                 codec, mock(ChangeSetApprovalService.class),
-                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
-                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
-                translationPersistence, assetConceptPersistence);
+                mock(CreativeStepRepository.class), mock(ChapterAssetBlueprintPreparation.class),
+                assetConceptPersistence, mock(WorldVisualBibleService.class));
 
         executor.execute(claim);
 
@@ -370,7 +258,7 @@ class AgentCreativeStepExecutorTests {
                 1L, null, "世界美术圣经", Map.of(), List.of(), AgentPermissionPolicy.READ_ONLY,
                 AgentProfileContracts.PROMPT_DESIGNER_MAX_TURNS, "fingerprint-1");
         ChangeSetCodec codec = new ChangeSetCodec(objectMapper, mock(Validator.class));
-        String snapshot = codec.write(PromptDraftSnapshot.generate(
+        String snapshot = codec.write(new PromptDraftSnapshot(
                 "fp-world-bible-auto",
                 PromptDraftContext.builder()
                         .field(PromptDraftRequest.Field.WORLD_VISUAL_BIBLE)
@@ -396,9 +284,8 @@ class AgentCreativeStepExecutorTests {
                 blueprintCodec, invoker, lifecycle, properties(), new CreativeJournalProperties(4096, 16, 2048),
                 mock(CreativeProgressMetrics.class), scheduler, Schedulers.immediate(), streamTimer, objectMapper,
                 codec, mock(ChangeSetApprovalService.class),
-                mock(CreativeDelegationService.class), mock(CreativeGraphService.class), mock(CreativeStepResultService.class),
-                mock(CreativeRunBudgetService.class), mock(CreativeReviewGate.class), mock(ChapterAssetBlueprintPreparation.class),
-                mock(PromptTranslationPersistenceService.class), mock(AssetConceptPersistenceService.class), worldVisualBibleService);
+                mock(CreativeStepRepository.class), mock(ChapterAssetBlueprintPreparation.class),
+                mock(AssetConceptPersistenceService.class), worldVisualBibleService);
 
         executor.execute(claim);
 
@@ -420,8 +307,6 @@ class AgentCreativeStepExecutorTests {
                 mock(CreativeRunAggregationService.class),
                 properties(),
                 mock(AgentStateSessionService.class),
-                mock(ApplicationEventPublisher.class),
-                mock(AgentBlueprintCodec.class),
                 mock(ToolActivitySummaries.class),
                 mock(CreativeProgressMetrics.class));
         ClaimedCreativeStep claim = claimed("{}");
@@ -459,8 +344,6 @@ class AgentCreativeStepExecutorTests {
                 mock(CreativeRunAggregationService.class),
                 properties(),
                 mock(AgentStateSessionService.class),
-                mock(ApplicationEventPublisher.class),
-                mock(AgentBlueprintCodec.class),
                 mock(ToolActivitySummaries.class),
                 mock(CreativeProgressMetrics.class));
         ClaimedCreativeStep claim = claimed("{}");
@@ -492,10 +375,10 @@ class AgentCreativeStepExecutorTests {
     private AgentBlueprint blueprint() {
         return new AgentBlueprint(
                 new AgentKernelKey("kernel-1"),
-                AgentProfileKey.SCRIPT_PARSER,
+                AgentProfileKey.MANGA_DIRECTOR,
                 1L,
                 null,
-                "只读解析剧本",
+                "只读阅读剧本",
                 Map.of(),
                 List.of(),
                 AgentPermissionPolicy.READ_ONLY,
@@ -529,7 +412,6 @@ class AgentCreativeStepExecutorTests {
                 Duration.ofSeconds(30),
                 Duration.ofSeconds(1),
                 Duration.ofMinutes(1),
-                Duration.ZERO,
                 50);
     }
 }

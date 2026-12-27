@@ -9,6 +9,7 @@ import com.manga.common.enums.ProjectAssetKind;
 public record ProjectReferenceVisualOption(
         /** 图片项主键。 */
         long visualId,
+        long artifactId,
         /** 所属项目资产主键。 */
         long assetId,
         /** 所属资产类别（CHARACTER / SCENE / PROP）。 */

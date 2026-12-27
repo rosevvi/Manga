@@ -1,5 +1,3 @@
-export type ProjectStage = 'OVERVIEW' | 'SCRIPT' | 'SCRIPT_CHAPTER' | 'STORYBOARD' | 'GENERATION'
-
 export interface ProjectSummary {
   id: number
   name: string
@@ -7,6 +5,7 @@ export interface ProjectSummary {
   coverUrl?: string | null
   coverPreviewUrl?: string | null
   genre?: string | null
+  visualTheme?: string | null
   artStyle?: string | null
   artStyleName?: string | null
   artStyleDescription?: string | null
@@ -18,7 +17,6 @@ export interface ProjectSummary {
   status?: string | null
   workflowStage?: string | null
   chapterCount?: number
-  shotCount?: number
   updatedAt?: string
   createdAt?: string
 }
@@ -30,11 +28,6 @@ export interface ChapterSummary {
   synopsis?: string | null
   revision?: number
   sourceType?: string
-}
-
-export interface ChapterDetail extends ChapterSummary {
-  rawContent?: string | null
-  scenes?: unknown[]
 }
 
 export interface ActiveBackgroundTask {
@@ -49,15 +42,6 @@ export interface ActiveBackgroundTask {
   currentUnit?: string | null
   lastError?: string | null
   createdAt?: string | null
-}
-
-export interface ProjectWorkspaceSnapshot {
-  project: ProjectSummary
-  script?: {
-    id?: number
-    chapters: ChapterSummary[]
-  } | null
-  tasks?: ActiveBackgroundTask[]
 }
 
 export type ProjectAssetKind = 'CHARACTER' | 'SCENE' | 'PROP'
@@ -76,23 +60,14 @@ export interface ProjectPipelineSummary {
   scriptId?: number | null
   scriptTitle?: string | null
   scriptSynopsis?: string | null
-  scriptParseStatus?: string | null
   chapterCount: number
   totalWordCount: number
   sceneCount: number
-  scriptAnalyzed: boolean
   totalAssetCount: number
   characterCount: number
   sceneAssetCount: number
   propCount: number
   assetReadyCount: number
-  shotCount: number
-  unassignedShotCount: number
-  totalDurationSeconds: number
-  shotWithImageCount: number
-  shotReadyCount: number
-  shotCompletedCount: number
-  shotWithVideoCount: number
 }
 
 export interface ProjectOverviewAssetItem {
@@ -138,10 +113,6 @@ export interface ProjectChapterProgress {
   sceneCount: number
   assetCount: number
   assetReadyCount: number
-  shotCount: number
-  shotWithImageCount: number
-  shotWithVideoCount: number
-  durationSeconds: number
   updatedAt?: string | null
 }
 
@@ -166,35 +137,6 @@ export interface ProjectAttentionSummary {
   scriptTasks: ActiveBackgroundTask[]
 }
 
-export interface ProjectScriptAnalysis {
-  latestRun?: {
-    runId: string
-    status: string
-    errorMessage?: string | null
-  } | null
-  report?: {
-    runId: string
-    finishedAt?: string | null
-    markdown: string
-  } | null
-}
-
-export interface ProjectRecentOutput {
-  jobId: string
-  runId?: string | null
-  outputKind: 'ASSET_IMAGE' | 'SHOT_IMAGE' | 'SHOT_VIDEO'
-  title: string
-  subtitle?: string | null
-  previewUrl?: string | null
-  video: boolean
-  adopted: boolean
-  shotId?: number | null
-  chapterId?: number | null
-  assetId?: number | null
-  assetKind?: ProjectAssetKind | null
-  createdAt?: string | null
-}
-
 export interface ProjectOverviewSnapshot {
   project: ProjectSummary
   workflowStage?: string | null
@@ -203,8 +145,6 @@ export interface ProjectOverviewSnapshot {
   assets: ProjectAssetBible
   chapters: ProjectChapterProgress[]
   attention: ProjectAttentionSummary
-  scriptAnalysis?: ProjectScriptAnalysis | null
-  recentOutputs: ProjectRecentOutput[]
 }
 
 /** 图片生成模型选项（由 /generation-jobs/options 返回）。 */
@@ -215,6 +155,8 @@ export interface ImageGenerationModelOption {
   model: string
   sizes?: string[]
   supportsReferences?: boolean
+  referenceSizes?: string[]
+  maxReferenceImages?: number
 }
 
 /** 项目资产列表条目（由 /projects/{id}/assets 返回）。 */

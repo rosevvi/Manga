@@ -34,6 +34,6 @@ public record WorldBibleDraftPayload(
                 colorScript,
                 architectureMaterials,
                 natureLandscape,
-                avoidRules).normalized();
+                avoidRules, null).normalized();
     }
 }

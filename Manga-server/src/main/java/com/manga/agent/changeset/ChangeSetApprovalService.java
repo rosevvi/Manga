@@ -6,7 +6,6 @@ import com.manga.agent.application.DirectorProjectTaskService;
 import com.manga.agent.config.CreativeRuntimeProperties;
 import com.manga.agent.domain.CreativeActor;
 import com.manga.agent.domain.CreativeDispatchOutboxStatus;
-import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeEventType;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceType;
@@ -18,7 +17,6 @@ import com.manga.agent.domain.SystemActor;
 import com.manga.agent.event.CreativeEventSources;
 import com.manga.agent.execution.ClaimedCreativeStep;
 import com.manga.agent.execution.CreativeDispatchSignal;
-import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.generation.GenerationJobService;
 import com.manga.agent.generation.GenerationConstants;
 import com.manga.agent.state.AgentStateSessionService;
@@ -74,26 +72,6 @@ public class ChangeSetApprovalService {
         return proposals.findByStep(stepId).filter(value -> value.getStatus() == ChangeSetStatus.DRAFT).isPresent();
     }
 
-    /** 手动生成只有在正确类型的提案已经审批并形成恢复结果后才能结束；普通聊天允许纯文本。 */
-    @Transactional(readOnly = true)
-    public void requireGenerationResult(ClaimedCreativeStep claim, CreativeOperationType operation) {
-        ChangeSetKind required = switch (operation) {
-            case GENERATE_SCRIPT_CHAPTER -> ChangeSetKind.SCRIPT;
-            case GENERATE_CHAPTER_STORYBOARD -> ChangeSetKind.STORYBOARD;
-            case GENERATE_SHOT_IMAGE, GENERATE_ASSET_IMAGE -> ChangeSetKind.IMAGE_GENERATION;
-            case GENERATE_SHOT_VIDEO -> ChangeSetKind.VIDEO_GENERATION;
-            default -> null;
-        };
-        if (Objects.isNull(required)) return;
-        boolean valid = proposals.findByStep(claim.stepId())
-                .filter(proposal -> proposal.getKind() == required && Objects.nonNull(proposal.getResultJson()))
-                .filter(proposal -> proposal.getStatus() == ChangeSetStatus.APPLIED
-                        || proposal.getStatus() == ChangeSetStatus.REJECTED
-                        || proposal.getStatus() == ChangeSetStatus.CONFLICTED
-                        || proposal.getStatus() == ChangeSetStatus.EXPIRED).isPresent();
-        if (!valid) throw new AgentRuntimeException(CreativeErrorCode.PROPOSAL_REQUIRED, ChangeSetConstants.PROPOSAL_REQUIRED);
-    }
-
     /** 释放执行资源后进入审批；显式预授权的内容提案复用同一应用和审计事务。 */
     @Transactional
     public boolean suspendIfProposed(ClaimedCreativeStep claim) {
@@ -125,18 +103,13 @@ public class ChangeSetApprovalService {
             long userId = run.getUserId();
             boolean directMediaTask = run.getTriggerSource() == CreativeRunTriggerSource.MANUAL
                     && run.getOperationType().isMediaGeneration();
-            boolean directStoryboardTask = run.getTriggerSource() == CreativeRunTriggerSource.MANUAL
-                    && run.getOperationType() == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD
-                    && proposal.getKind() == ChangeSetKind.STORYBOARD;
             String comment = directMediaTask
                     ? ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT
-                    : directStoryboardTask
-                            ? ChangeSetConstants.DIRECT_STORYBOARD_GENERATION_COMMENT
                             : fullAccess ? ChangeSetConstants.FULL_ACCESS_APPROVAL_COMMENT : ChangeSetConstants.AUTO_APPLIED_COMMENT;
             ApprovalResult result = application.apply(proposal, userId, CreativeActor.user(userId), comment);
             ApprovalSource source = directMediaTask
                     ? ApprovalSource.DIRECT_MEDIA
-                    : directStoryboardTask ? ApprovalSource.DIRECT_STORYBOARD : ApprovalSource.PREAUTHORIZED;
+                    : ApprovalSource.PREAUTHORIZED;
             finish(proposal, approval, run, result.status(), comment, userId, result.resourceIds(), result.taskRunId(), true, source);
             return true;
         }
@@ -146,14 +119,13 @@ public class ChangeSetApprovalService {
         return true;
     }
 
-    /** 新增章节和追加分镜不会覆盖已保存内容，也不会提交外部生成。 */
+    /** 新增章节和资产识别不会覆盖已保存内容，也不会提交外部生成。 */
     private boolean isLowRisk(CreativeChangeSet proposal) {
-        return proposal.getKind() == ChangeSetKind.STORYBOARD
-                || proposal.getKind() == ChangeSetKind.PROJECT_TASK
+        return proposal.getKind() == ChangeSetKind.PROJECT_TASK
                 || proposal.getKind() == ChangeSetKind.SCRIPT && Objects.isNull(proposal.getChapterId());
     }
 
-    /** 涉及删除、可见性或产物替换的项目操作始终单独确认。 */
+    /** 涉及删除或可见性的项目操作始终单独确认。 */
     private boolean requiresExplicitApproval(CreativeChangeSet proposal) {
         return proposal.getKind() == ChangeSetKind.PROJECT_EDIT
                 && codec.read(proposal.getPayloadJson(), ProjectEdit.class).requiresExplicitApproval();
@@ -248,17 +220,11 @@ public class ChangeSetApprovalService {
         if (Objects.isNull(step.getApprovalResultJson())) return original;
         CreativeChangeSet proposal = proposals.findByStep(claim.stepId()).orElseThrow();
         String title = null;
-        int resourceCount;
         if (proposal.getKind() == ChangeSetKind.SCRIPT) {
             title = codec.read(proposal.getPayloadJson(), ScriptChangeSet.class).title();
-            resourceCount = 1;
-        } else if (proposal.getKind() == ChangeSetKind.STORYBOARD) {
-            resourceCount = codec.read(proposal.getPayloadJson(), StoryboardChangeSet.class).shots().size();
-        } else {
-            resourceCount = 1;
         }
         ProposalResumeSummary summary = new ProposalResumeSummary(proposal.getChangeSetId(), proposal.getKind(),
-                proposal.getChapterId(), title, resourceCount);
+                proposal.getChapterId(), title, 1);
         // 正文留在不可变提案中；恢复只解释审批结果，避免把完整长章节再次灌入模型上下文。
         String instruction = ChangeSetConstants.RESUME_TEMPLATE.formatted(original, codec.write(summary), step.getApprovalResultJson());
         if (proposal.getTaskRunId() != null) {

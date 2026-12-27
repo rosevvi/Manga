@@ -3,11 +3,16 @@ package com.manga.repository;
 import com.manga.common.constant.ExceptionMessageConstants;
 import com.manga.entity.AiProviderConfig;
 import com.manga.common.enums.AiModelType;
+import com.manga.common.enums.AiProviderType;
 import com.manga.mapper.AiProviderConfigMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.Optional;
 
 /** 使用 MyBatis-Plus 持久化用户 AI 服务配置。 */
@@ -15,26 +20,30 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class AiProviderConfigRepository {
 
+    private static final Map<AiModelType, List<AiProviderType>> PROVIDERS = Arrays.stream(AiModelType.values())
+            .collect(Collectors.toUnmodifiableMap(Function.identity(), model -> Arrays.stream(AiProviderType.values())
+                    .filter(provider -> provider.capabilities().contains(model.name())).toList()));
+
     private final AiProviderConfigMapper aiProviderConfigMapper;
 
     /** 查询用户拥有的 AI 服务配置列表。 */
     public List<AiProviderConfig> findAllOwnedBy(long ownerUserId) {
-        return aiProviderConfigMapper.findAllOwnedBy(ownerUserId);
+        return aiProviderConfigMapper.findSupported(ownerUserId, null, false, PROVIDERS);
     }
 
     /** 按 ID 查询用户拥有的 AI 服务配置。 */
     public Optional<AiProviderConfig> findOwnedById(long configId, long ownerUserId) {
-        return Optional.ofNullable(aiProviderConfigMapper.findOwnedById(configId, ownerUserId));
+        return aiProviderConfigMapper.findSupported(ownerUserId, configId, false, PROVIDERS).stream().findFirst();
     }
 
     /** 运行时按 Blueprint 中已固化的全局配置主键查询模型配置。 */
     public Optional<AiProviderConfig> findById(long configId) {
-        return Optional.ofNullable(aiProviderConfigMapper.selectById(configId));
+        return aiProviderConfigMapper.findSupported(null, configId, false, PROVIDERS).stream().findFirst();
     }
 
     /** 查询用户默认的 AI 服务配置。 */
     public Optional<AiProviderConfig> findDefaultOwnedBy(long ownerUserId) {
-        return Optional.ofNullable(aiProviderConfigMapper.findDefaultOwnedBy(ownerUserId));
+        return aiProviderConfigMapper.findSupported(ownerUserId, null, true, PROVIDERS).stream().findFirst();
     }
 
     /** 判断用户是否存在同名 AI 服务配置。 */

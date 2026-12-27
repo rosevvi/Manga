@@ -15,21 +15,6 @@ export interface SseJsonStreamOptions<TEvent> {
   errorMessage?: string
 }
 
-export interface SseNamedEvent {
-  event: string
-  data: string
-}
-
-export interface SseNamedStreamOptions {
-  path: string
-  accessToken: string
-  method?: string
-  body?: unknown
-  onEvent?: (event: SseNamedEvent) => void
-  signal?: AbortSignal
-  errorMessage?: string
-}
-
 /** 携带最新访问令牌发起 SSE 连接，建连返回 401 时尝试单次无感续期并重连。 */
 async function openAuthorizedSse(
   url: string,
@@ -129,76 +114,6 @@ export async function streamSseJson<TEvent>({
         const trailing = parseSseJsonFrames<TEvent>('\n\n', buffer)
         for (const item of trailing.events) onEvent(item)
       }
-      break
-    }
-  }
-}
-
-/**
- * 通过原生 fetch + ReadableStream 消费命名 SSE 事件（event + data 行），用于流式剧本生成。
- */
-export async function streamSseNamedEvents({
-  path,
-  accessToken,
-  method = 'POST',
-  body,
-  onEvent,
-  signal,
-  errorMessage = 'Event stream is unavailable',
-}: SseNamedStreamOptions): Promise<void> {
-  const { response, usedToken } = await openAuthorizedSse(`${AUTH_CONFIG.apiBaseUrl}${path}`, accessToken, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal,
-  })
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { message?: string; code?: string } | null
-    const apiError = new ApiError(payload?.message ?? errorMessage, {
-      status: response.status,
-      code: payload?.code,
-    })
-    if (response.status === 401 && usedToken) {
-      notifyHttpUnauthorized(usedToken, apiError)
-    }
-    throw apiError
-  }
-  if (!response.body) {
-    throw new ApiError(errorMessage, { status: response.status })
-  }
-
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  let eventName = 'message'
-  let eventData: string[] = []
-
-  const dispatch = () => {
-    if (eventData.length === 0) return
-    onEvent?.({ event: eventName, data: eventData.join('\n') })
-    eventName = 'message'
-    eventData = []
-  }
-
-  while (true) {
-    const { value, done } = await reader.read()
-    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
-    const lines = buffer.split(/\r?\n/)
-    buffer = lines.pop() ?? ''
-    for (const line of lines) {
-      if (!line) {
-        dispatch()
-      } else if (line.startsWith('event:')) {
-        eventName = line.slice(6).trim()
-      } else if (line.startsWith('data:')) {
-        eventData.push(line.slice(5).trimStart())
-      }
-    }
-    if (done) {
-      dispatch()
       break
     }
   }

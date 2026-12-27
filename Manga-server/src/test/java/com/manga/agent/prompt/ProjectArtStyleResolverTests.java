@@ -1,88 +1,123 @@
 package com.manga.agent.prompt;
 
-import com.manga.config.ArtStylePresets;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.manga.common.exception.BusinessException;
+import com.manga.dto.ArtStylePresetRequest;
+import com.manga.dto.ProjectUpdateRequest;
 import com.manga.entity.MangaProject;
+import com.manga.mapper.ArtStylePresetMapper;
+import com.manga.service.ArtStylePresetService;
+import com.manga.service.MediaStorageService;
+import com.manga.service.ProjectService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
-/** 验证项目统一画风预设、自定义覆盖与生图/生视频提交层的双语防漂移兜底锁定。 */
+/** 用实际迁移和 Mapper 验证系统配置、项目选择与起草时的媒介解析。 */
 class ProjectArtStyleResolverTests {
+    private final MediaStorageService storage = mock(MediaStorageService.class);
+    private ArtStylePresetService presets;
+    private ProjectArtStyleResolver resolver;
+    private JdbcTemplate jdbc;
 
-    @Test
-    void builtInChinese2DPresetEliminatesHybridDriftAndSeparates3DPreset() {
-        var cn2d = ArtStylePresets.getByKey("anime_cn");
-        var cn3d = ArtStylePresets.getByKey("anime_cn_3d");
-        var ink = ArtStylePresets.getByKey("ink_wash");
-
-        assertThat(cn2d).isNotNull();
-        assertThat(cn2d.imagePrompt()).contains("pure 2D").doesNotContain("2D/3D hybrid");
-        assertThat(cn2d.imagePromptZh()).contains("纯2D新国风厚涂");
-        assertThat(cn2d.negativePrompt()).contains("3D CGI render", "photorealism");
-        assertThat(cn2d.negativePromptZh()).contains("3D建模渲染", "3D写实背景混搭2D人物");
-
-        assertThat(cn3d).isNotNull();
-        assertThat(cn3d.imagePrompt()).contains("3D Chinese xianxia donghua");
-        assertThat(cn3d.negativePrompt()).contains("flat 2D cel-shaded");
-
-        assertThat(ink).isNotNull();
-        assertThat(ink.imagePromptZh()).contains("水墨工笔");
+    @BeforeEach
+    void setup() throws Exception {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:presets_" + UUID.randomUUID()
+                + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
+        jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE TABLE manga_project(art_style VARCHAR(64))");
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V42__art_style_presets.sql")).execute(source);
+        var config = new MybatisConfiguration();
+        config.setMapUnderscoreToCamelCase(true);
+        config.addMapper(ArtStylePresetMapper.class);
+        var factory = new MybatisSqlSessionFactoryBean();
+        factory.setDataSource(source);
+        factory.setConfiguration(config);
+        factory.setMapperLocations(new ClassPathResource("mapper/ArtStylePresetMapper.xml"));
+        var mapper = new SqlSessionTemplate(factory.getObject()).getMapper(ArtStylePresetMapper.class);
+        presets = new ArtStylePresetService(mapper, storage);
+        resolver = new ProjectArtStyleResolver(presets);
     }
 
     @Test
-    void applyToImagePromptInjectsSheetOrSceneStyleIdempotentlyWithNegativeGuard() {
-        MangaProject project = MangaProject.builder().artStyle("anime_cn").build();
-        var style = ProjectArtStyleResolver.resolve(project);
-        assertThat(style).isNotNull();
-
-        // 纯白底角色设定图：未写画风时注入白底安全版中文画风词并合并防漂移排斥词
-        var sheetZh = ProjectArtStyleResolver.applyToImagePrompt(
-                "全身正面视图，青衫少年，纯白背景。", "多余手指", style, true, true);
-        assertThat(sheetZh.prompt()).startsWith("统一画风：纯2D新国风厚涂动画设定图画风");
-        assertThat(sheetZh.negativePrompt()).contains("多余手指", "3D建模渲染");
-
-        // 已经包含同一画风锚点时不重复拼接
-        var deduped = ProjectArtStyleResolver.applyToImagePrompt(
-                sheetZh.prompt(), sheetZh.negativePrompt(), style, true, true);
-        assertThat(deduped.prompt()).isEqualTo(sheetZh.prompt());
-        assertThat(deduped.negativePrompt()).isEqualTo(sheetZh.negativePrompt());
-
-        // 实景场景图：英文模式使用完整影视画风词
-        var sceneEn = ProjectArtStyleResolver.applyToImagePrompt(
-                "Moonlit riverbed surrounded by ancient willow trees.", null, style, false, false);
-        assertThat(sceneEn.prompt()).startsWith("Unified art style: Modern Chinese animation style, pure 2D");
-        assertThat(sceneEn.negativePrompt()).contains("3D CGI render");
+    void sortsChangesAndDisablesWithoutBreakingExistingProjects() {
+        assertThat(presets.choices(null)).hasSize(8);
+        var request = new ArtStylePresetRequest("剪纸", "剪纸叠层", null, "宣纸纤维", "平铺剪影", "油画", 1, true);
+        var key = presets.save(null, request, 1L).key();
+        assertThat(presets.choices(null).getFirst().key()).isEqualTo(key);
+        assertThatThrownBy(() -> presets.save(null, request, 1L)).isInstanceOf(BusinessException.class);
+        var project = MangaProject.builder().artStyle(key).build();
+        assertThat(resolver.resolve(project).sheetPromptZh()).isEqualTo("平铺剪影");
+        presets.save(key, new ArtStylePresetRequest("剪纸动画", null, null, "多层宣纸", null, null, 2, false), 1L);
+        assertThat(presets.choices(null)).hasSize(8);
+        assertThat(presets.choices(key).getFirst().name()).isEqualTo("剪纸动画");
+        assertThat(presets.names()).containsEntry(key, "剪纸动画");
+        var projects = new ProjectService(null, null, null, null, storage, presets, null);
+        var edit = new ProjectUpdateRequest("测试", null, null, null, null, null, null, null, key, null, null, null);
+        projects.validateSettings(edit, key);
+        assertThatThrownBy(() -> projects.validateSettings(edit, null)).isInstanceOf(BusinessException.class);
+        assertThat(resolver.resolve(project).corePromptZh()).isEqualTo("多层宣纸");
+        assertThat(resolver.resolve(project).sheetPromptZh()).isNull();
+        assertThat(resolver.resolve(project).negativePromptZh()).isNull();
+        jdbc.update("INSERT INTO manga_project (art_style) VALUES (?)", key);
+        assertThatThrownBy(() -> presets.delete(key)).isInstanceOf(BusinessException.class);
+        jdbc.update("DELETE FROM manga_project");
+        presets.delete(key);
+        assertThat(presets.find(key)).isNull();
     }
 
     @Test
-    void applyToVideoPromptDetectsLanguageLocksStyleAndSupportsCustomProjectOverride() {
-        MangaProject presetProject = MangaProject.builder().artStyle("anime_cn").build();
-        var presetStyle = ProjectArtStyleResolver.resolve(presetProject);
+    void preservesImageOwnerWhenAnotherAdminEditsOnlyText() {
+        var path = "/uploads/medium.png";
+        when(storage.normalizeStoredMediaReference(path)).thenReturn(path);
+        when(storage.previewUserImage(path, 1L)).thenReturn("/preview/medium");
+        var key = presets.save(null, new ArtStylePresetRequest(
+                "定格", null, path, "模型摄影", null, null, 5, true), 1L).key();
+        var result = presets.save(key, new ArtStylePresetRequest(
+                "定格动画", null, path, "模型摄影", null, null, 5, true), 2L);
+        assertThat(result.previewUrl()).isEqualTo("/preview/medium");
+        assertThat(presets.find(key).getReferenceOwnerId()).isEqualTo(1L);
+        presets.save(key, new ArtStylePresetRequest(
+                "定格动画", null, null, "模型摄影", null, null, 5, true), 2L);
+        assertThat(presets.find(key).getReferenceImagePath()).isNull();
+        assertThat(presets.find(key).getReferenceOwnerId()).isNull();
+    }
 
-        String zhVideo = ProjectArtStyleResolver.applyToVideoPrompt(
-                "河底古镜泛起涟漪，<Picture 1>青衫神魂现身开口。", presetStyle);
-        assertThat(zhVideo)
-                .startsWith("统一画风：纯2D新国风厚涂仙侠动画画风")
-                .contains("全片严格统一上述画风，严禁出现：3D建模渲染");
+    @Test
+    void visualThemeAndMediumCanBeSetIndependently() {
+        var themeOnly = resolver.resolve(MangaProject.builder().visualTheme("历史").build());
+        assertThat(themeOnly.theme()).isEqualTo("历史");
+        var style = resolver.resolve(MangaProject.builder().artStyle("anime_cn_3d")
+                .visualTheme("仙侠").artStyleImagePrompt("材质清透").build());
+        assertThat(style.name()).isEqualTo("3D 动画");
+        assertThat(style.theme()).isEqualTo("仙侠");
+        assertThat(style.sheetPromptZh()).isNull();
+        assertThat(style.corePromptZh()).isEqualTo("材质清透");
+        assertThat(themeOnly.imageStyle()).isNull();
+    }
 
-        // 幂等校验：再次调用不重复拼接
-        assertThat(ProjectArtStyleResolver.applyToVideoPrompt(zhVideo, presetStyle)).isEqualTo(zhVideo);
-
-        String enVideo = ProjectArtStyleResolver.applyToVideoPrompt(
-                "Moonlight gathers above the ancient bronze mirror as <Picture 1> awakens.", presetStyle);
-        assertThat(enVideo)
-                .startsWith("Unified art style: Modern Chinese animation style, pure 2D")
-                .contains("strictly avoid: 3D CGI render");
-
-        // 预设叠加项目级自定义专属画风词时，优先使用自定义词并保留预设防漂移排斥词
-        MangaProject customized = MangaProject.builder()
-                .artStyle("anime_cn")
-                .artStyleImagePrompt("暗黑水墨厚涂2D修仙番剧画风，冷青与墨黑主导，细腻手绘肌理")
-                .build();
-        var customStyle = ProjectArtStyleResolver.resolve(customized);
-        String customVideo = ProjectArtStyleResolver.applyToVideoPrompt("古镜浮现微光。", customStyle);
-        assertThat(customVideo)
-                .startsWith("统一画风：暗黑水墨厚涂2D修仙番剧画风")
-                .contains("3D建模渲染");
+    @Test
+    void assetImageStyleUsesTheFullCore() {
+        var style = resolver.resolve(MangaProject.builder().artStyle("anime_cn").build());
+        var header = style.imageStyle();
+        assertThat(header).startsWith("【统一画风】2D手绘动画").contains("避免：3D建模渲染");
+        assertThat(style.sheetPromptZh()).startsWith("2D手绘设定图");
+        String body = "【构图与视角】湖面。\n【分类表现】水面留白。";
+        String compiled = VisualPromptCompiler.compile("【画风与渲染】照片写实\n" + body, header);
+        assertThat(compiled).isEqualTo(header + "\n" + body);
+        assertThat(VisualPromptCompiler.compile(compiled, header)).isEqualTo(compiled);
+        assertThat(VisualPromptCompiler.compile(body, null)).isEqualTo(body);
     }
 }

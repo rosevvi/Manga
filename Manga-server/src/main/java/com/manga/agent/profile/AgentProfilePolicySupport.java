@@ -6,14 +6,12 @@ import java.util.Objects;
 
 /** 模型与入口策略的纯领域检查，不依赖能力注册表，避免编译器依赖环。 */
 public final class AgentProfilePolicySupport {
-    /** 只读根专业 Agent 和 Director 可以从会话入口选择。 */
+    /** 会话入口使用项目管理助手。 */
     public static boolean rootSelectable(AgentProfile profile) {
-        return (profile.key() == AgentProfileKey.MANGA_DIRECTOR || profile.key() == AgentProfileKey.SCRIPT_PARSER)
-                && (Objects.isNull(profile.executionPolicy())
-                || profile.executionPolicy().model().selection() != AgentModelSelection.INHERIT_PARENT);
+        return profile.key() == AgentProfileKey.MANGA_DIRECTOR;
     }
 
-    /** 既约束根模型选择，也约束 Worker 继承后的模型。 */
+    /** 校验模型选择范围。 */
     public static void requireModel(AgentModelPolicy policy, ModelSnapshot model) {
         if (Objects.isNull(policy)) return;
         if ((!policy.providers().isEmpty() && !policy.providers().contains(model.providerType()))

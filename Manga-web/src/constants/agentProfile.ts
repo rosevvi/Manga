@@ -11,27 +11,18 @@ export const AGENT_PROFILE_NAV = 'agent-profiles'
 export const AGENT_AUDIT_PAGE_SIZE = 50
 /** 由表单草稿流程直接调用的内置单轮角色。 */
 export const PROMPT_DESIGNER_ROLE = 'prompt_designer'
-/** 由镜头导演演出流程直接调用的内置视觉演出导演角色。 */
-export const STAGING_DIRECTOR_ROLE = 'staging_director'
 /** 由剧本资产解析与手动优化流程直接调用的内置美术概念设计师角色。 */
 export const ASSET_CONCEPT_DESIGNER_ROLE = 'asset_concept_designer'
-/** 判断角色族是否属于单轮无工具文本起草角色（提示词设计师 / 视觉演出导演 / 美术概念设计师）。 */
+/** 判断角色族是否属于单轮无工具文本起草角色（提示词设计师 / 美术概念设计师）。 */
 export function isSingleTurnDraftRole(role?: string | null): boolean {
   return role === PROMPT_DESIGNER_ROLE
-    || role === STAGING_DIRECTOR_ROLE
     || role === ASSET_CONCEPT_DESIGNER_ROLE
 }
-/** 固定业务角色族；新增专业定义不需要新增角色。 */
 export const AGENT_ROLE_LABEL: Readonly<Record<string, string>> = Object.freeze({
   manga_director: '创作导演',
-  script_parser: '分析专家',
   chapter_asset_extractor: '章节资产识别师',
   [PROMPT_DESIGNER_ROLE]: '提示词设计师',
-  [STAGING_DIRECTOR_ROLE]: '视觉演出导演',
   [ASSET_CONCEPT_DESIGNER_ROLE]: '美术概念设计师',
-  script_writer: '剧本编剧',
-  storyboard_director: '分镜导演',
-  continuity_reviewer: '连续性评审师',
 })
 /** 章节资产识别能力绑定导入任务。 */
 export const IMPORT_ASSET_TOOLS = new Set(['read_chapter_asset_context', 'register_chapter_assets'])
@@ -39,28 +30,13 @@ export const IMPORT_ASSET_TOOLS = new Set(['read_chapter_asset_context', 'regist
 export const AGENT_MODEL_SELECTION_LABEL: Readonly<Record<string, string>> = Object.freeze({
   USER_DEFAULT: '用户默认模型',
   USER_SELECTABLE: '用户可选模型',
-  INHERIT_PARENT: '仅继承父模型（Worker）',
-})
-/** 可配置预算字段与显示名。 */
-export const AGENT_BUDGET_LABEL: Readonly<Record<string, string>> = Object.freeze({
-  maxSteps: 'Run 最大步骤数',
-  maxDepth: '最大深度',
-  maxParallel: '最大并行数',
-  maxRepairRounds: '最大返修轮数',
-  maxInvocations: '模型执行次数上限',
-  maxReservedTurns: '累计推理轮数预留',
 })
 /** 内置 Agent 的中文兜底名称，后端返回 displayName 时优先使用后端值。 */
 export const AGENT_PROFILE_FALLBACK_LABEL: Readonly<Record<string, string>> = Object.freeze({
   manga_director: '项目管理助手',
-  script_parser: '剧本解析师',
   chapter_asset_extractor: '章节资产识别师',
   [PROMPT_DESIGNER_ROLE]: '提示词设计师',
-  [STAGING_DIRECTOR_ROLE]: '视觉演出导演',
   [ASSET_CONCEPT_DESIGNER_ROLE]: '美术概念设计师',
-  script_writer: '剧本编剧',
-  storyboard_director: '分镜导演',
-  continuity_reviewer: '连续性评审师',
 })
 /** 业务权限显示名称。 */
 export const AGENT_PERMISSION_LABEL: Readonly<Record<string, string>> = Object.freeze({
@@ -77,7 +53,6 @@ export const AGENT_PERMISSION_SHORT_LABEL: Readonly<Record<string, string>> = Ob
 /** 平台已注册能力的中文显示名称，统一供能力白名单与能力目录使用。 */
 export const AGENT_CAPABILITY_LABEL: Readonly<Record<string, string>> = Object.freeze({
   ...CREATIVE_TOOL_LABEL,
-  submit_creative_step_result: '提交协作步骤结果',
 })
 
 export interface AgentCapabilityOption {
@@ -207,35 +182,18 @@ export interface AgentDefinitionDraft {
     providers: string[]
     models: string[]
   }
-  budget: {
-    maxSteps: number
-    maxDepth: number
-    maxParallel: number
-    maxRepairRounds: number
-    maxInvocations: number
-    maxReservedTurns: number
-  }
 }
 
-/** 默认新专业配置不具有业务写入权限。 */
-export function newAgentDefinition(): AgentDefinitionDraft {
+export function emptyAgentDefinition(): AgentDefinitionDraft {
   return {
     schemaVersion: 1,
-    role: 'script_parser',
+    role: 'manga_director',
     displayName: '',
     description: '',
     systemPrompt: '',
-    capabilities: ['get_project_overview', 'get_script_structure', 'get_chapter_content'],
+    capabilities: [],
     permissionPolicy: 'READ_ONLY',
     maxTurns: 8,
     model: { selection: 'USER_SELECTABLE', providers: [], models: [] },
-    budget: {
-      maxSteps: 32,
-      maxDepth: 3,
-      maxParallel: 3,
-      maxRepairRounds: 2,
-      maxInvocations: 24,
-      maxReservedTurns: 256,
-    },
   }
 }

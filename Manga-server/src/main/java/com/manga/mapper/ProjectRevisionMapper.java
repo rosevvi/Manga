@@ -5,7 +5,7 @@ import org.apache.ibatis.annotations.Param;
 
 /** 项目聚合锁与版本围栏，不执行内容写入。 */
 public interface ProjectRevisionMapper {
-    /** 锁定项目所有者行，所有章节和镜头写入共用此锁。 */
+    /** 锁定项目所有者行，所有章节写入共用此锁。 */
     MangaProject lockOwned(@Param("projectId") long projectId, @Param("userId") long userId);
     /** 以期望版本原子推进项目 revision。 */
     int advanceProject(@Param("projectId") long projectId, @Param("revision") long revision, @Param("actor") String actor);

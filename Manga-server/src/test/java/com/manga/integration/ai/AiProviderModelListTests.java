@@ -85,24 +85,8 @@ class AiProviderModelListTests {
         assertThat(options).noneMatch(option -> option.capabilities().isEmpty());
         assertThat(options).extracting(option -> option.providerType())
                 .doesNotContain(AiProviderType.ANTHROPIC, AiProviderType.GEMINI, AiProviderType.OLLAMA,
-                        AiProviderType.KLING, AiProviderType.JIMENG, AiProviderType.COMFYUI);
-        assertThat(options).filteredOn(option -> option.capabilities().contains("VIDEO"))
-                .extracting(option -> option.label()).containsExactlyInAnyOrder("MiniMax", "Agnes AI", "vectronMiniMax", "APIMart");
-    }
-
-    @Test
-    void vectronProbeUsesTaskListWithoutCreatingVideo() throws Exception {
-        String path = "/custom/v2/query/video_generation";
-        server.createContext(path, exchange -> {
-            requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
-            respond(exchange, 200, "{\"tasks\":[]}");
-        });
-        mvc.perform(post("/api/v1/ai-provider-configs/test-connection").contentType(MediaType.APPLICATION_JSON).content("""
-                {"providerType":"VECTRON_MINIMAX","baseUrl":"%s/custom/v2","modelType":"VIDEO",
-                 "defaultModel":"private/MyVideo","apiKey":"%s"}
-                """.formatted(upstream, FIXTURE_KEY)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.reachable").value(true));
-        assertThat(requests).containsExactly("GET " + path);
+                        AiProviderType.COMFYUI);
+        assertThat(options).allMatch(option -> List.of("TEXT", "IMAGE").containsAll(option.capabilities()));
     }
 
     @Test
@@ -126,15 +110,13 @@ class AiProviderModelListTests {
     }
 
     @Test
-    void miniMaxCatalogSeparatesImageAndVideoWithoutSubmittingPaidJobs() throws Exception {
-        for (String type : List.of("IMAGE", "VIDEO")) {
-            mvc.perform(post(MODEL_LIST_PATH).contentType(MediaType.APPLICATION_JSON).content("""
-                    {"providerType":"MINIMAX","baseUrl":"https://api.minimax.cn/v1","modelType":"%s"}
-                    """.formatted(type)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data[0].id").value("IMAGE".equals(type) ? "MiniMax-H3-Image" : "MiniMax-H3"))
-                    .andExpect(jsonPath("$.data.length()").value("IMAGE".equals(type) ? 1 : 4));
-        }
+    void miniMaxListsImageCatalogWithoutSubmittingPaidJobs() throws Exception {
+        mvc.perform(post(MODEL_LIST_PATH).contentType(MediaType.APPLICATION_JSON).content("""
+                {"providerType":"MINIMAX","baseUrl":"https://api.minimax.cn/v1","modelType":"IMAGE"}
+                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value("MiniMax-H3-Image"))
+                .andExpect(jsonPath("$.data.length()").value(1));
         verifyNoInteractions(configs, cipher);
     }
 
@@ -258,7 +240,7 @@ class AiProviderModelListTests {
             respond(exchange, 200, """
                     {"data":[
                       {"id":"agnes-image-custom","name":"Agnes Custom Image"},
-                      {"id":"agnes-video-custom","name":"Agnes Custom Video"}
+                      {"id":"agnes-image-alt","name":"Agnes Image Alt"}
                     ]}
                     """);
         });
@@ -270,7 +252,7 @@ class AiProviderModelListTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.data[0].id").value("agnes-image-custom"))
-                .andExpect(jsonPath("$.data[1].id").value("agnes-video-custom"));
+                .andExpect(jsonPath("$.data[1].id").value("agnes-image-alt"));
 
         mvc.perform(post("/api/v1/ai-provider-configs/test-connection").contentType(MediaType.APPLICATION_JSON).content("""
                 {"providerType":"AGNES","modelType":"IMAGE","baseUrl":"%s","defaultModel":"agnes-image-custom","apiKey":"%s"}

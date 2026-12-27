@@ -70,8 +70,6 @@ public final class CreativeRuntimeMessages {
     public static final String CAPABILITY_UNKNOWN_TEMPLATE = "未知 Agent Capability 编码：%s";
     /** 相同能力标识被重复注册；参数为重复标识。 */
     public static final String CAPABILITY_DUPLICATED_TEMPLATE = "Agent Capability 重复注册：%s";
-    /** 工具调用超出冻结的能力白名单；参数为能力标识。 */
-    public static final String CAPABILITY_NOT_ALLOWED_TEMPLATE = "Agent Capability 未被当前 Blueprint 授权：%s";
     /** 项目读取能力缺少可信项目上下文时的拒绝消息。 */
     public static final String CAPABILITY_PROJECT_REQUIRED = "当前只读能力要求 Run 绑定项目";
     /** 目标资源不存在或不在用户可访问范围时的统一拒绝消息。 */
@@ -106,8 +104,6 @@ public final class CreativeRuntimeMessages {
     // 模型配置与资源生命周期。
     /** 指定或默认模型配置不存在、不可访问或已停用时的故障消息。 */
     public static final String AGENT_MODEL_CONFIG_UNAVAILABLE = "当前用户没有可用的默认文本模型配置";
-    /** 模型配置缺少模型名称时的校验消息。 */
-    public static final String AGENT_MODEL_NAME_REQUIRED = "Agent 模型编码不能为空";
     /** 模型供应商没有对应适配器；参数为供应商类型。 */
     public static final String AGENT_MODEL_PROVIDER_UNSUPPORTED_TEMPLATE = "Agent 模型服务商暂不支持：%s";
     /** 同一供应商存在重复适配器；参数为供应商类型。 */
@@ -164,8 +160,6 @@ public final class CreativeRuntimeMessages {
     public static final String AGENT_STEP_STATE_SESSION_REQUIRED = "Agent Step 缺少状态会话标识";
     /** 完整 Agent 输出无法序列化为 Step 结果时的故障消息。 */
     public static final String AGENT_STEP_OUTPUT_SERIALIZATION_FAILED = "Agent Step 输出序列化失败";
-    /** 剧本工作台无法读取已持久化的最终解析结果。 */
-    public static final String SCRIPT_ANALYSIS_RESULT_INVALID = "剧本解析报告内容无效";
     /** Step 租约失效或 owner epoch 围栏校验失败时的中断消息。 */
     public static final String AGENT_STEP_OWNER_LEASE_LOST = "Agent Step 执行租约已丢失";
     /** 心跳配置的租约时长为空或非正数时的校验消息。 */
@@ -182,8 +176,8 @@ public final class CreativeRuntimeMessages {
     public static final String AGENT_STEP_EXECUTOR_NOT_FOUND_TEMPLATE = "Creative Step 执行器未注册：%s";
     /** 操作目标类型不匹配；参数依次为业务操作、要求的目标资源类型。 */
     public static final String AGENT_OPERATION_TARGET_TYPE_INVALID_TEMPLATE = "创作操作 %s 必须指定 %s 目标";
-    /** 剧本目标不存在或与当前授权项目不一致时的拒绝消息。 */
-    public static final String AGENT_OPERATION_SCRIPT_TARGET_INVALID = "剧本解析目标不存在或不属于当前项目";
+    /** 任务目标不存在或与当前授权项目不一致时的拒绝消息。 */
+    public static final String AGENT_OPERATION_TARGET_INVALID = "任务目标不存在或不属于当前项目";
 
     /** 执行租约持续过期，已经耗尽允许的重试次数。 */
     public static final String STEP_LEASE_RETRIES_EXHAUSTED = "步骤执行租约过期且已耗尽重试次数";

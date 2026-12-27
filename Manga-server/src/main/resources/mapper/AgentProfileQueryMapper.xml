@@ -31,13 +31,6 @@
                published_at, published_by, created_at, updated_at, created_by, updated_by
         FROM manga_agent_profile_version WHERE profile_key = #{key} AND version_no = #{version} FOR UPDATE
     </select>
-    <select id="activeVersions" resultType="com.manga.entity.AgentProfileVersion">
-        SELECT v.id, v.profile_key, v.version_no, v.status, v.definition_json, v.definition_fingerprint,
-               v.published_at, v.published_by, v.created_at, v.updated_at, v.created_by, v.updated_by
-        FROM manga_agent_profile p JOIN manga_agent_profile_version v
-            ON v.profile_key = p.profile_key AND v.version_no = p.active_version
-        WHERE p.enabled = TRUE AND v.status = 'PUBLISHED' ORDER BY p.id LIMIT #{limit}
-    </select>
     <select id="latestVersions" resultType="com.manga.entity.AgentProfileVersion">
         SELECT v.id, v.profile_key, v.version_no, v.status, v.definition_json, v.definition_fingerprint,
                v.published_at, v.published_by, v.created_at, v.updated_at, v.created_by, v.updated_by
@@ -51,9 +44,6 @@
         FROM manga_agent_profile_audit WHERE profile_key = #{key}
         <if test="beforeId != null">AND id &lt; #{beforeId}</if>
         ORDER BY id DESC LIMIT #{limit}
-    </select>
-    <select id="countProfiles" resultType="int">
-        SELECT COUNT(*) FROM manga_agent_profile
     </select>
     <insert id="seed">
         INSERT INTO manga_agent_profile (profile_key, built_in, enabled, last_version, revision, created_by, updated_by)

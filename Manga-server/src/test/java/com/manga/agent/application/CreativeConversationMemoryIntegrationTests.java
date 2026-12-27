@@ -18,7 +18,6 @@ import com.manga.agent.domain.CreativeStepInput;
 import com.manga.agent.domain.CreativeToolStatus;
 import com.manga.agent.event.ContentDeltaEventPayload;
 import com.manga.agent.event.CreativeEventSources;
-import com.manga.agent.event.RunAcceptedEventPayload;
 import com.manga.agent.event.ToolExecutionEventPayload;
 import com.manga.agent.execution.AgentCreativeStepExecutor;
 import com.manga.agent.execution.ClaimedCreativeStep;

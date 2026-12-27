@@ -110,27 +110,3 @@ export function deleteAssetVisual(
     method: 'DELETE',
   })
 }
-
-export function getShotAssetImage(
-  token: string,
-  projectId: string | number,
-  shotId: string | number,
-) {
-  return authorizedRequest(
-    token,
-    `${projectEndpoint(projectId)}/storyboard-shots/${shotId}/asset-image`,
-  )
-}
-
-export function adoptShotAssetImage(
-  token: string,
-  projectId: string | number,
-  shotId: string | number,
-  image: Record<string, unknown>,
-) {
-  return authorizedRequest(
-    token,
-    `${projectEndpoint(projectId)}/storyboard-shots/${shotId}/asset-image`,
-    json('PUT', image),
-  )
-}

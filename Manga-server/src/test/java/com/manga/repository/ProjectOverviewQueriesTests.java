@@ -26,24 +26,22 @@ import static org.mockito.Mockito.mock;
 class ProjectOverviewQueriesTests {
 
     @Test
-    void galleryFiltersBeforeLimitingWhileJobHistoryStillIncludesPendingJobs() throws Exception {
+    void jobHistoryIncludesPendingJobsAndFiltersByProject() throws Exception {
         try (var session = openSession("overview_gallery", GenerationJobMapper.class);
                 var sql = session.getConnection().createStatement()) {
             sql.execute("""
                     CREATE TABLE manga_generation_job (
                         id BIGINT PRIMARY KEY, job_id VARCHAR(36), run_id VARCHAR(36), step_id VARCHAR(36),
-                        change_set_id VARCHAR(36), user_id BIGINT, project_id BIGINT, shot_id BIGINT,
+                        change_set_id VARCHAR(36), user_id BIGINT, project_id BIGINT,
                         target_visual_id BIGINT, provider VARCHAR(32), status VARCHAR(32), progress INT,
                         cancel_requested BOOLEAN, error_code VARCHAR(40), error_message VARCHAR(255),
                         submitted_at TIMESTAMP, finished_at TIMESTAMP, reconciliation_note VARCHAR(255),
                         created_at TIMESTAMP, updated_at TIMESTAMP
                     )
                     """);
-            sql.execute("CREATE TABLE manga_creative_change_set (change_set_id VARCHAR(36), kind VARCHAR(40))");
             sql.execute("""
                     CREATE TABLE manga_creative_artifact (
-                        id BIGINT, job_id VARCHAR(36), user_id BIGINT, project_id BIGINT, url VARCHAR(255),
-                        adopted_at TIMESTAMP, adopted_by VARCHAR(50)
+                        id BIGINT, job_id VARCHAR(36), user_id BIGINT, project_id BIGINT, url VARCHAR(255)
                     )
                     """);
             sql.execute("""
@@ -53,14 +51,11 @@ class ProjectOverviewQueriesTests {
                     """);
             sql.execute("""
                     INSERT INTO manga_creative_artifact (id, job_id, user_id, project_id, url) VALUES
-                    (1, 'published', 7, 10, '/generated/shot.png'), (2, 'wrong-owner', 8, 10, '/generated/other.png'),
+                    (1, 'published', 7, 10, '/generated/visual.png'), (2, 'wrong-owner', 8, 10, '/generated/other.png'),
                     (3, 'empty-url', 7, 10, ' '), (4, 'other-project', 7, 11, '/generated/other.png')
                     """);
 
             var jobs = new GenerationJobRepository(session.getMapper(GenerationJobMapper.class), mock(CreativeArtifactMapper.class));
-            var outputs = jobs.findRecentOutputs(7L, 10L, 1);
-            assertThat(outputs).extracting(GenerationJob::getJobId).containsExactly("published");
-            assertThat(outputs.getFirst().getListingArtifact().getUrl()).isEqualTo("/generated/shot.png");
             assertThat(jobs.visible(7L, 10L, null, null, null, 1))
                     .extracting(GenerationJob::getJobId).containsExactly("pending");
         }

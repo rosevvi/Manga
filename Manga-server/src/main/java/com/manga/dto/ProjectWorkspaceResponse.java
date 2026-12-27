@@ -16,8 +16,6 @@ public record ProjectWorkspaceResponse(
         int scriptChapterCount,
         /** 已结构化章节数量。 */
         int scriptSceneCount,
-        /** 项目分镜数量。 */
-        int storyboardShotCount,
         /** 项目最近任务摘要。 */
         java.util.List<TaskResponse> tasks
 ) {

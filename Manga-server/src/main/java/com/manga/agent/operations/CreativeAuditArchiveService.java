@@ -2,7 +2,6 @@ package com.manga.agent.operations;
 
 import com.manga.agent.capability.CapabilityContractSupport;
 import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.agent.domain.SystemActor;
 import com.manga.entity.CreativeRunArchive;
 import com.manga.entity.CreativeRun;
 import com.manga.repository.CreativeRunRepository;
@@ -40,7 +39,7 @@ public class CreativeAuditArchiveService {
         int limit = properties.archiveMaxRows() + 1;
         var payload = new ArchivePayload(1, run, bounded(repository.steps(runId, limit)),
                 bounded(repository.events(runId, limit)), bounded(repository.messages(runId, limit)),
-                bounded(repository.plans(runId, limit)), bounded(repository.changes(runId, limit)),
+                bounded(repository.changes(runId, limit)),
                 bounded(repository.approvals(runId, limit)));
         String json = codec.write(payload);
         if (json.length() > RuntimeOperationsConstants.MAX_ARCHIVE_CHARACTERS)
@@ -80,11 +79,10 @@ public class CreativeAuditArchiveService {
     /** 可校验、可解析的审计包；媒体对象需独立对象存储备份，用量账本单独长期保留。 */
     public record ArchivePayload(
             /** 审计包版本。 */ int schemaVersion,
-            /** Run 元数据与冻结预算。 */ CreativeRun run,
+            /** Run 元数据。 */ CreativeRun run,
             /** 步骤与 Blueprint。 */ List<Map<String,Object>> steps,
             /** 有序原始事件。 */ List<Map<String,Object>> events,
             /** 消息正文及工具状态。 */ List<Map<String,Object>> messages,
-            /** 冻结委派配置。 */ List<Map<String,Object>> plans,
             /** 变更提案及结果。 */ List<Map<String,Object>> changes,
             /** 审批人和决定。 */ List<Map<String,Object>> approvals
     ) { }

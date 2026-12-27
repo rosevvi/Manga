@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, FileText, Film, LoaderCircle, Plus, Save, WandSparkles } from 'lucide-react'
+import { BookOpen, FileText, LoaderCircle, Plus, Save } from 'lucide-react'
 import {
   deleteProjectChapter,
   getProjectChapter,
@@ -9,17 +9,14 @@ import {
   importProjectScript,
   saveProjectChapter,
 } from '@/api/projectApi'
-import { createManualRun } from '@/api/creativeRunApi'
 import ProjectOverview from './ProjectOverview'
 import ProjectStudioHeader from './ProjectStudioHeader'
 import ScriptChapterSource from './ScriptChapterSource'
-import ScriptChapterWorkspace from './ScriptChapterWorkspace'
+import ScriptChapterWorkspace, { type ScriptView } from './ScriptChapterWorkspace'
 import { CREATIVE_PROJECT_CHANGED, notifyCreativeProjectChanged } from './creativeProjectEvents'
-import { openCreativeTask } from './creativeTaskEvents'
 import useUnsavedChanges, { useDiscardChangesConfirmation } from './useUnsavedChanges'
 import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
 import { REVISION_CONFLICT_CODE } from '@/constants/changeSet'
-import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { PROJECT_LIMITS } from '@/constants/project'
 import { queryClient, queryKeys } from '@/lib/queryClient'
 import { getErrorCode, getErrorMessage } from '@/lib/errors'
@@ -73,11 +70,9 @@ export default function ProjectWorkspace({
   const [title, setTitle] = useState(() => initialCachedChapter?.title || '')
   const [text, setText] = useState(() => initialCachedChapter?.rawContent || '')
   const [conflict, setConflict] = useState(false)
-  const [showGeneration, setShowGeneration] = useState(false)
-  const [instruction, setInstruction] = useState('')
   const [showImport, setShowImport] = useState(false)
   const [mobileView, setMobileView] = useState<'directory' | 'content' | 'assets'>('content')
-  const [scriptView, setScriptView] = useState<'overview' | 'source'>(SCRIPT_VIEW.OVERVIEW)
+  const [scriptView, setScriptView] = useState<ScriptView>(SCRIPT_VIEW.OVERVIEW)
   const [editingSource, setEditingSource] = useState(false)
   const scope = useRef(0)
   const current = useRef<{ chapter: any; title: string; text: string }>({ chapter: null, title: '', text: '' })
@@ -251,34 +246,7 @@ export default function ProjectWorkspace({
     })
   }
 
-  const startTask = (operationType: string) => execute(async () => {
-    let target: any
-    let prompt: string
-    const parsing = operationType === CREATIVE_OPERATION.PARSE_SCRIPT
-    if (parsing) {
-      target = { resourceType: CREATIVE_RESOURCE.SCRIPT, resourceId: workspace.script.id }
-      prompt = t('script.analysisInstruction')
-    } else if (operationType === CREATIVE_OPERATION.GENERATE_CHAPTER_STORYBOARD) {
-      target = { resourceType: CREATIVE_RESOURCE.CHAPTER, resourceId: chapter.id }
-      prompt = `为章节《${chapter.title}》生成分镜`
-    } else {
-      target = { resourceType: CREATIVE_RESOURCE.PROJECT, resourceId: projectId }
-      prompt = instruction.trim()
-    }
-    const run = await createManualRun(accessToken, {
-      requestId: globalThis.crypto.randomUUID(),
-      projectId,
-      operationType,
-      target,
-      instruction: prompt,
-      permissionPolicy: parsing ? CREATIVE_PERMISSION.READ_ONLY : CREATIVE_PERMISSION.PROPOSE_CHANGES,
-    })
-    openCreativeTask(run.runId, projectId)
-    if (!parsing) setShowGeneration(false)
-  })
-
   const project = workspace?.project
-  const shotCount = workspace?.storyboardShotCount || 0
 
   const discardSource = async () => {
     if (dirty && !(await confirmDiscard())) return false
@@ -289,9 +257,10 @@ export default function ProjectWorkspace({
     return true
   }
 
-  const returnToOverview = async () => {
+  const switchScriptView = async (view: ScriptView) => {
+    if (view === scriptView) return
     if (editingSource && !(await discardSource())) return
-    setScriptView(SCRIPT_VIEW.OVERVIEW)
+    setScriptView(view)
     setMobileView('content')
   }
 
@@ -321,7 +290,7 @@ export default function ProjectWorkspace({
 
   const openChapterOverview = async (item: any) => {
     if (String(item.id) === String(selectedChapterId)) {
-      await returnToOverview()
+      await switchScriptView(SCRIPT_VIEW.OVERVIEW)
       return
     }
     if (!(await onNavigateChapter?.(item.id))) return
@@ -338,59 +307,17 @@ export default function ProjectWorkspace({
       <ProjectStudioHeader
         project={project}
         projectId={projectId}
-        stage={editorStage ? 'SCRIPT' : 'OVERVIEW'}
+        stage={editorStage ? 'SCRIPT' : stage}
         loading={loading}
-        summary={[`${chapters.length} 章`, editorStage ? selectedChapter?.title : `${shotCount} 个镜头`].filter(Boolean).join(' · ')}
+        summary={[`${chapters.length} 章`, selectedChapter?.title].filter(Boolean).join(' · ')}
         onBack={onBack}
         onNavigateStage={(value) => { if (value !== stage) void onNavigateStage?.(value) }}
       >
-        {editorStage ? (
-          <>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busy || !workspace?.script?.id}
-              onClick={() => { void startTask(CREATIVE_OPERATION.PARSE_SCRIPT) }}
-            >
-              <WandSparkles size={14} />
-              <span>解析剧本</span>
-            </Button>
-            {selectedChapter ? (
-              <Button
-                size="sm"
-                disabled={busy || dirty || !chapter}
-                title={dirty ? '请先保存章节，再生成分镜' : ''}
-                onClick={() => { void startTask(CREATIVE_OPERATION.GENERATE_CHAPTER_STORYBOARD) }}
-              >
-                <Film size={14} />
-                <span>生成分镜</span>
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                disabled={busy || !project}
-                onClick={() => {
-                  setShowGeneration((value) => (scriptView === SCRIPT_VIEW.SOURCE ? !value : true))
-                  setScriptView(SCRIPT_VIEW.SOURCE)
-                  setMobileView('content')
-                }}
-              >
-                <WandSparkles size={14} />
-                <span>AI 创作章节</span>
-              </Button>
-            )}
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" size="sm" onClick={() => { void onNavigateStage?.('STORYBOARD') }}>
-              <Film size={14} />
-              <span>进入分镜</span>
-            </Button>
-            <Button size="sm" onClick={() => { void onNavigateStage?.('SCRIPT') }}>
-              <BookOpen size={14} />
-              <span>进入剧本</span>
-            </Button>
-          </>
+        {!editorStage && (
+          <Button size="sm" onClick={() => { void onNavigateStage?.('SCRIPT') }}>
+            <BookOpen size={14} />
+            <span>进入剧本</span>
+          </Button>
         )}
       </ProjectStudioHeader>
 
@@ -400,7 +327,11 @@ export default function ProjectWorkspace({
         </div>
       )}
 
-      {!editorStage ? (
+      {stage === 'STORYBOARD' ? (
+        <div className="grid min-h-48 flex-1 place-items-center rounded-xl border border-white/[0.08] bg-[#111113] text-sm text-zinc-500">
+          暂无分镜
+        </div>
+      ) : !editorStage ? (
         <ProjectOverview
           accessToken={accessToken}
           projectId={projectId}
@@ -421,7 +352,7 @@ export default function ProjectWorkspace({
           >
             {([
               ['directory', '章节目录'],
-              ['content', showChapterOverview ? '章节概览' : '原文'],
+              ['content', showChapterOverview ? '章节概览' : scriptView === 'rendered' ? '模型渲染' : '原文'],
               ...(selectedChapter ? [['assets', '章节资产'] as const] : []),
             ] as const).map(([value, label]) => (
               <button
@@ -517,7 +448,9 @@ export default function ProjectWorkspace({
                 accessToken={accessToken}
                 mobileView={mobileView}
                 onShowAssets={() => setMobileView('assets')}
-                onOpenSource={() => { setScriptView(SCRIPT_VIEW.SOURCE); setMobileView('content') }}
+                view={scriptView}
+                onViewChange={switchScriptView}
+                editingSource={editingSource || busy}
                 sourcePanel={
                   scriptView === SCRIPT_VIEW.SOURCE ? (
                     <ScriptChapterSource
@@ -528,7 +461,6 @@ export default function ProjectWorkspace({
                       editing={editingSource}
                       busy={busy}
                       dirty={dirty}
-                      onOverview={() => { void returnToOverview() }}
                       onImport={importFull}
                       onToggleEditing={() => { if (editingSource) void discardSource(); else setEditingSource(true) }}
                       onDelete={() => { void removeChapter() }}
@@ -587,31 +519,6 @@ export default function ProjectWorkspace({
                     />
                   </label>
                 </header>
-
-                {showGeneration && (
-                  <section className="space-y-3 rounded-xl border border-white/[0.09] bg-[#16161a] p-4">
-                    <h3 className="text-xs font-semibold text-zinc-100">AI 创作新章节</h3>
-                    <Textarea
-                      rows={4}
-                      maxLength={12000}
-                      value={instruction}
-                      onChange={(event) => setInstruction(event.target.value)}
-                      placeholder="描述本章剧情目标、角色和风格，生成后可先预览再批准。"
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        disabled={busy || !instruction.trim()}
-                        onClick={() => { void startTask(CREATIVE_OPERATION.GENERATE_SCRIPT_CHAPTER) }}
-                      >
-                        生成章节提案
-                      </Button>
-                      <Button variant="secondary" size="sm" onClick={() => setShowGeneration(false)}>
-                        收起
-                      </Button>
-                    </div>
-                  </section>
-                )}
 
                 {showImport ? (
                   <div className="space-y-4">

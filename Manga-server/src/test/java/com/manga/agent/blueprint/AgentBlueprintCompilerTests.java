@@ -126,7 +126,7 @@ class AgentBlueprintCompilerTests {
                 "Director",
                 "Read-only director",
                 "Use only the exact read-only tool whitelist.",
-                CapabilityName.phaseTwoReadOnlyCapabilities(),
+                CapabilityName.projectReadCapabilities(),
                 AgentPermissionPolicy.READ_ONLY,
                 12
         );
@@ -135,7 +135,6 @@ class AgentBlueprintCompilerTests {
         AiProviderConfigRepository repository = mock(AiProviderConfigRepository.class);
         when(repository.findDefaultOwnedBy(USER_ID)).thenReturn(Optional.of(config));
         CreativeAgentProperties properties = new CreativeAgentProperties(
-                "classpath:unused", 1, 12,
                 "classpath:unused", 1, 12,
                 32768);
         return new AgentBlueprintCompiler(

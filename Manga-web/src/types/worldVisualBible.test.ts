@@ -2,12 +2,24 @@ import { describe, expect, it } from 'vitest'
 import {
   buildAutoRecommendedReferences,
   countFilledWorldBibleSections,
+  imageSizeLabel,
   isWorldVisualBibleEmpty,
   nextReferenceRole,
   resolveDefaultReferenceRole,
   resolveRecommendedImageSize,
   type ProjectReferenceVisualOption,
 } from './worldVisualBible'
+
+describe('imageSizeLabel', () => {
+  it.each([
+    ['1280x720', '1280 × 720（16:9）'],
+    ['1248x832', '1248 × 832（3:2）'],
+    ['720x1280', '720 × 1280（9:16）'],
+    ['1024x1024', '1024 × 1024（1:1）'],
+  ])('按模型尺寸 %s 显示实际比例', (size, label) => {
+    expect(imageSizeLabel(size)).toBe(label)
+  })
+})
 
 const sampleOptions: ProjectReferenceVisualOption[] = [
   {
@@ -72,6 +84,32 @@ describe('worldVisualBible helpers', () => {
     expect(resolveRecommendedImageSize(agnesSizes, 'SCENE_DESIGN', '1:1')).toBe('1024x1024')
     expect(resolveRecommendedImageSize(agnesSizes, 'FRONT', '16:9')).toBe('832x1248')
     expect(resolveRecommendedImageSize(agnesSizes, 'TURNAROUND', '16:9')).toBe('1248x832')
+  })
+
+  it('分类画法和分类参考可独立设置，优先推荐分类参考，失效后恢复默认推荐', () => {
+    expect(isWorldVisualBibleEmpty({ guides: { PROP: { instruction: '表现铜锈' } } })).toBe(false)
+    expect(isWorldVisualBibleEmpty({ guides: { SCENE: { visualId: 11 } } })).toBe(false)
+    expect(isWorldVisualBibleEmpty({ guides: { SCENE: { instruction: '  ' } } })).toBe(true)
+    const scene = {
+      targetAssetId: 4, targetAssetKind: 'SCENE', visualKind: 'SCENE_DESIGN',
+      options: sampleOptions, styleAnchorVisualId: 10,
+    }
+    expect(buildAutoRecommendedReferences({ ...scene, guideVisualId: 11 }))
+      .toEqual([{ referenceVisualId: 11, role: 'STYLE_ANCHOR' }])
+    expect(buildAutoRecommendedReferences({ ...scene, guideVisualId: 99 }))
+      .toEqual([{ referenceVisualId: 10, role: 'STYLE_ANCHOR' }])
+  })
+
+  it('融合试制优先使用本角色和已选场景，限额不足时仍保留主体', () => {
+    const options = [...sampleOptions, { ...sampleOptions[1], visualId: 20, primaryVisual: false }]
+    const request = { targetAssetId: 2, targetAssetKind: 'CHARACTER', visualKind: 'CONTEXT',
+      options, subjectVisualId: 20, sceneVisualId: 10, guideVisualId: 12 }
+    expect(buildAutoRecommendedReferences(request)).toEqual([
+      { referenceVisualId: 20, role: 'SUBJECT' },
+      { referenceVisualId: 10, role: 'WORLD_ENV' },
+      { referenceVisualId: 12, role: 'STYLE_ANCHOR' },
+    ])
+    expect(buildAutoRecommendedReferences({ ...request, subjectVisualId: 10 })[0].referenceVisualId).toBe(11)
   })
 
   it('auto-recommends parent scene and style anchor for child scenes without duplicating visual IDs', () => {

@@ -1,4 +1,3 @@
-import { videoSummary } from './videoOutput'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, ListChecks, RefreshCw } from 'lucide-react'
 import { decideCreativeChangeSet, getCreativeChangeSet, listCreativeChangeSets } from '@/api/creativeChangeSetApi'
@@ -10,11 +9,9 @@ import {
   CHANGE_SET_STATUS,
 } from '@/constants/changeSet'
 import { CREATIVE_OPERATION } from '@/constants/creative'
-import { resolveMediaUrl } from '@/api/mediaUrl'
 import { cn } from '@/lib/utils'
 import { summarizeChangeSet } from './assistantActivitySummary'
 import { scriptDifferences } from './changeSetPreview'
-import { formatMediaLabel } from './videoMediaReferences'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
 import { CHAPTER_EXTRACTION_STARTED, creativeTaskName } from './creativeTaskEvents'
 import ProjectTaskApprovalStatus from './ProjectTaskApprovalStatus'
@@ -255,8 +252,7 @@ function SettledActivityCard({
               CHANGE_SET_STATUS.EXPIRED,
             ].includes(proposal.status)
             const canRetry = retryable
-              && proposal.kind !== CHANGE_SET_KIND.PROJECT_TASK
-              && proposal.kind !== CHANGE_SET_KIND.PROJECT_EDIT
+              && proposal.kind === CHANGE_SET_KIND.SCRIPT
               && Boolean(onRegenerate)
 
             return (
@@ -426,9 +422,6 @@ function ProposalDetailBody({
   accessToken: string
   onOpenTask?: (runId: string) => void
 }) {
-  const video = proposal.kind === CHANGE_SET_KIND.VIDEO_GENERATION
-  const media = video || proposal.kind === CHANGE_SET_KIND.IMAGE_GENERATION
-
   if (proposal.kind === CHANGE_SET_KIND.PROJECT_TASK) {
     return (
       <div className="space-y-2 text-zinc-300">
@@ -481,97 +474,16 @@ function ProposalDetailBody({
     )
   }
 
-  if (media) {
+  if (proposal.kind === CHANGE_SET_KIND.IMAGE_GENERATION && proposal.proposed?.prompt) {
     return (
-      <div className="space-y-2.5 text-zinc-300">
-        {video && proposal.proposed && (
-          <p className="text-xs leading-relaxed text-zinc-300">{videoSummary(proposal.proposed)}</p>
-        )}
-        {proposal.proposed?.prompt && (
-          <div className="space-y-1">
-            <span className="text-[10px] font-medium text-zinc-500">提示词</span>
-            <p className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/[0.06] bg-[#141418] px-2.5 py-2 text-[11px] leading-relaxed text-zinc-200">
-              {proposal.proposed.prompt}
-            </p>
-          </div>
-        )}
-
-        {video && (proposal.proposed?.firstFrameImage || proposal.proposed?.lastFrameImage) && (
-          <div className="grid max-w-sm grid-cols-2 gap-2">
-            {proposal.proposed.firstFrameImage && (
-              <div className="space-y-1">
-                <span className="text-[10px] text-zinc-500">首帧图</span>
-                <img
-                  src={resolveMediaUrl(proposal.proposed.firstFrameImage)}
-                  alt="首帧图"
-                  className="aspect-video w-full rounded-lg border border-white/[0.08] object-cover"
-                />
-              </div>
-            )}
-            {proposal.proposed.lastFrameImage && (
-              <div className="space-y-1">
-                <span className="text-[10px] text-zinc-500">尾帧图</span>
-                <img
-                  src={resolveMediaUrl(proposal.proposed.lastFrameImage)}
-                  alt="尾帧图"
-                  className="aspect-video w-full rounded-lg border border-white/[0.08] object-cover"
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {video && (proposal.proposed?.referenceImages?.length > 0 || proposal.proposed?.referenceAudios?.length > 0) && (
-          <div className="space-y-2">
-            {proposal.proposed.referenceImages?.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {proposal.proposed.referenceImages.map((src: string, index: number) => (
-                  <div key={`${src}-${index}`} className="w-16 space-y-0.5">
-                    <img
-                      src={resolveMediaUrl(src)}
-                      alt={`参考图 ${index + 1}`}
-                      className="aspect-square w-full rounded-md border border-white/[0.08] object-cover"
-                    />
-                    <span className="block text-center font-mono text-[9px] text-zinc-500">{`<Picture ${index + 1}>`}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {proposal.proposed.referenceAudios?.length > 0 && (
-              <ul className="space-y-1">
-                {proposal.proposed.referenceAudios.map((src: string, index: number) => (
-                  <li key={`${src}-${index}`} className="flex items-center gap-1.5 text-[11px] text-zinc-300">
-                    <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
-                      {`<Audio ${index + 1}>`}
-                    </span>
-                    <span className="truncate">{formatMediaLabel(src, `音频 ${index + 1}`)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+      <div className="space-y-1">
+        <span className="text-[10px] font-medium text-zinc-500">提示词</span>
+        <p className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-white/[0.06] bg-[#141418] px-2.5 py-2 text-[11px] leading-relaxed text-zinc-200">
+          {proposal.proposed.prompt}
+        </p>
       </div>
     )
   }
 
-  return (
-    <div className="space-y-1.5 text-zinc-300">
-      {(proposal.proposed?.shots ?? []).map((shot: any, index: number) => (
-        <div
-          key={index}
-          className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#141418] px-2.5 py-1.5 text-[11px]"
-        >
-          <span className="truncate text-zinc-100">
-            {index + 1}. {shot.title || '未命名镜头'}
-          </span>
-          <span className="shrink-0 text-[10px] text-zinc-500">
-            {[shot.sceneName, shot.shotType, shot.durationSeconds != null ? `${shot.durationSeconds}秒` : null]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
+  return null
 }

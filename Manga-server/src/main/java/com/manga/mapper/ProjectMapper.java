@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 
-/** 定义项目及其分镜数量摘要的数据访问契约。 */
+/** 定义项目的数据访问契约。 */
 public interface ProjectMapper extends BaseMapper<MangaProject> {
 
     /** 查询用户拥有的项目列表。 */

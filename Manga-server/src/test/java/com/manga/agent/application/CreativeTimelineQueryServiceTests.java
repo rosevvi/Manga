@@ -6,7 +6,6 @@ import com.manga.agent.domain.CreativeEventType;
 import com.manga.entity.CreativeEvent;
 import com.manga.entity.CreativeRun;
 import com.manga.repository.CreativeEventRepository;
-import com.manga.repository.CreativeGraphRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
 import org.junit.jupiter.api.Test;
@@ -30,8 +29,7 @@ class CreativeTimelineQueryServiceTests {
         var steps = mock(CreativeStepRepository.class);
         var events = mock(CreativeEventRepository.class);
         var blueprints = mock(AgentBlueprintCodec.class);
-        var graph = mock(CreativeGraphRepository.class);
-        var service = new CreativeTimelineQueryService(runs, steps, events, blueprints, new ObjectMapper(), graph);
+        var service = new CreativeTimelineQueryService(runs, steps, events, blueprints, new ObjectMapper());
 
         when(runs.findOwned("run-empty", 7L)).thenReturn(Optional.of(
                 CreativeRun.builder().runId("run-empty").userId(7L).nextSequence(11L).build()));
@@ -43,7 +41,7 @@ class CreativeTimelineQueryServiceTests {
         assertThat(page.throughSequence()).isEqualTo(10L);
         assertThat(page.hasMore()).isFalse();
         verify(events).findBatchAfter("run-empty", 10L, 2001);
-        verifyNoInteractions(graph, steps, blueprints);
+        verifyNoInteractions(steps, blueprints);
     }
 
     @Test
@@ -52,8 +50,7 @@ class CreativeTimelineQueryServiceTests {
         var steps = mock(CreativeStepRepository.class);
         var events = mock(CreativeEventRepository.class);
         var blueprints = mock(AgentBlueprintCodec.class);
-        var graph = mock(CreativeGraphRepository.class);
-        var service = new CreativeTimelineQueryService(runs, steps, events, blueprints, new ObjectMapper(), graph);
+        var service = new CreativeTimelineQueryService(runs, steps, events, blueprints, new ObjectMapper());
 
         when(runs.findOwned("run-long", 7L)).thenReturn(Optional.of(
                 CreativeRun.builder().runId("run-long").userId(7L).nextSequence(3L).build()));
@@ -64,7 +61,6 @@ class CreativeTimelineQueryServiceTests {
                         .payloadJson("{\"delta\":\"hello\"}")
                         .createdAt(LocalDateTime.now())
                         .build()));
-        when(graph.plans("run-long")).thenReturn(List.of());
         when(steps.findByRunId("run-long")).thenReturn(List.of());
 
         var page = service.find("run-long", 7L, 0L, 1500);

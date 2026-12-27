@@ -14,7 +14,6 @@ import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.execution.ClaimedCreativeStep;
 import com.manga.agent.generation.GenerationJobService;
 import com.manga.agent.state.AgentStateSessionService;
-import com.manga.entity.CreativeApproval;
 import com.manga.entity.CreativeChangeSet;
 import com.manga.entity.CreativeRun;
 import com.manga.entity.CreativeStep;
@@ -50,63 +49,26 @@ class ChangeSetApprovalServiceTests {
 
     @Test
     void autoApprovesDirectSystemMediaTasksWithoutWaitingForApproval() throws Exception {
-        for (var operation : List.of(
-                CreativeOperationType.GENERATE_ASSET_IMAGE,
-                CreativeOperationType.GENERATE_SHOT_IMAGE,
-                CreativeOperationType.GENERATE_SHOT_VIDEO)) {
-            ChangeSetKind kind = operation == CreativeOperationType.GENERATE_SHOT_VIDEO
-                    ? ChangeSetKind.VIDEO_GENERATION : ChangeSetKind.IMAGE_GENERATION;
-            var fixture = createFixture(CreativeRunTriggerSource.MANUAL, operation, kind, true, true);
-            when(fixture.application().apply(eq(fixture.proposal()), eq(USER_ID), anyString(),
-                    eq(ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT)))
-                    .thenReturn(new ApprovalResult(fixture.proposal().getChangeSetId(), ApprovalStatus.APPROVED,
-                            ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT, List.of()));
-
-            boolean suspended = fixture.service().suspendIfProposed(fixture.claim());
-
-            assertThat(suspended).isTrue();
-            assertThat(fixture.proposal().getStatus()).isEqualTo(ChangeSetStatus.APPLIED);
-            verify(fixture.application()).apply(eq(fixture.proposal()), eq(USER_ID), anyString(),
-                    eq(ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT));
-            verify(fixture.generationJobs()).await(eq(fixture.proposal()), anyString(), anyString());
-            verify(fixture.events(), never()).append(anyString(), anyString(), eq(CreativeEventType.APPROVAL_REQUIRED),
-                    anyString(), anyString(), any());
-        }
-    }
-
-    @Test
-    void autoApprovesDirectSystemStoryboardTaskWithoutWaitingForApproval() throws Exception {
-        var fixture = createFixture(CreativeRunTriggerSource.MANUAL, CreativeOperationType.GENERATE_CHAPTER_STORYBOARD,
-                ChangeSetKind.STORYBOARD, true, false);
+        var fixture = createFixture(CreativeRunTriggerSource.MANUAL, CreativeOperationType.GENERATE_ASSET_IMAGE,
+                ChangeSetKind.IMAGE_GENERATION, true, true);
         when(fixture.application().apply(eq(fixture.proposal()), eq(USER_ID), anyString(),
-                eq(ChangeSetConstants.DIRECT_STORYBOARD_GENERATION_COMMENT)))
+                eq(ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT)))
                 .thenReturn(new ApprovalResult(fixture.proposal().getChangeSetId(), ApprovalStatus.APPROVED,
-                        ChangeSetConstants.DIRECT_STORYBOARD_GENERATION_COMMENT, List.of(101L)));
+                        ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT, List.of()));
 
         boolean suspended = fixture.service().suspendIfProposed(fixture.claim());
 
         assertThat(suspended).isTrue();
         assertThat(fixture.proposal().getStatus()).isEqualTo(ChangeSetStatus.APPLIED);
-        assertThat(fixture.proposal().getResultJson()).contains(ApprovalSource.DIRECT_STORYBOARD.name());
         verify(fixture.application()).apply(eq(fixture.proposal()), eq(USER_ID), anyString(),
-                eq(ChangeSetConstants.DIRECT_STORYBOARD_GENERATION_COMMENT));
-        verify(fixture.generationJobs(), never()).await(any(), anyString(), anyString());
+                eq(ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT));
+        verify(fixture.generationJobs()).await(eq(fixture.proposal()), anyString(), anyString());
         verify(fixture.events(), never()).append(anyString(), anyString(), eq(CreativeEventType.APPROVAL_REQUIRED),
                 anyString(), anyString(), any());
-
-        // 对话请求批准模式调起的分镜任务（autoApplyChanges=false）仍须等待审批
-        var askStoryboard = createFixture(CreativeRunTriggerSource.MANUAL, CreativeOperationType.GENERATE_CHAPTER_STORYBOARD,
-                ChangeSetKind.STORYBOARD, false, false);
-        assertThat(askStoryboard.service().suspendIfProposed(askStoryboard.claim())).isTrue();
-        assertThat(askStoryboard.proposal().getStatus()).isEqualTo(ChangeSetStatus.PENDING);
-        verify(askStoryboard.application(), never()).apply(any(), anyLong(), anyString(), anyString());
-        verify(askStoryboard.events()).append(eq("run-1"), eq("step-1"), eq(CreativeEventType.APPROVAL_REQUIRED),
-                anyString(), eq("cs-1"), any());
     }
 
     @Test
     void respectsConversationApprovalModeAndAssistantSpawnedMediaPolicy() throws Exception {
-        // 1. 项目助手对话“请求批准”（ASK）与“帮我批准”（ASSISTED）模式下，图片/视频提案均须等待审批
         for (boolean autoApply : List.of(false, true)) {
             var fixture = createFixture(CreativeRunTriggerSource.CONVERSATION, CreativeOperationType.ASSISTANT_CHAT,
                     ChangeSetKind.IMAGE_GENERATION, autoApply, false);
@@ -130,7 +92,7 @@ class ChangeSetApprovalServiceTests {
 
         // 3. 项目助手对话“完全访问权限”（FULL）模式下，媒体生成提案自动批准并提交生成
         var fullAccess = createFixture(CreativeRunTriggerSource.CONVERSATION, CreativeOperationType.ASSISTANT_CHAT,
-                ChangeSetKind.VIDEO_GENERATION, true, true);
+                ChangeSetKind.IMAGE_GENERATION, true, true);
         when(fullAccess.application().apply(eq(fullAccess.proposal()), eq(USER_ID), anyString(),
                 eq(ChangeSetConstants.FULL_ACCESS_APPROVAL_COMMENT)))
                 .thenReturn(new ApprovalResult("cs-1", ApprovalStatus.APPROVED,
@@ -174,7 +136,7 @@ class ChangeSetApprovalServiceTests {
         var runtimeProperties = mock(CreativeRuntimeProperties.class);
         var step = CreativeStep.builder()
                 .stepId("step-1").runId("run-1")
-                .stepType(kind == ChangeSetKind.STORYBOARD ? CreativeStepType.AGENT_INVOCATION : CreativeStepType.ASSET_IMAGE_PROPOSAL)
+                .stepType(CreativeStepType.ASSET_IMAGE_PROPOSAL)
                 .status(CreativeStepStatus.WAITING_APPROVAL)
                 .scheduleVersion(1L)
                 .build();

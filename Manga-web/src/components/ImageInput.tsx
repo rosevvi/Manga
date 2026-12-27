@@ -19,6 +19,7 @@ interface ImageInputProps {
   /** 可选内联标签，设置后与「上传 / 链接」模式切换合并到同一行，节省纵向空间。 */
   label?: ReactNode
   compact?: boolean
+  onUploadingChange?: (uploading: boolean) => void
   onError?: (message: string) => void
 }
 
@@ -34,6 +35,7 @@ export default function ImageInput({
   previewClassName = '',
   label,
   compact = false,
+  onUploadingChange,
   onError,
 }: ImageInputProps) {
   const { t } = useTranslation()
@@ -53,6 +55,7 @@ export default function ImageInput({
       return
     }
     setUploading(true)
+    onUploadingChange?.(true)
     try {
       const result = await uploadProjectImage(accessToken, file, uploadSubDir)
       setUploaded(result)
@@ -61,6 +64,7 @@ export default function ImageInput({
       reportError(requestError instanceof Error ? requestError.message : String(requestError))
     } finally {
       setUploading(false)
+      onUploadingChange?.(false)
     }
   }
 

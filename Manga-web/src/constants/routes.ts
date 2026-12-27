@@ -7,6 +7,7 @@ export const APP_ROUTE = Object.freeze({
   CONSOLE_AI_TOOLS: '/console/ai-tools',
   CONSOLE_AI_SETTINGS: '/console/ai-settings',
   CONSOLE_AGENT_PROFILES: '/console/agent-profiles',
+  CONSOLE_SYSTEM_CONFIG: '/console/system-config',
   CONSOLE_OPERATIONS: '/console/creative-operations',
 } as const)
 
@@ -17,6 +18,7 @@ export const CONSOLE_NAV_ROUTES: Readonly<Record<string, string>> = Object.freez
   'ai-tools': APP_ROUTE.CONSOLE_AI_TOOLS,
   'ai-settings': APP_ROUTE.CONSOLE_AI_SETTINGS,
   'agent-profiles': APP_ROUTE.CONSOLE_AGENT_PROFILES,
+  'system-config': APP_ROUTE.CONSOLE_SYSTEM_CONFIG,
   'creative-operations': APP_ROUTE.CONSOLE_OPERATIONS,
 })
 

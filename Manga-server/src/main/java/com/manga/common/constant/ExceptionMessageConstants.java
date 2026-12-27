@@ -43,9 +43,6 @@ public final class ExceptionMessageConstants {
     public static final String WECHAT_CALLBACK_PAYLOAD_INVALID = "Invalid WeChat callback payload";
     /** 项目主键回填失败提示。 */
     public static final String GENERATED_PROJECT_ID_UNAVAILABLE = "Failed to obtain the generated project id";
-    /** 分镜主键回填失败提示。 */
-    public static final String GENERATED_STORYBOARD_SHOT_ID_UNAVAILABLE =
-            "Failed to obtain the generated storyboard shot id";
     /** AI 服务配置主键回填失败提示。 */
     public static final String GENERATED_AI_PROVIDER_CONFIG_ID_UNAVAILABLE =
             "Failed to obtain the generated AI provider config id";

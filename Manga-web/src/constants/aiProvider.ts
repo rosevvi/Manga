@@ -25,12 +25,6 @@ export const AI_PROVIDER_ENDPOINTS = Object.freeze({
   testConnection: '/ai-provider-configs/test-connection',
 } as const)
 
-/** 新建配置时可编辑的建议值，保存与调用使用实际输入。 */
-export const VECTRON_MODEL_EXAMPLE = 'MiniMax/MiniMax-H3'
-
-/** 与服务端协议一致：不支持拉取上游模型目录的服务商，仅支持手动输入模型名。 */
-export const MODEL_LIST_UNSUPPORTED_PROVIDERS = new Set(['VECTRON_MINIMAX'])
-
 export interface AiProviderOptionMeta {
   value: string
   label: string
@@ -55,32 +49,24 @@ export const AI_PROVIDER_OPTIONS: readonly AiProviderOptionMeta[] = Object.freez
     label: 'MiniMax',
     baseUrl: 'https://api.minimax.cn',
     apiKeyRequired: true,
-    capabilities: ['TEXT', 'IMAGE', 'VIDEO'],
-    description: 'MiniMax 对话、H3-Image 图片与 H3 视频',
-  },
-  {
-    value: 'VECTRON_MINIMAX',
-    label: 'vectronMiniMax',
-    baseUrl: 'https://api.vectron.meta-stone.com/v2',
-    apiKeyRequired: true,
-    capabilities: ['VIDEO'],
-    description: 'Vectron H3 文生视频、首尾帧与多模态参考',
+    capabilities: ['TEXT', 'IMAGE'],
+    description: 'MiniMax 对话、H3-Image 图片',
   },
   {
     value: 'AGNES',
     label: 'Agnes AI',
     baseUrl: 'https://apihub.agnes-ai.com',
     apiKeyRequired: true,
-    capabilities: ['VIDEO', 'IMAGE'],
-    description: 'Agnes Image Flash 和 Agnes Video 2.5 系列',
+    capabilities: ['IMAGE'],
+    description: 'Agnes Image Flash',
   },
   {
     value: 'APIMART',
     label: 'APIMart',
     baseUrl: 'https://api.apimart.ai',
     apiKeyRequired: true,
-    capabilities: ['TEXT', 'IMAGE', 'VIDEO'],
-    description: 'APIMart 聚合网关，支持对话、异步生图与多模态视频生成',
+    capabilities: ['TEXT', 'IMAGE'],
+    description: 'APIMart 聚合网关，支持对话与异步生图',
   },
   {
     value: 'OPENAI_COMPATIBLE',
@@ -135,7 +121,6 @@ export const AI_PROVIDER_OPTIONS: readonly AiProviderOptionMeta[] = Object.freez
 export const AI_CAPABILITY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   TEXT: 'Text',
   IMAGE: 'Image',
-  VIDEO: 'Video',
 })
 
 export function aiProviderConfigEndpoint(configId: string | number): string {

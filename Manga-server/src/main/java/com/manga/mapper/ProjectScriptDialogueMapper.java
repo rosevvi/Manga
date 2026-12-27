@@ -15,6 +15,8 @@ public interface ProjectScriptDialogueMapper extends BaseMapper<ProjectScriptDia
     /** 按剧本场景主键单表查询对白，供拆建导演场次时导入。 */
     List<ProjectScriptDialogue> findBySceneId(@Param("sceneId") long sceneId);
 
+    String adaptation(long sceneId, long chapterId);
+
     /** 删除剧本全部对白。 */
     int deleteByChapterId(@Param("chapterId") long chapterId);
 }

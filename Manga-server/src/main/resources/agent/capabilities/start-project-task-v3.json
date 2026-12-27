@@ -1,0 +1,23 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "operationType",
+        "resourceId"
+    ],
+    "properties": {
+        "operationType": {
+            "type": "string",
+            "description": "任务类型决定资源标识指向章节或资产图片项。",
+            "enum": [
+                "EXTRACT_CHAPTER_ASSETS",
+                "GENERATE_ASSET_IMAGE"
+            ]
+        },
+        "resourceId": {
+            "type": "integer",
+            "description": "操作对应的现有资源标识，从当前项目的读取工具获取。",
+            "minimum": 1
+        }
+    }
+}

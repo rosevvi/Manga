@@ -10,18 +10,15 @@ public enum AiProviderType {
     /** OpenAI 兼容协议服务。 */
     OPENAI_COMPATIBLE("OpenAI Compatible", "", true,
             List.of("TEXT", "IMAGE"), "兼容 OpenAI 文本与图片协议的第三方网关"),
-    /** Agnes 图片和异步视频模型。 */
+    /** Agnes 图片模型。 */
     AGNES("Agnes AI", "https://apihub.agnes-ai.com", true,
-            List.of("VIDEO", "IMAGE"), "Agnes Image Flash 和 Agnes Video 2.5 系列"),
+            List.of("IMAGE"), "Agnes Image Flash 系列"),
     /** MiniMax 对话及 H3 媒体服务。 */
     MINIMAX("MiniMax", "https://api.minimax.cn", true,
-            List.of("TEXT", "IMAGE", "VIDEO"), "MiniMax 对话、H3-Image 图片与 H3 视频"),
-    /** 独立的 Vectron H3 视频网关。 */
-    VECTRON_MINIMAX("vectronMiniMax", "https://api.vectron.meta-stone.com/v2", true,
-            List.of("VIDEO"), "Vectron H3 文生视频、首尾帧与多模态参考"),
-    /** APIMart 聚合网关（文本、异步图片、异步视频与素材上传）。 */
+            List.of("TEXT", "IMAGE"), "MiniMax 对话、H3-Image 图片"),
+    /** APIMart 聚合网关（文本、异步图片与素材上传）。 */
     APIMART("APIMart", "https://api.apimart.ai", true,
-            List.of("TEXT", "IMAGE", "VIDEO"), "APIMart 聚合网关，支持对话、异步生图与多模态视频生成"),
+            List.of("TEXT", "IMAGE"), "APIMart 聚合网关，支持对话、异步生图"),
     /** Anthropic Claude 服务。 */
     ANTHROPIC("Anthropic", "https://api.anthropic.com", true,
             List.of(), "Claude 系列文本与多模态理解模型"),
@@ -43,12 +40,6 @@ public enum AiProviderType {
     /** New API 聚合网关。 */
     NEWAPI("New API", "", true,
             List.of("TEXT", "IMAGE"), "OpenAI 兼容聚合网关，可承接多类生成协议"),
-    /** 可灵图片与视频服务。 */
-    KLING("Kling", "https://api.klingai.com", true,
-            List.of(), "可灵图片与视频生成服务"),
-    /** 即梦图片与视频服务。 */
-    JIMENG("Jimeng", "", true,
-            List.of(), "即梦图片与视频生成服务或兼容网关"),
     /** ComfyUI 工作流服务。 */
     COMFYUI("ComfyUI", "http://localhost:8188", false,
             List.of(), "本地或远程 ComfyUI 工作流服务"),
@@ -62,7 +53,7 @@ public enum AiProviderType {
     private final String defaultBaseUrl;
     /** 服务商是否要求 API Key。 */
     private final boolean apiKeyRequired;
-    /** 已实现的能力。空列表仅供读取历史配置。 */
+    /** 已实现的能力。空列表仅用于模型目录查询。 */
     private final List<String> capabilities;
     /** AI 服务商描述。 */
     private final String description;

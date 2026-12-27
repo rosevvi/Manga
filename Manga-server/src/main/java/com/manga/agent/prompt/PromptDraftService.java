@@ -40,7 +40,6 @@ import java.util.UUID;
 
 import static com.manga.agent.domain.CreativeOperationType.ENHANCE_ASSET_CONCEPT;
 import static com.manga.agent.domain.CreativeOperationType.GENERATE_PROMPT_DRAFT;
-import static com.manga.agent.domain.CreativeOperationType.GENERATE_SHOT_STAGING;
 import static com.manga.agent.domain.CreativeOperationType.GENERATE_WORLD_BIBLE;
 
 /**
@@ -57,11 +56,10 @@ public class PromptDraftService {
     private final ChangeSetCodec codec;
     /** Blueprint 编译依赖工具注册，受理服务按需延迟解析以避免循环依赖。 */
     private final ObjectProvider<RunAdmissionService> admission;
-    private final PromptTranslationPersistenceService translationPersistence;
     private final WorldVisualBibleCodec worldVisualBibleCodec;
     private final AssetPromptContextBuilder assetContextBuilder;
-    private final StoryboardPromptContextBuilder storyboardContextBuilder;
     private final WorldBiblePromptContextBuilder worldBibleContextBuilder;
+    private final ProjectArtStyleResolver styles;
 
     /**
      * 在同一项目版本门内冻结表单草稿、画风预设、所选参考图、同资产一致性锚点及章节资料并提交提示词起草任务。
@@ -94,8 +92,6 @@ public class PromptDraftService {
                 "auto-world-bible-" + UUID.randomUUID(),
                 PromptDraftRequest.Field.WORLD_VISUAL_BIBLE,
                 chapterId,
-                null,
-                null,
                 null,
                 null,
                 null,
@@ -138,67 +134,12 @@ public class PromptDraftService {
                 null,
                 null,
                 null,
-                null,
-                null,
                 Boolean.TRUE);
         return startInternal(projectId, userId, request, true, parentRunId);
     }
 
     /**
-     * 提交提示词中英互译任务：先做 {@code requestId} 幂等校验；命中表内已保存译文时直接登记已完结 Run 记录
-     * （不调模型、不派发线程池），确保重试幂等和 {@code GET /{runId}} 查询行为与普通任务完全一致。
-     *
-     * @param projectId 所属项目主键
-     * @param userId 当前登录用户主键
-     * @param request 互译请求
-     * @return 已受理、命中持久化译文直返或幂等重放的任务状态与结果
-     */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Result startTranslation(long projectId, long userId, PromptTranslateRequest request) {
-        if (!request.isLanguageDirectionValid() || !request.isSourceWithinFieldLimit()) {
-            throw PromptContextSupport.invalidTarget();
-        }
-        revisions.lock(projectId, userId);
-        String fingerprint = requestFingerprint(request);
-        Optional<CreativeRun> existing = runs.findByRequestId(userId, request.requestId());
-        if (existing.isPresent()) {
-            return replay(existing.orElseThrow(), projectId, fingerprint);
-        }
-
-        PromptTranslationContext translation = PromptTranslationContext.builder()
-                .field(request.field())
-                .sourceText(request.sourceText().strip())
-                .sourceLanguage(request.sourceLanguage())
-                .targetLanguage(request.targetLanguage())
-                .visualKind(request.visualKind())
-                .visualId(request.visualId())
-                .shotId(request.shotId())
-                .build();
-        StartCreativeRunCommand command = StartCreativeRunCommand.manual(
-                userId,
-                request.requestId(),
-                projectId,
-                GENERATE_PROMPT_DRAFT,
-                new CreativeResourceReference(CreativeResourceType.PROJECT, projectId),
-                AgentPermissionPolicy.READ_ONLY,
-                codec.write(PromptDraftSnapshot.translate(fingerprint, translation)));
-        if (translationPersistence != null) {
-            Optional<String> persistedZh = translationPersistence.findPersistedChinese(projectId, request);
-            if (persistedZh.isPresent()) {
-                String cachedZh = persistedZh.orElseThrow();
-                var completed = admission.getObject().admitCompletedPromptDraft(
-                        command, codec.write(new AgentStepResult(cachedZh)));
-                log.debug("Prompt translation served from persisted column projectId={} field={} runId={}",
-                        projectId, request.field(), completed.runId());
-                return new Result(completed.runId(), completed.status(), cachedZh, null, completed.errorMessage());
-            }
-        }
-        var started = admission.getObject().admit(command);
-        return new Result(started.runId(), started.status(), null, started.errorMessage());
-    }
-
-    /**
-     * 查询当前用户可见的同项目提示词草稿或互译结果。
+     * 查询当前用户可见的同项目提示词草稿结果。
      *
      * @param projectId 所属项目主键
      * @param userId 当前登录用户主键
@@ -272,14 +213,9 @@ public class PromptDraftService {
         } else if (request.field() == PromptDraftRequest.Field.ASSET_PROFILE) {
             context = assetContextBuilder.buildAssetConceptContext(projectId, request, projectContext, autoApply);
             operationType = ENHANCE_ASSET_CONCEPT;
-        } else if (request.field().isImage()) {
+        } else {
             context = assetContextBuilder.buildImageContext(projectId, project, request, projectContext);
             operationType = GENERATE_PROMPT_DRAFT;
-        } else {
-            context = storyboardContextBuilder.buildShotContext(projectId, request, projectContext);
-            operationType = request.field() == PromptDraftRequest.Field.SHOT_STAGING
-                    ? GENERATE_SHOT_STAGING
-                    : GENERATE_PROMPT_DRAFT;
         }
         String targetLabel = resolveDraftTargetLabel(context);
         var command = StartCreativeRunCommand.manual(
@@ -289,13 +225,13 @@ public class PromptDraftService {
                 operationType,
                 new CreativeResourceReference(CreativeResourceType.PROJECT, projectId),
                 AgentPermissionPolicy.READ_ONLY,
-                codec.write(PromptDraftSnapshot.generate(fingerprint, context)))
+                codec.write(new PromptDraftSnapshot(fingerprint, context)))
                 .withParentAndLabel(parentRunId, targetLabel);
         var started = admission.getObject().admit(command);
         return new Result(started.runId(), started.status(), null, started.errorMessage());
     }
 
-    /** 提取供项目任务列表与子任务面板展示的可读目标名称（世界圣经、资产名或镜头标题）。 */
+    /** 提取供项目任务列表与子任务面板展示的可读目标名称（世界圣经、资产名）。 */
     private static String resolveDraftTargetLabel(PromptDraftContext context) {
         if (context == null) {
             return null;
@@ -306,9 +242,6 @@ public class PromptDraftService {
         if (context.asset() != null && context.asset().fields() != null
                 && StringUtils.hasText(context.asset().fields().displayName())) {
             return context.asset().fields().displayName().strip();
-        }
-        if (context.shot() != null) {
-            return PromptContextSupport.firstNonBlank(context.shot().title(), context.shot().sceneName());
         }
         return null;
     }
@@ -344,7 +277,6 @@ public class PromptDraftService {
                 run.getRunId(),
                 run.getStatus(),
                 stepResult == null ? null : stepResult.content(),
-                stepResult == null ? null : stepResult.contentZh(),
                 stepResult == null ? null : stepResult.persisted(),
                 stepResult == null ? null : stepResult.persistError(),
                 run.getErrorMessage());
@@ -353,13 +285,12 @@ public class PromptDraftService {
     /** 查找提示词任务的根步骤记录。 */
     private Optional<CreativeStep> root(CreativeRun run) {
         return steps.findByRunId(run.getRunId()).stream()
-                .filter(step -> step.getParentStepId() == null)
                 .findFirst();
     }
 
-    /** 构建项目级上下文，统一解析全项目锁定的双语画风专属词、防漂移排斥词与《世界美术圣经》。 */
+    /** 构建项目级上下文，读取题材、画面媒介和《世界美术圣经》。 */
     private PromptProjectContext buildProjectContext(MangaProject project) {
-        ProjectArtStyleResolver.ResolvedArtStyle resolvedStyle = ProjectArtStyleResolver.resolve(project);
+        ResolvedArtStyle resolvedStyle = styles.resolve(project);
         WorldVisualBible worldBible = worldVisualBibleCodec == null
                 ? null
                 : worldVisualBibleCodec.parseOrNull(project.getWorldVisualBibleJson());
@@ -367,15 +298,13 @@ public class PromptDraftService {
                 .name(project.getName())
                 .description(project.getDescription())
                 .genre(project.getGenre())
+                .visualTheme(project.getVisualTheme())
                 .aspectRatio(project.getAspectRatio())
                 .artStyle(project.getArtStyle())
                 .artStyleName(resolvedStyle == null ? null : resolvedStyle.name())
                 .artStyleDescription(resolvedStyle == null ? project.getArtStyleDescription() : resolvedStyle.description())
-                .artStyleImagePrompt(resolvedStyle == null ? project.getArtStyleImagePrompt() : resolvedStyle.scenePromptEn())
-                .artStyleImagePromptZh(resolvedStyle == null ? null : resolvedStyle.scenePromptZh())
-                .artStyleSheetPrompt(resolvedStyle == null ? null : resolvedStyle.sheetPromptEn())
+                .artStyleImagePromptZh(resolvedStyle == null ? null : resolvedStyle.corePromptZh())
                 .artStyleSheetPromptZh(resolvedStyle == null ? null : resolvedStyle.sheetPromptZh())
-                .artStyleNegativePrompt(resolvedStyle == null ? null : resolvedStyle.negativePromptEn())
                 .artStyleNegativePromptZh(resolvedStyle == null ? null : resolvedStyle.negativePromptZh())
                 .worldVisualBible(worldBible)
                 .build();
@@ -387,18 +316,15 @@ public class PromptDraftService {
     }
 
     /**
-     * 提示词草稿或互译任务的对外结果视图；空字符串表示成功生成无对白或无音效。
+     * 提示词草稿任务的对外结果视图；空字符串表示成功生成无对白或无音效。
      */
     public record Result(
             /** 创作运行标识。 */
             String runId,
             /** 任务当前状态。 */
             CreativeRunStatus status,
-            /** 已完成任务产出的单字段主文本结果（生图/生视频为纯英文原稿）。 */
+            /** 已完成任务产出的单字段主文本结果。 */
             String value,
-            /** 可选的配套中文译文（双语提示词起草时由模型同步返回，避免二次调用翻译）。 */
-            @JsonInclude(JsonInclude.Include.NON_NULL)
-            String valueZh,
             /** 自动保存任务（autoApply=true）是否已明确完成持久化（普通草稿任务为空）。 */
             @JsonInclude(JsonInclude.Include.NON_NULL)
             Boolean persisted,
@@ -408,14 +334,8 @@ public class PromptDraftService {
             /** 任务失败时的错误说明。 */
             String errorMessage
     ) {
-        /** 兼容未携带中文译文与持久化状态的旧构造调用。 */
         public Result(String runId, CreativeRunStatus status, String value, String errorMessage) {
-            this(runId, status, value, null, null, null, errorMessage);
-        }
-
-        /** 兼容未携带持久化状态的旧构造调用。 */
-        public Result(String runId, CreativeRunStatus status, String value, String valueZh, String errorMessage) {
-            this(runId, status, value, valueZh, null, null, errorMessage);
+            this(runId, status, value, null, null, errorMessage);
         }
     }
 }

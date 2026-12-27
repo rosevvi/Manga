@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, ChevronRight, Clapperboard, Film, LoaderCircle, Sparkles, Video } from 'lucide-react'
+import { BookOpen, ChevronRight, Clapperboard, Film, LoaderCircle, Sparkles } from 'lucide-react'
 import MediaImage from './MediaImage'
 import { openCreativeTask } from './creativeTaskEvents'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,6 @@ const STUDIO_STAGES = [
   { value: 'OVERVIEW', label: '项目概览', icon: Clapperboard },
   { value: 'SCRIPT', label: '剧本', icon: BookOpen },
   { value: 'STORYBOARD', label: '分镜', icon: Film },
-  { value: 'GENERATION', label: '视频', icon: Video },
 ] as const
 
 interface StudioProjectMeta {
@@ -34,7 +33,7 @@ interface ProjectStudioHeaderProps {
   children?: ReactNode
 }
 
-/** 项目工作区共用页头与四阶段导航（Obsidian 纯黑工作室质感）。 */
+/** 项目工作区共用页头与导航（Obsidian 纯黑工作室质感）。 */
 export default function ProjectStudioHeader({
   project,
   projectId,

@@ -12,6 +12,7 @@ import {
   type WorldVisualBibleResponse,
 } from '@/types/worldVisualBible'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
+import AssetArtGuides from './AssetArtGuides'
 import WorldVisualBibleAnchorCard from './WorldVisualBibleAnchorCard'
 import WorldVisualBibleTopologySection from './WorldVisualBibleTopologySection'
 import { Dialog, DialogTitle, DrawerContent } from '@/components/ui/dialog'
@@ -63,7 +64,7 @@ export default function WorldVisualBibleDrawer({
     try {
       const data = await getWorldVisualBible(accessToken, projectId)
       setSnapshot(data)
-      setForm({ ...(data.bible ?? {}) })
+      setForm(prev => notifyParent ? { ...data.bible, guides: prev.guides } : { ...data.bible })
       if (notifyParent) {
         onUpdatedRef.current?.(data)
       }
@@ -271,6 +272,8 @@ export default function WorldVisualBibleDrawer({
             </div>
           ) : (
             <section className="space-y-3.5">
+              <AssetArtGuides accessToken={accessToken} projectId={projectId} disabled={busy}
+                value={form.guides} onChange={guides => setForm(prev => ({ ...prev, guides }))} />
               {WORLD_VISUAL_BIBLE_SECTIONS.map((section) => {
                 const value = form[section.key] ?? ''
                 return (

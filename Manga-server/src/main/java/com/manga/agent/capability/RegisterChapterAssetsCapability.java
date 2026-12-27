@@ -6,7 +6,6 @@ import com.manga.agent.application.ChapterAssetExtraction;
 import com.manga.agent.application.WorldVisualBibleOrchestrationService;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.domain.AgentPermissionPolicy;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /** 工具输入只包含识别结果，写入目标完全来自 Run；事务提交后自动触发新资产美术概念深化与项目世界美术圣经增量更新。 */
@@ -20,7 +19,6 @@ public class RegisterChapterAssetsCapability implements MangaAgentCapability {
     private final CapabilityDescriptor descriptor;
 
     /** 构造生产环境使用的章节资产登记能力（包含自动概念深化与世界美术圣经增量编排）。 */
-    @Autowired
     public RegisterChapterAssetsCapability(
             ChapterAssetExtraction extraction,
             ChangeSetCodec codec,
@@ -37,20 +35,6 @@ public class RegisterChapterAssetsCapability implements MangaAgentCapability {
         descriptor = schema.withPolicy(false, false, AgentPermissionPolicy.AUTOMATION);
     }
 
-    /** 兼容未注入世界美术圣经编排服务的单元测试构造。 */
-    public RegisterChapterAssetsCapability(
-            ChapterAssetExtraction extraction,
-            ChangeSetCodec codec,
-            ObjectMapper mapper,
-            AssetConceptEnrichmentService conceptEnrichment) {
-        this(extraction, codec, mapper, conceptEnrichment, null);
-    }
-
-    /** 兼容未注入自动深化服务的既有单元测试构造。 */
-    public RegisterChapterAssetsCapability(ChapterAssetExtraction extraction, ChangeSetCodec codec, ObjectMapper mapper) {
-        this(extraction, codec, mapper, null, null);
-    }
-
     /** 返回工具描述符。 */
     @Override
     public CapabilityDescriptor descriptor() {
@@ -64,7 +48,7 @@ public class RegisterChapterAssetsCapability implements MangaAgentCapability {
         ChapterAssetExtraction.RegistrationReceipt receipt = extraction.registerDetailed(context, input);
         String summary = receipt.summary();
         boolean hasNewAssets = !receipt.newlyCreatedAssetIds().isEmpty();
-        if (conceptEnrichment != null && hasNewAssets) {
+        if (hasNewAssets) {
             int enriched = conceptEnrichment.enrichNewlyCreated(
                     receipt.projectId(),
                     receipt.chapterId(),
@@ -76,17 +60,15 @@ public class RegisterChapterAssetsCapability implements MangaAgentCapability {
                 summary = summary + "（已由美术概念设计师深化 " + enriched + " 项新资产设定）";
             }
         }
-        if (worldVisualBibleOrchestration != null) {
-            boolean bibleUpdated = worldVisualBibleOrchestration.refreshAfterChapterExtraction(
-                    receipt.projectId(),
-                    receipt.chapterId(),
-                    receipt.userId(),
-                    hasNewAssets,
-                    context.deadline(),
-                    context.runId());
-            if (bibleUpdated) {
-                summary = summary + "，已同步更新《世界美术圣经》与场景空间拓扑";
-            }
+        boolean bibleUpdated = worldVisualBibleOrchestration.refreshAfterChapterExtraction(
+                receipt.projectId(),
+                receipt.chapterId(),
+                receipt.userId(),
+                hasNewAssets,
+                context.deadline(),
+                context.runId());
+        if (bibleUpdated) {
+            summary = summary + "，已同步更新《世界美术圣经》与场景空间拓扑";
         }
         return new CapabilityResult(mapper.valueToTree(summary), new CapabilitySummary("章节资产", summary));
     }

@@ -7,10 +7,13 @@
     <resultMap id="projectSummaryResultMap" type="com.manga.entity.MangaProject">
         <id property="id" column="id"/>
         <result property="ownerUserId" column="owner_user_id"/>
+        <result property="revision" column="revision"/>
+        <result property="worldVisualBibleJson" column="world_visual_bible_json"/>
         <result property="name" column="name"/>
         <result property="description" column="description"/>
         <result property="coverUrl" column="cover_url"/>
         <result property="genre" column="genre"/>
+        <result property="visualTheme" column="visual_theme"/>
         <result property="aspectRatio" column="aspect_ratio"/>
         <result property="visibilityScope" column="visibility_scope" javaType="com.manga.common.enums.ProjectVisibilityScope"/>
         <result property="status" column="status" javaType="com.manga.common.enums.ProjectStatus"/>
@@ -20,7 +23,6 @@
         <result property="artStyleImagePrompt" column="art_style_image_prompt"/>
         <result property="artStyleImageUrl" column="art_style_image_url"/>
         <result property="styleAnchorVisualId" column="style_anchor_visual_id"/>
-        <result property="shotCount" column="shot_count"/>
         <result property="createdAt" column="created_at"/>
         <result property="updatedAt" column="updated_at"/>
         <result property="createdBy" column="created_by"/>
@@ -33,7 +35,7 @@
                p.name,
                p.description,
                p.cover_url,
-               p.genre,
+               p.genre, p.visual_theme,
                p.aspect_ratio,
                p.visibility_scope,
                p.status,
@@ -46,31 +48,10 @@
                p.created_at,
                p.updated_at,
                p.created_by,
-               p.updated_by,
-               COUNT(DISTINCT s.id) AS shot_count
+               p.updated_by
         FROM manga_project p
-        LEFT JOIN manga_storyboard_shot s ON s.project_id = p.id
         LEFT JOIN manga_project_workflow wf ON wf.project_id = p.id
         WHERE p.owner_user_id = #{ownerUserId}
-        GROUP BY p.id,
-                 p.owner_user_id,
-                 p.name,
-                 p.description,
-                 p.cover_url,
-                 p.genre,
-                 p.aspect_ratio,
-                 p.visibility_scope,
-                 p.status,
-                 wf.current_stage,
-                 p.art_style,
-                 p.art_style_description,
-                 p.art_style_image_prompt,
-                 p.art_style_image_url,
-                 p.style_anchor_visual_id,
-                 p.created_at,
-                 p.updated_at,
-                 p.created_by,
-                 p.updated_by
         ORDER BY p.updated_at DESC, p.id DESC
     </select>
 
@@ -80,7 +61,7 @@
                p.name,
                p.description,
                p.cover_url,
-               p.genre,
+               p.genre, p.visual_theme,
                p.aspect_ratio,
                p.visibility_scope,
                p.status,
@@ -93,43 +74,23 @@
                p.created_at,
                p.updated_at,
                p.created_by,
-               p.updated_by,
-               COUNT(DISTINCT s.id) AS shot_count
+               p.updated_by
         FROM manga_project p
-        LEFT JOIN manga_storyboard_shot s ON s.project_id = p.id
         LEFT JOIN manga_project_workflow wf ON wf.project_id = p.id
-        LEFT JOIN manga_project_member pm ON pm.project_id = p.id
         WHERE p.owner_user_id = #{userId}
-           OR pm.user_id = #{userId}
-        GROUP BY p.id,
-                 p.owner_user_id,
-                 p.name,
-                 p.description,
-                 p.cover_url,
-                 p.genre,
-                 p.aspect_ratio,
-                 p.visibility_scope,
-                 p.status,
-                 wf.current_stage,
-                 p.art_style,
-                 p.art_style_description,
-                 p.art_style_image_prompt,
-                 p.art_style_image_url,
-                 p.style_anchor_visual_id,
-                 p.created_at,
-                 p.updated_at,
-                 p.created_by,
-                 p.updated_by
+           OR EXISTS (SELECT 1 FROM manga_project_member WHERE project_id = p.id AND user_id = #{userId})
         ORDER BY p.updated_at DESC, p.id DESC
     </select>
 
     <select id="findOwnedById" resultMap="projectSummaryResultMap">
         SELECT p.id,
+               p.revision,
+               p.world_visual_bible_json,
                p.owner_user_id,
                p.name,
                p.description,
                p.cover_url,
-               p.genre,
+               p.genre, p.visual_theme,
                p.aspect_ratio,
                p.visibility_scope,
                p.status,
@@ -142,41 +103,22 @@
                p.created_at,
                p.updated_at,
                p.created_by,
-               p.updated_by,
-               COUNT(DISTINCT s.id) AS shot_count
+               p.updated_by
         FROM manga_project p
-        LEFT JOIN manga_storyboard_shot s ON s.project_id = p.id
         LEFT JOIN manga_project_workflow wf ON wf.project_id = p.id
         WHERE p.id = #{projectId}
           AND p.owner_user_id = #{ownerUserId}
-        GROUP BY p.id,
-                 p.owner_user_id,
-                 p.name,
-                 p.description,
-                 p.cover_url,
-                 p.genre,
-                 p.aspect_ratio,
-                 p.visibility_scope,
-                 p.status,
-                 wf.current_stage,
-                 p.art_style,
-                 p.art_style_description,
-                 p.art_style_image_prompt,
-                 p.art_style_image_url,
-                 p.style_anchor_visual_id,
-                 p.created_at,
-                 p.updated_at,
-                 p.created_by,
-                 p.updated_by
     </select>
 
     <select id="findAccessibleById" resultMap="projectSummaryResultMap">
         SELECT p.id,
+               p.revision,
+               p.world_visual_bible_json,
                p.owner_user_id,
                p.name,
                p.description,
                p.cover_url,
-               p.genre,
+               p.genre, p.visual_theme,
                p.aspect_ratio,
                p.visibility_scope,
                p.status,
@@ -189,33 +131,13 @@
                p.created_at,
                p.updated_at,
                p.created_by,
-               p.updated_by,
-               COUNT(DISTINCT s.id) AS shot_count
+               p.updated_by
         FROM manga_project p
-        LEFT JOIN manga_storyboard_shot s ON s.project_id = p.id
         LEFT JOIN manga_project_workflow wf ON wf.project_id = p.id
-        LEFT JOIN manga_project_member pm ON pm.project_id = p.id
         WHERE p.id = #{projectId}
-          AND (p.owner_user_id = #{userId} OR pm.user_id = #{userId})
-        GROUP BY p.id,
-                 p.owner_user_id,
-                 p.name,
-                 p.description,
-                 p.cover_url,
-                 p.genre,
-                 p.aspect_ratio,
-                 p.visibility_scope,
-                 p.status,
-                 wf.current_stage,
-                 p.art_style,
-                 p.art_style_description,
-                 p.art_style_image_prompt,
-                 p.art_style_image_url,
-                 p.style_anchor_visual_id,
-                 p.created_at,
-                 p.updated_at,
-                 p.created_by,
-                 p.updated_by
+          AND (p.owner_user_id = #{userId} OR EXISTS (
+              SELECT 1 FROM manga_project_member WHERE project_id = p.id AND user_id = #{userId}
+          ))
     </select>
 
     <update id="updateOwned">
@@ -224,6 +146,7 @@
             description = #{project.description},
             cover_url = #{project.coverUrl},
             genre = #{project.genre},
+            visual_theme = #{project.visualTheme},
             aspect_ratio = #{project.aspectRatio},
             visibility_scope = #{project.visibilityScope},
             status = #{project.status},
@@ -237,7 +160,7 @@
     </update>
 
     <select id="findWorldVisualConfigById" resultType="com.manga.entity.MangaProject">
-        SELECT id, owner_user_id, name, description, genre, aspect_ratio,
+        SELECT id, owner_user_id, name, description, genre, visual_theme, aspect_ratio,
                art_style, art_style_description, art_style_image_prompt,
                world_visual_bible_json, style_anchor_visual_id
         FROM manga_project

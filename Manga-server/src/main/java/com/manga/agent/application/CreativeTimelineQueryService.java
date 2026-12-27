@@ -8,9 +8,6 @@ import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
 import com.manga.agent.domain.CreativeEventType;
 import com.manga.agent.capability.CapabilityTarget;
-import com.manga.repository.CreativeGraphRepository;
-import com.manga.agent.domain.CreativeResourceType;
-import com.manga.agent.event.CreativeEventSources;
 import com.manga.common.enums.CommonResponseCode;
 import com.manga.common.exception.BusinessException;
 import com.manga.entity.CreativeEvent;
@@ -41,7 +38,6 @@ public class CreativeTimelineQueryService {
     private final CreativeEventRepository events;
     private final AgentBlueprintCodec blueprints;
     private final ObjectMapper mapper;
-    private final CreativeGraphRepository graph;
 
     /** 游标按扫描事实推进，隐藏的内部事件也推进水位，旧载荷缺失摘要时保留状态。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -56,7 +52,7 @@ public class CreativeTimelineQueryService {
                 run.getNextSequence() - 1, rows.size() > pageSize);
     }
 
-    /** SSE 和分页复用同一白名单映射；每批固定次数读取，Worker 正文不再被隐藏。 */
+    /** SSE 和分页复用同一白名单映射。 */
     public List<CreativeTimelinePage.Item> publicEvents(String runId, List<CreativeEvent> page) {
         if (page.isEmpty()) {
             return List.of();
@@ -65,24 +61,22 @@ public class CreativeTimelineQueryService {
         return mapEvents(run, page);
     }
 
-    /** 元数据按批次装载，避免每条事件回查步骤和计划。 */
+    /** 元数据按批次装载，避免每条事件回查步骤。 */
     private List<CreativeTimelinePage.Item> mapEvents(CreativeRun run, List<CreativeEvent> page) {
         if (page.isEmpty()) {
             return List.of();
         }
-        Map<String, Integer> rounds = graph.plans(run.getRunId()).stream()
-                .collect(Collectors.toMap(plan -> plan.getPlanId(), plan -> plan.getRoundNo()));
         Map<String, CreativeStep> byId = steps.findByRunId(run.getRunId()).stream()
                 .collect(Collectors.toMap(CreativeStep::getStepId, Function.identity()));
         Map<String, AgentBlueprint> specs = byId.values().stream().filter(step -> Objects.nonNull(step.getBlueprintSnapshotJson()))
                 .collect(Collectors.toMap(CreativeStep::getStepId, step -> blueprints.deserialize(step.getBlueprintSnapshotJson())));
         return page.stream()
-                .map(event -> item(event, byId.get(event.getStepId()), specs.get(event.getStepId()), run, rounds))
+                .map(event -> item(event, byId.get(event.getStepId()), specs.get(event.getStepId()), run))
                 .toList();
     }
 
     /** 显式白名单映射，新增内部载荷不会意外进入公开接口。 */
-    private CreativeTimelinePage.Item item(CreativeEvent event, CreativeStep step, AgentBlueprint blueprint, CreativeRun run, Map<String, Integer> rounds) {
+    private CreativeTimelinePage.Item item(CreativeEvent event, CreativeStep step, AgentBlueprint blueprint, CreativeRun run) {
         JsonNode payload = payload(event);
         String type = event.getEventType().name();
         boolean tool = event.getEventType() == CreativeEventType.TOOL_STARTED || event.getEventType() == CreativeEventType.TOOL_COMPLETED;
@@ -100,22 +94,19 @@ public class CreativeTimelineQueryService {
         Long epoch = payload.hasNonNull("ownerEpoch") ? payload.get("ownerEpoch").asLong() : null;
         List<String> resources = payload.hasNonNull("artifactId") ? List.of(payload.get("artifactId").asText()) : List.of();
         List<CreativeTimelinePage.ResourceLink> links = resources.isEmpty() || Objects.isNull(run.getProjectId()) ? List.of()
-                : List.of(new CreativeTimelinePage.ResourceLink("在分镜工作区查看产物", "/console/projects/" + run.getProjectId() + "/storyboards"
-                        + (run.getTargetType() == CreativeResourceType.STORYBOARD_SHOT ? "?shot=" + run.getTargetId() : "")));
+                : List.of(new CreativeTimelinePage.ResourceLink("查看项目资产", "/console/projects/" + run.getProjectId()));
         LocalDateTime started = date(payload, "startedAt");
         LocalDateTime finished = date(payload, "finishedAt");
         if (event.getEventType() == CreativeEventType.STEP_STARTED) started = event.getCreatedAt();
         if (event.getEventType() == CreativeEventType.STEP_FAILED || event.getEventType() == CreativeEventType.STEP_COMPLETED) finished = event.getCreatedAt();
-        boolean planCreated = event.getEventType() == CreativeEventType.PLAN_CREATED;
-        String planId = planCreated ? text(payload, "planId") : Objects.isNull(step) ? null : step.getDelegationPlanId();
         return new CreativeTimelinePage.Item(event.getRunId() + ":" + event.getSequenceNo(), event.getSequenceNo(), 3, type,
-                event.getStepId(), Objects.isNull(step) ? null : step.getParentStepId(), epoch, agent,
+                event.getStepId(), epoch, agent,
                 Objects.isNull(blueprint) ? null : blueprint.profileVersion(), text(payload, "toolCallId"), action, status,
                 event.getCreatedAt(), started, finished, text(payload, "inputSummary"),
-                result, resources, links, failure, planId, rounds.get(planId), text(payload, "replyId"), text(payload, "blockId"),
+                result, resources, links, failure, text(payload, "replyId"), text(payload, "blockId"),
                 text(payload, "inputFingerprint"), payload.hasNonNull("reused") ? payload.get("reused").asBoolean() : null,
                 payload.hasNonNull("callCount") ? payload.get("callCount").asInt() : null,
-                text(payload, planCreated ? "title" : "actionLabel"),
+                text(payload, "actionLabel"),
                 payload.hasNonNull("target") ? mapper.convertValue(payload.get("target"), CapabilityTarget.class) : null);
     }
 

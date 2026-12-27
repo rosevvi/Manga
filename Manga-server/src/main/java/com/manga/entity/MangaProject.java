@@ -37,6 +37,8 @@ public class MangaProject {
     private String coverUrl;
     /** 项目作品类型。 */
     private String genre;
+    /** 题材风格，如仙侠、历史或科幻。 */
+    private String visualTheme;
     /** 默认画面比例。 */
     private String aspectRatio;
     /** 项目可见范围。 */
@@ -58,9 +60,6 @@ public class MangaProject {
     private String worldVisualBibleJson;
     /** 项目级画风锚点图片项主键。 */
     private Long styleAnchorVisualId;
-    /** 项目分镜镜头数量。 */
-    @TableField(exist = false)
-    private Integer shotCount;
     /** 创建时间。 */
     private LocalDateTime createdAt;
     /** 最后更新时间。 */

@@ -60,21 +60,21 @@ describe('structuredTaskResult helpers', () => {
   })
 
   it('parses Chinese and English modular blocks cleanly', () => {
-    const staging = parseModularTextBlocks(
-      '【演出构思】穿镜入识海。\n【出场主体与表演】陆江仙低头看手。\n【层次景致与氛围】流光与水草。',
+    const scene = parseModularTextBlocks(
+      '【场景构图】前景是石阶。\n【主要地貌】林中小湖。\n【层次景致与氛围】流光与水草。',
     )
-    expect(staging).toEqual([
-      { tag: '演出构思', body: '穿镜入识海。' },
-      { tag: '出场主体与表演', body: '陆江仙低头看手。' },
+    expect(scene).toEqual([
+      { tag: '场景构图', body: '前景是石阶。' },
+      { tag: '主要地貌', body: '林中小湖。' },
       { tag: '层次景致与氛围', body: '流光与水草。' },
     ])
 
     const prompt = parseModularTextBlocks(
-      '[Visual Style & Tone] 2D Chinese xianxia anime.\n[Camera & Cinematography] Slow push-in close-up.',
+      '[Visual Style & Tone] 2D Chinese xianxia anime.\n[Lighting] Soft daylight.',
     )
     expect(prompt).toEqual([
       { tag: 'Visual Style & Tone', body: '2D Chinese xianxia anime.' },
-      { tag: 'Camera & Cinematography', body: 'Slow push-in close-up.' },
+      { tag: 'Lighting', body: 'Soft daylight.' },
     ])
 
     expect(parseModularTextBlocks('单行普通文本')).toBeNull()

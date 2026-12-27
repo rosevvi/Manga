@@ -6,7 +6,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
-/** 镜头与资产图片可选像素尺寸及各供应商原生画幅映射。 */
+/** 资产图片可选像素尺寸及各供应商原生画幅映射。 */
 enum ImageGenerationSize {
     SQUARE(1024, 1024, "1:1", "1:1"),
     LANDSCAPE(1536, 1024, null, "3:2"),

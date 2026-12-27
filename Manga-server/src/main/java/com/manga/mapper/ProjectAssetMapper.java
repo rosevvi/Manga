@@ -30,34 +30,4 @@ public interface ProjectAssetMapper extends BaseMapper<ProjectAsset> {
             @Param("projectId") long projectId,
             @Param("parentAssetId") long parentAssetId,
             @Param("updatedBy") String updatedBy);
-
-    /**
-     * 更新场景资产的可站位槽位表 JSON。
-     *
-     * @param projectId 项目主键
-     * @param assetId 资产主键
-     * @param spatialSlotsJson 槽位列表 JSON
-     * @param updatedBy 操作者标识
-     * @return 受影响行数
-     */
-    int updateSpatialSlots(
-            @Param("projectId") long projectId,
-            @Param("assetId") long assetId,
-            @Param("spatialSlotsJson") String spatialSlotsJson,
-            @Param("updatedBy") String updatedBy);
-
-    /**
-     * 更新角色资产的固定音色档案 JSON（TTS 配置、音色 ID、语速、默认情感强度）。
-     *
-     * @param projectId 项目主键
-     * @param assetId 资产主键
-     * @param voiceProfileJson 角色音色档案 JSON
-     * @param updatedBy 操作者标识
-     * @return 受影响行数
-     */
-    int updateVoiceProfile(
-            @Param("projectId") long projectId,
-            @Param("assetId") long assetId,
-            @Param("voiceProfileJson") String voiceProfileJson,
-            @Param("updatedBy") String updatedBy);
 }

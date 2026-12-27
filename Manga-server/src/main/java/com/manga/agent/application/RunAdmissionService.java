@@ -3,7 +3,6 @@ package com.manga.agent.application;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.api.CreativeRuntimeResponseCode;
-import com.manga.agent.collaboration.CreativeRunBudgetService;
 import com.manga.agent.blueprint.AgentBlueprintCompileRequest;
 import com.manga.agent.blueprint.AgentBlueprintCompiler;
 import com.manga.agent.blueprint.CompiledAgentBlueprint;
@@ -25,11 +24,8 @@ import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.domain.CreativeWorkflowType;
 import com.manga.agent.event.CreativeEventSources;
 import com.manga.agent.event.RunAcceptedEventPayload;
-import com.manga.agent.event.StepCompletedEventPayload;
 import com.manga.agent.event.StepCreatedEventPayload;
 import com.manga.agent.execution.CreativeStepDispatcher;
-import com.manga.agent.generation.ImageGenerationChange;
-import com.manga.agent.generation.ShotImageGenerationInput;
 import com.manga.agent.profile.AgentOperationBinding;
 import com.manga.agent.profile.AgentProfileResponseCode;
 import com.manga.agent.state.AgentStateSessionService;
@@ -43,8 +39,6 @@ import com.manga.repository.CreativeConversationRepository;
 import com.manga.repository.CreativeDispatchOutboxRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
-import com.manga.repository.ProjectScriptRepository;
-import com.manga.repository.StoryboardShotRepository;
 import com.manga.service.ProjectRevisionService;
 import com.manga.service.ProjectAssetService;
 import com.manga.service.ProjectService;
@@ -90,13 +84,10 @@ public class RunAdmissionService {
     private final CreativeIdentifierGenerator identifierGenerator;
     private final CreativeStepDispatcher stepDispatcher;
     private final AgentBlueprintCompiler blueprintCompiler;
-    private final ProjectScriptRepository scriptRepository;
     private final ObjectMapper objectMapper;
     private final CreativeConversationMemory conversationMemory;
     private final AgentStateSessionService stateSessions;
     private final ProjectRevisionService revisions;
-    private final StoryboardShotRepository shots;
-    private final CreativeRunBudgetService budgets;
     private final ProjectAssetService assets;
 
     /**
@@ -130,74 +121,6 @@ public class RunAdmissionService {
         return admitInternal(command, blueprint);
     }
 
-    /**
-     * 为直接命中表内持久化译文的提示词请求登记已完结的只读运行记录：
-     * 不创建 Outbox、不派发线程池、不调用模型，同时保持 {@code requestId} 幂等与 {@code GET /{runId}} 查询语义完全一致。
-     *
-     * @param command 提示词草稿受理命令
-     * @param outputJson 序列化后的 {@code AgentStepResult} 输出内容
-     * @return 已持久化且处于 {@link CreativeRunStatus#COMPLETED} 状态的运行回执
-     */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public CreativeRunStartResult admitCompletedPromptDraft(StartCreativeRunCommand command, String outputJson) {
-        if (command.operationType() != CreativeOperationType.GENERATE_PROMPT_DRAFT
-                || command.permissionPolicy() != AgentPermissionPolicy.READ_ONLY
-                || Objects.isNull(command.projectId())
-                || !StringUtils.hasText(outputJson)) {
-            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-        }
-        String requestFingerprint = requestFingerprint(command);
-        CreativeRun existing = runRepository.findByRequestId(command.userId(), command.requestId()).orElse(null);
-        if (Objects.nonNull(existing)) {
-            requireSameRequest(existing, command, requestFingerprint);
-            return toResult(existing);
-        }
-        projectService.requireAccessibleProject(command.projectId(), command.userId());
-        LocalDateTime now = LocalDateTime.now();
-        CreativeRun run = createRun(command, null, command.projectId(), requestFingerprint);
-        run.setStatus(CreativeRunStatus.COMPLETED);
-        run.setStartedAt(now);
-        run.setFinishedAt(now);
-        try {
-            runRepository.create(run);
-        } catch (DuplicateKeyException exception) {
-            throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
-        }
-        String actor = CreativeActor.user(command.userId());
-        CreativeStep rootStep = CreativeStep.builder()
-                .stepId(identifierGenerator.nextStepId())
-                .runId(run.getRunId())
-                .stepType(CreativeStepType.AGENT_INVOCATION)
-                .status(CreativeStepStatus.COMPLETED)
-                .delegationDepth(0)
-                .delegationRound(0)
-                .reservedEpoch(-1L)
-                .scheduleVersion(1L)
-                .ownerEpoch(0L)
-                .attemptNo(0)
-                .maxAttempts(ROOT_STEP_MAX_ATTEMPTS)
-                .inputJson(write(new CreativeStepInput(command.instruction(), command.operationType(), command.target())))
-                .outputJson(outputJson)
-                .startedAt(now)
-                .finishedAt(now)
-                .createdBy(actor)
-                .updatedBy(actor)
-                .build();
-        stepRepository.create(rootStep);
-        // 本事务已插入并持有 Run 行锁，终态和事件序号随缓存结果一起提交。
-        eventService.appendLocked(run, null, CreativeEventType.RUN_ACCEPTED, CreativeEventSources.RUNTIME, null,
-                new RunAcceptedEventPayload(command.requestId(), command.triggerSource(), command.operationType(), null));
-        eventService.appendLocked(run, rootStep.getStepId(), CreativeEventType.STEP_CREATED,
-                CreativeEventSources.RUNTIME, null,
-                new StepCreatedEventPayload(rootStep.getStepId(), rootStep.getStepType(), rootStep.getScheduleVersion()));
-        eventService.appendLocked(run, rootStep.getStepId(), CreativeEventType.STEP_COMPLETED,
-                CreativeEventSources.RUNTIME, null, new StepCompletedEventPayload(rootStep.getStepId(), rootStep.getOwnerEpoch()));
-        eventService.appendLocked(run, null, CreativeEventType.RUN_COMPLETED, CreativeEventSources.RUNTIME, null, null);
-        log.info("Cached prompt translation completed without model call runId={} stepId={} userId={} projectId={}",
-                run.getRunId(), rootStep.getStepId(), command.userId(), command.projectId());
-        return toResult(run);
-    }
-
     /** 两类入口共享一份事务实现，沙箱没有额外后台执行管道。 */
     private CreativeRunStartResult admitInternal(StartCreativeRunCommand command, CompiledAgentBlueprint sandbox) {
         String requestFingerprint = requestFingerprint(command);
@@ -214,51 +137,26 @@ public class RunAdmissionService {
         if (Objects.nonNull(projectId) && !projectId.equals(command.projectId())) {
             projectService.requireAccessibleProject(projectId, command.userId());
         }
-        ShotImageGenerationInput shotImage = command.shotImage();
-        boolean directShotMedia = command.operationType() == CreativeOperationType.GENERATE_SHOT_VIDEO || shotImage != null;
-        if (directShotMedia && (command.target().resourceType() != CreativeResourceType.STORYBOARD_SHOT
-                || !command.permissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES)
-                || shots.findByProjectAndId(projectId, command.target().resourceId()).isEmpty())) {
-            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-        }
         if (command.operationType() == CreativeOperationType.GENERATE_ASSET_IMAGE) {
             if (command.target().resourceType() != CreativeResourceType.ASSET_VISUAL
                     || !command.permissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES)) {
                 throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
             }
-            assets.admitGeneration(projectId, command.target().resourceId(), command.userId(),
-                    ProjectAssetService.resolveAssetPromptLanguage(command.instruction()));
-        }
-        if (command.operationType() == CreativeOperationType.AUTO_DIRECT_CHAPTER) {
-            if (command.target().resourceType() != CreativeResourceType.CHAPTER
-                    || !command.permissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES)) {
-                throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-            }
-            revisions.lock(projectId, command.userId());
-            revisions.chapter(projectId, command.target().resourceId());
-            var latest = runRepository.findLatestManualForTarget(command.userId(), projectId,
-                    command.target().resourceId(), command.operationType(), null);
-            if (latest.filter(run -> !run.getStatus().isTerminal()).isPresent()) {
-                throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
-            }
+            assets.admitGeneration(projectId, command.target().resourceId(), command.userId());
         }
         AgentStepConfiguration agentStep = null;
         if (sandbox != null) {
             agentStep = new AgentStepConfiguration(sandbox, identifierGenerator.nextStateSessionId());
-        } else if (shotImage == null) {
+        } else {
             agentStep = resolveAgentStep(command, projectId);
         }
         CreativeRun run = createRun(command, conversation, projectId, requestFingerprint);
-        String executionInstruction = shotImage == null ? conversationMemory.compose(conversation, command.instruction())
-                : write(new ImageGenerationChange(command.target().resourceId(), shotImage.provider(), shotImage.configId(),
-                        shotImage.model(), shotImage.prompt(), shotImage.width(), shotImage.height(), null));
+        String executionInstruction = conversationMemory.compose(conversation, command.instruction());
         try {
             runRepository.create(run);
         } catch (DuplicateKeyException exception) {
             throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
         }
-        budgets.initialize(run.getRunId());
-        if (Objects.nonNull(agentStep)) budgets.constrain(run.getRunId(), agentStep.blueprint().blueprint());
         CreativeStep rootStep = createRootStep(command, run, agentStep, executionInstruction);
         stepRepository.create(rootStep);
         if (Objects.nonNull(agentStep)) {
@@ -297,16 +195,9 @@ public class RunAdmissionService {
         return CreativeStep.builder()
                 .stepId(identifierGenerator.nextStepId())
                 .runId(run.getRunId())
-                .stepType(Objects.isNull(agentStep) ? switch (command.operationType()) {
-                    case EXTRACT_CHAPTER_ASSETS -> CreativeStepType.AGENT_INVOCATION;
-                    case GENERATE_SHOT_VIDEO -> CreativeStepType.VIDEO_PROPOSAL;
-                    case GENERATE_ASSET_IMAGE -> CreativeStepType.ASSET_IMAGE_PROPOSAL;
-                    case GENERATE_SHOT_IMAGE -> CreativeStepType.SHOT_IMAGE_PROPOSAL;
-                    case AUTO_DIRECT_CHAPTER -> CreativeStepType.AUTO_DIRECT_CHAPTER;
-                    default -> CreativeStepType.ROOT_WORKFLOW;
-                } : CreativeStepType.AGENT_INVOCATION)
+                .stepType(command.operationType() == CreativeOperationType.GENERATE_ASSET_IMAGE
+                        ? CreativeStepType.ASSET_IMAGE_PROPOSAL : CreativeStepType.AGENT_INVOCATION)
                 .status(CreativeStepStatus.READY)
-                .delegationDepth(0).delegationRound(0).reservedEpoch(-1L)
                 .scheduleVersion(1L)
                 .ownerEpoch(0L)
                 .attemptNo(0)
@@ -333,12 +224,6 @@ public class RunAdmissionService {
         if (Objects.isNull(binding)) {
             return null;
         }
-        if ((command.operationType() == CreativeOperationType.GENERATE_CHAPTER_STORYBOARD
-                || command.operationType() == CreativeOperationType.GENERATE_SCRIPT_CHAPTER
-                || command.operationType() == CreativeOperationType.GENERATE_SHOT_IMAGE)
-                && !command.permissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES)) {
-            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-        }
         if (Objects.nonNull(binding.targetType())
                 && (Objects.isNull(command.target()) || command.target().resourceType() != binding.targetType())) {
             throw new BusinessException(
@@ -349,23 +234,18 @@ public class RunAdmissionService {
         }
         boolean validTarget = Objects.isNull(binding.targetType());
         if (Objects.nonNull(projectId) && Objects.nonNull(command.target())) {
-            if (binding.targetType() == CreativeResourceType.SCRIPT) {
-                validTarget = scriptRepository.findByProjectId(projectId)
-                        .filter(script -> Objects.equals(script.getId(), command.target().resourceId())).isPresent();
-            } else if (binding.targetType() == CreativeResourceType.CHAPTER) {
+            if (binding.targetType() == CreativeResourceType.CHAPTER) {
                 revisions.lock(projectId, command.userId());
                 revisions.chapter(projectId, command.target().resourceId());
                 validTarget = true;
             } else if (binding.targetType() == CreativeResourceType.PROJECT) {
                 validTarget = Objects.equals(projectId, command.target().resourceId());
-            } else if (binding.targetType() == CreativeResourceType.STORYBOARD_SHOT) {
-                validTarget = shots.findByProjectAndId(projectId, command.target().resourceId()).isPresent();
             }
         }
         if (!validTarget) {
             throw new BusinessException(
                     CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID,
-                    CreativeRuntimeMessages.AGENT_OPERATION_SCRIPT_TARGET_INVALID,
+                    CreativeRuntimeMessages.AGENT_OPERATION_TARGET_INVALID,
                     HttpStatus.BAD_REQUEST);
         }
         if (Objects.nonNull(command.agentSelection()) && (command.operationType() != CreativeOperationType.ASSISTANT_CHAT
@@ -393,7 +273,7 @@ public class RunAdmissionService {
                 binding.profileKey(),
                 command.permissionPolicy(),
                 Objects.isNull(command.agentSelection()) ? null : command.agentSelection().modelConfigId(),
-                Map.of(), Objects.isNull(command.agentSelection()) ? null : command.agentSelection().profileId()
+                Map.of()
         ));
         return new AgentStepConfiguration(compiled, identifierGenerator.nextStateSessionId());
     }
@@ -526,7 +406,7 @@ public class RunAdmissionService {
         CreativeRunRequestFingerprintMaterial material = new CreativeRunRequestFingerprintMaterial(
                 command.triggerSource(), command.operationType(), command.conversationId(), command.projectId(),
                 command.target(), command.permissionPolicy(), command.instruction(), command.agentSelection(),
-                autoApply ? Boolean.TRUE : null, autoApproveRisky ? Boolean.TRUE : null, command.shotImage());
+                autoApply ? Boolean.TRUE : null, autoApproveRisky ? Boolean.TRUE : null);
         try {
             byte[] json = objectMapper.writeValueAsBytes(material);
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json));

@@ -2,7 +2,6 @@ package com.manga.agent.profile;
 
 import com.manga.agent.capability.CapabilityName;
 import com.manga.agent.capability.CapabilityRegistry;
-import com.manga.agent.collaboration.CollaborationProperties;
 import com.manga.agent.domain.CreativeActor;
 import com.manga.agent.domain.SystemActor;
 import com.manga.common.exception.BusinessException;
@@ -13,7 +12,6 @@ import com.manga.entity.AgentProfileAudit;
 import com.manga.repository.AgentProfileRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -36,9 +34,7 @@ public class AgentProfileManagementService {
     private final AgentProfileDefinitionValidator validator;
     private final AgentProfileManagementProperties properties;
     private final BuiltInAgentProfileSource builtIns;
-    private final CollaborationProperties budgets;
     private final CapabilityRegistry capabilities;
-    private final AgentProfileCatalogService catalog;
 
     /** 仅为缺失内置身份建立初始发布版，不覆盖管理员后续修改。幂等插入锁串行化多实例初始化。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -49,20 +45,12 @@ public class AgentProfileManagementService {
             AgentProfileRecord record = profiles.lock(key.code());
             if (record.getLastVersion() > 0) continue;
             AgentProfile builtIn = builtIns.require(key);
-            AgentModelSelection selection = switch (key) {
-                case MANGA_DIRECTOR, SCRIPT_PARSER -> AgentModelSelection.USER_SELECTABLE;
-                case CHAPTER_ASSET_EXTRACTOR, PROMPT_DESIGNER, STAGING_DIRECTOR, ASSET_CONCEPT_DESIGNER -> AgentModelSelection.USER_DEFAULT;
-                default -> AgentModelSelection.INHERIT_PARENT;
-            };
-            AgentBudgetLimits limits = key.isSingleTurnDraft()
-                    ? AgentProfileContracts.PROMPT_DESIGNER_BUDGET
-                    : new AgentBudgetLimits(budgets.maxSteps(), budgets.maxDepth(), budgets.maxParallel(), budgets.maxRepairRounds(),
-                            budgets.maxInvocations(), budgets.maxReservedTurns());
+            AgentModelSelection selection = key == AgentProfileKey.MANGA_DIRECTOR
+                    ? AgentModelSelection.USER_SELECTABLE : AgentModelSelection.USER_DEFAULT;
             AgentProfileDefinition definition = new AgentProfileDefinition(AgentProfileContracts.SCHEMA_VERSION, key,
                     builtIn.displayName(), builtIn.description(), builtIn.systemPrompt(), builtIn.allowedCapabilities(),
-                    builtIn.permissionPolicy(), builtIn.maxTurns(), new AgentModelPolicy(selection, Set.of(), Set.of()),
-                    limits);
-            definition = validator.validate(key.code(), true, definition);
+                    builtIn.permissionPolicy(), builtIn.maxTurns(), new AgentModelPolicy(selection, Set.of(), Set.of()));
+            definition = validator.validate(key.code(), definition);
             AgentProfileVersion version = newVersion(record, builtIn.version(), definition, actor);
             version.setStatus(AgentProfileVersionStatus.PUBLISHED);
             version.setPublishedAt(LocalDateTime.now()); version.setPublishedBy(actor);
@@ -105,29 +93,12 @@ public class AgentProfileManagementService {
                 version.getDefinitionFingerprint(), version.getPublishedAt(), version.getPublishedBy(), version.getUpdatedBy());
     }
 
-    /** 创建身份及首个草稿，目录锚点锁使总数量检查在并发创建下仍然有效。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public AgentProfileApi.Detail create(AgentProfileApi.Create request, long userId) {
-        profiles.lock(AgentProfileKey.MANGA_DIRECTOR.code());
-        if (profiles.countProfiles() >= properties.maxProfiles()) invalid();
-        var definition = validator.validate(request.profileId(), false, codec.validate(request.definition()));
-        String actor = CreativeActor.user(userId);
-        AgentProfileRecord record = new AgentProfileRecord();
-        record.setProfileKey(request.profileId()); record.setBuiltIn(false); record.setEnabled(true);
-        record.setLastVersion(1L); record.setRevision(0L); record.setCreatedBy(actor); record.setUpdatedBy(actor);
-        try { profiles.create(record); }
-        catch (DuplicateKeyException duplicate) { throw new BusinessException(AgentProfileResponseCode.DUPLICATED, HttpStatus.CONFLICT); }
-        var version = newVersion(record, 1, definition, actor); profiles.create(version);
-        changed(record, actor); audit(record, version, AgentProfileAction.CREATED, null, actor, null);
-        return detail(record.getProfileKey());
-    }
-
     /** 新建草稿，不改变当前发布版本；每个身份的版本数量有界且不删除历史。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AgentProfileApi.Detail createDraft(String key, AgentProfileApi.Draft request, long userId) {
         var record = locked(key, request.expectedRevision());
         if (profiles.versions(key, AgentProfileContracts.CATALOG_LIMIT).size() >= properties.maxVersions()) invalid();
-        var definition = validator.validate(key, record.getBuiltIn(), codec.validate(request.definition()));
+        var definition = validator.validate(key, codec.validate(request.definition()));
         String actor = CreativeActor.user(userId);
         long number = record.getLastVersion() + 1;
         var version = newVersion(record, number, definition, actor); profiles.create(version);
@@ -142,7 +113,7 @@ public class AgentProfileManagementService {
         var record = locked(key, request.expectedRevision());
         var version = requireVersion(key, number);
         if (version.getStatus() != AgentProfileVersionStatus.DRAFT) throw new BusinessException(AgentProfileResponseCode.IMMUTABLE, HttpStatus.CONFLICT);
-        var definition = validator.validate(key, record.getBuiltIn(), codec.validate(request.definition()));
+        var definition = validator.validate(key, codec.validate(request.definition()));
         String actor = CreativeActor.user(userId);
         version.setDefinitionJson(codec.write(definition)); version.setDefinitionFingerprint(codec.fingerprint(definition));
         version.setUpdatedAt(LocalDateTime.now()); version.setUpdatedBy(actor); profiles.update(version);
@@ -162,7 +133,7 @@ public class AgentProfileManagementService {
         return release(key, number, request, userId, true);
     }
 
-    /** 启停仅影响后续选择；已经冻结的 Run 和计划无需重新解析 Profile。 */
+    /** 启停仅影响后续选择；已经冻结的 Run无需重新解析 Profile。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AgentProfileApi.Detail enable(String key, AgentProfileApi.Enable request, long userId) {
         var record = locked(key, request.expectedRevision());
@@ -200,17 +171,11 @@ public class AgentProfileManagementService {
     /** 发布表单仅允许平台已经实现的对话模型协议。 */
     public Set<AiProviderType> modelProviders() { return validator.supportedProviders(); }
 
-    /** 普通用户和 Director 读取当前发布目录，不缓存，发布和禁用后下次读取立即生效。 */
-    @Transactional(readOnly = true)
-    public List<AgentProfileApi.CatalogItem> catalog() {
-        return catalog.list();
-    }
-
     /** 统一发布与回滚的锁、校验和审计，禁止默认启用被管理员禁用的配置。 */
     private AgentProfileApi.Detail release(String key, long number, AgentProfileApi.Release request, long userId, boolean rollback) {
         var record = locked(key, request.expectedRevision()); var version = requireVersion(key, number);
         if (rollback && version.getStatus() != AgentProfileVersionStatus.PUBLISHED) invalid();
-        var definition = validator.validate(key, record.getBuiltIn(), codec.read(version.getDefinitionJson()));
+        var definition = validator.validate(key, codec.read(version.getDefinitionJson()));
         if (!codec.fingerprint(definition).equals(version.getDefinitionFingerprint())) invalid();
         String actor = CreativeActor.user(userId); Long previous = record.getActiveVersion();
         if (version.getStatus() == AgentProfileVersionStatus.DRAFT) {

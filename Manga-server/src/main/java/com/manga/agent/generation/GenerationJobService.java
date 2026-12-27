@@ -1,9 +1,7 @@
 package com.manga.agent.generation;
 
 import com.manga.agent.application.CreativeEventService;
-import com.manga.agent.application.CreativeIdentifierGenerator;
 import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.agent.changeset.ChangeSetConstants;
 import com.manga.agent.changeset.CreativeRunStopped;
 import com.manga.agent.config.CreativeRuntimeProperties;
@@ -17,7 +15,6 @@ import com.manga.agent.domain.SystemActor;
 import com.manga.agent.event.CreativeEventSources;
 import com.manga.agent.execution.CreativeDispatchSignal;
 import com.manga.agent.execution.CreativeRuntimeInstanceIdentity;
-import com.manga.agent.state.AgentStateSessionService;
 import com.manga.common.enums.ModelCallTimeout;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.ResolvedAiProviderConfig;
@@ -30,15 +27,14 @@ import com.manga.entity.GenerationJob;
 import com.manga.entity.GenerationMediaObject;
 import com.manga.repository.GenerationMediaObjectRepository;
 import com.manga.service.storage.GeneratedMediaReference;
+import org.springframework.http.MediaType;
 import com.manga.service.ProjectAssetService;
 import com.manga.repository.CreativeDispatchOutboxRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
 import com.manga.repository.GenerationJobRepository;
-import com.manga.repository.StoryboardDirectingRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -60,76 +56,41 @@ public class GenerationJobService {
     private final CreativeStepRepository steps;
     private final CreativeDispatchOutboxRepository dispatch;
     private final CreativeEventService events;
-    private final AgentStateSessionService sessions;
-    private final CreativeIdentifierGenerator identifiers;
     private final CreativeRuntimeInstanceIdentity identity;
     private final CreativeRuntimeProperties runtime;
     private final GenerationProperties properties;
     private final GenerationProviderRegistry providers;
     private final ImageGenerationConfigService imageConfigs;
-    private final VideoGenerationConfigService videoConfigs;
     private final ChangeSetCodec codec;
     private final ApplicationEventPublisher publisher;
     private final GenerationMediaObjectRepository media;
     private final GenerationCleanupProperties cleanupProperties;
     private final ProjectAssetService assets;
-    /** 可选分镜导演仓储，在媒体作业完成转存时自动同步关键帧与候选视频产物指针。 */
-    private StoryboardDirectingRepository storyboardDirecting;
-
-    @Autowired(required = false)
-    void setStoryboardDirecting(StoryboardDirectingRepository storyboardDirecting) {
-        this.storyboardDirecting = storyboardDirecting;
-    }
 
     /** 批准事务内创建单次提交意图；模型或连接配置变化要求重新生成预览。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean enqueue(CreativeChangeSet proposal, long userId, String actor) {
-        Long shotId;
-        Long targetVisualId = null;
-        Long configId;
-        GenerationProviderKey provider;
-        GenerationConfigSnapshot snapshot;
-        Object approved;
+        ImageGenerationChange image = codec.read(proposal.getPayloadJson(), ImageGenerationChange.class);
+        CreativeRun run = runs.lockByRunId(proposal.getRunId());
+        Long targetVisualId = run.getTargetId();
         try {
-            if (proposal.getKind() == ChangeSetKind.VIDEO_GENERATION) {
-                var video = codec.read(proposal.getPayloadJson(), VideoGenerationChange.class);
-                if (!video.equals(videoConfigs.canonicalize(video, userId))) return false;
-                shotId = video.shotId();
-                configId = video.configId();
-                snapshot = video.configSnapshot();
-                provider = VideoGenerationConfigService.route(snapshot.providerType());
-                approved = video;
-            } else {
-                var image = codec.read(proposal.getPayloadJson(), ImageGenerationChange.class);
-                if (!image.equals(imageConfigs.canonicalize(image, userId))) return false;
-                shotId = image.shotId();
-                if (shotId == null) {
-                    CreativeRun run = runs.lockByRunId(proposal.getRunId());
-                    var language = ProjectAssetService.resolveAssetPromptLanguage(proposal.getInstruction());
-                    if (run.getOperationType() != CreativeOperationType.GENERATE_ASSET_IMAGE
-                            || !image.equals(assets.generationSettings(proposal.getProjectId(), run.getTargetId(), userId, language))) return false;
-                    targetVisualId = run.getTargetId();
-                }
-                configId = image.configId();
-                provider = image.provider();
-                snapshot = image.configSnapshot();
-                approved = image;
-            }
+            if (run.getOperationType() != CreativeOperationType.GENERATE_ASSET_IMAGE
+                    || !image.equals(assets.generationSettings(proposal.getProjectId(), targetVisualId, userId))) return false;
         } catch (BusinessException exception) {
             // 禁用、删除或更换端点均要求重新预览，不能沿用旧的生成提案。
             return false;
         }
-        String config = snapshot == null ? null : codec.write(snapshot);
+        String config = image.configSnapshot() == null ? null : codec.write(image.configSnapshot());
         jobs.create(GenerationJob.builder().jobId(UUID.randomUUID().toString()).runId(proposal.getRunId())
                 .stepId(proposal.getStepId()).changeSetId(proposal.getChangeSetId()).userId(userId)
-                .projectId(proposal.getProjectId()).shotId(shotId).targetVisualId(targetVisualId).provider(provider).configId(configId)
-                .configSnapshotJson(config).requestJson(codec.write(approved)).status(GenerationJobStatus.PENDING_SUBMISSION)
+                .projectId(proposal.getProjectId()).targetVisualId(targetVisualId).provider(image.provider()).configId(image.configId())
+                .configSnapshotJson(config).requestJson(codec.write(image)).status(GenerationJobStatus.PENDING_SUBMISSION)
                 .ownerEpoch(0L).cancelRequested(false).attempts(0).nextActionAt(LocalDateTime.now())
                 .createdBy(actor).updatedBy(actor).build());
         return true;
     }
 
-    /** 审批结果与 WAITING_JOB 一起提交；已退休的旧 StateSession 不重新启用。 */
+    /** 审批结果与 WAITING_JOB 一起提交。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void await(CreativeChangeSet proposal, String result, String actor) {
         if (!steps.awaitJob(proposal.getStepId(), result, actor)) throw new BusinessException(GenerationError.STATE);
@@ -151,8 +112,10 @@ public class GenerationJobService {
         long previous = job.getOwnerEpoch();
         if (run.getStatus().isTerminal() || run.getStatus() == CreativeRunStatus.CANCEL_REQUESTED) job.setCancelRequested(true);
         if (job.getStatus() == GenerationJobStatus.SUBMITTING && !providers.require(job).idempotentSubmission()) {
-            terminal(job, GenerationJobStatus.FAILED, GenerationError.SUBMISSION_UNKNOWN, "提交请求执行中断或超时，未收到供应商结果");
-            jobs.save(job, previous); jobs.submission(id, SubmissionStatus.DONE, actor()); finish(job); return null;
+            unknownSubmission(job);
+            jobs.save(job, previous);
+            emit(job, CreativeEventType.JOB_PROGRESS);
+            return null;
         }
         if (job.getStatus() == GenerationJobStatus.PENDING_SUBMISSION) {
             if (Boolean.TRUE.equals(job.getCancelRequested())) {
@@ -196,8 +159,7 @@ public class GenerationJobService {
         job.setErrorCode(Objects.isNull(snapshot.error()) ? null : snapshot.error().code());
         job.setErrorMessage(snapshotMessage);
         if (Boolean.TRUE.equals(job.getCancelRequested()) && snapshot.status() == GenerationJobStatus.MATERIALIZING) {
-            terminal(job, GenerationJobStatus.CANCELLED, null, job.getProvider() == GenerationProviderKey.VECTRON_MINIMAX
-                    ? "Vectron 已生成视频，本地已放弃结果" : null);
+            terminal(job, GenerationJobStatus.CANCELLED, null);
         } else if (snapshot.status().isTerminal()) {
             terminal(job, snapshot.status(), snapshot.error(), snapshotMessage);
         } else {
@@ -231,14 +193,11 @@ public class GenerationJobService {
                 || run.getStatus() == CreativeRunStatus.CANCEL_REQUESTED) terminal(job, GenerationJobStatus.CANCELLED, null);
         else {
             CreativeArtifact artifact = CreativeArtifact.builder().jobId(job.getJobId()).runId(job.getRunId()).stepId(job.getStepId())
-                    .changeSetId(job.getChangeSetId()).userId(job.getUserId()).projectId(job.getProjectId()).shotId(job.getShotId())
-                    .url(object.getUrl()).mediaObjectId(mediaObjectId).mediaType(object.reference().format().mimeType())
+                    .changeSetId(job.getChangeSetId()).userId(job.getUserId()).projectId(job.getProjectId())
+                    .url(object.getUrl()).mediaObjectId(mediaObjectId).mediaType(MediaType.IMAGE_PNG_VALUE)
                     .byteSize(bytes).sha256(digest).createdBy(actor()).updatedBy(actor()).build();
             jobs.createArtifact(artifact);
-            if (job.getTargetVisualId() != null) assets.publishCurrent(job.getProjectId(), job.getTargetVisualId(), artifact.getId(), actor());
-            if (storyboardDirecting != null && job.getId() != null) {
-                storyboardDirecting.bindMaterializedArtifact(job.getId(), artifact.getId(), artifact.getUrl(), actor());
-            }
+            assets.publishCurrent(job.getProjectId(), job.getTargetVisualId(), artifact.getId(), actor());
             media.publish(mediaObjectId, actor());
             terminal(job, GenerationJobStatus.SUCCEEDED, null);
         }
@@ -253,12 +212,20 @@ public class GenerationJobService {
         runs.lockByRunId(claim.getRunId()); GenerationJob job = jobs.lock(claim.getJobId());
         if (!owned(job, claim) || job.getStatus() != GenerationJobStatus.MATERIALIZING) throw new GenerationException(GenerationError.STATE);
         return media.create(GenerationMediaObject.builder().jobId(job.getJobId()).ownerEpoch(job.getOwnerEpoch())
-                .storageType(reference.storageType()).storageNamespace(reference.namespace()).objectName(reference.name()).url(reference.url()).mediaFormat(reference.format())
+                .storageType(reference.storageType()).storageNamespace(reference.namespace()).objectName(reference.name()).url(reference.url())
                 .status(GenerationMediaStatus.PENDING).attempts(0).nextAttemptAt(LocalDateTime.now().plus(cleanupProperties.grace()))
                 .createdBy(actor()).updatedBy(actor()).build());
     }
 
-    /** 提交失败直接进入 FAILED 终态并展示具体原因（不自动重提，也不卡人工核对）；查询/转存故障按当前阶段退避。 */
+    private void unknownSubmission(GenerationJob job) {
+        transition(job, GenerationJobStatus.UNKNOWN);
+        job.setErrorCode(GenerationError.SUBMISSION_UNKNOWN.code());
+        job.setErrorMessage("提交状态不明，请核对供应商订单，系统不会重复提交");
+        release(job);
+        jobs.submission(job.getJobId(), SubmissionStatus.UNKNOWN, actor());
+    }
+
+    /** 提交结果不明时等待查单，查询与转存故障按当前阶段退避。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void failed(GenerationJob claim, GenerationError error) {
         failed(claim, error, null);
@@ -270,7 +237,11 @@ public class GenerationJobService {
         runs.lockByRunId(claim.getRunId());
         GenerationJob job = jobs.lock(claim.getJobId());
         if (!owned(job, claim)) return;
-        if (job.getStatus() == GenerationJobStatus.SUBMITTING) {
+        if (job.getStatus() == GenerationJobStatus.SUBMITTING
+                && (error == GenerationError.SUBMISSION_UNKNOWN || error == GenerationError.TIMEOUT
+                || error == GenerationError.TRANSIENT || error == GenerationError.DATABASE_BUSY)) {
+            unknownSubmission(job);
+        } else if (job.getStatus() == GenerationJobStatus.SUBMITTING) {
             terminal(job, GenerationJobStatus.FAILED, error, detail);
             jobs.submission(job.getJobId(), SubmissionStatus.DONE, actor());
         } else if (job.getStatus() == GenerationJobStatus.MATERIALIZING
@@ -278,9 +249,7 @@ public class GenerationJobService {
             terminal(job, GenerationJobStatus.FAILED, error, detail);
         } else {
             job.setErrorCode(error.code());
-            job.setErrorMessage(Boolean.TRUE.equals(job.getCancelRequested())
-                    && job.getProvider() == GenerationProviderKey.VECTRON_MINIMAX
-                    ? "尚未确认 Vectron 取消状态，稍后重试" : transientRetryMessage(job.getStatus()));
+            job.setErrorMessage(transientRetryMessage(job.getStatus()));
             release(job);
             long multiplier = 1L << Math.min(job.getAttempts(), 10);
             job.setNextActionAt(LocalDateTime.now().plus(Duration.ofMillis(Math.min(properties.maxBackoff().toMillis(), properties.pollInterval().toMillis() * multiplier))));
@@ -290,7 +259,7 @@ public class GenerationJobService {
         log.warn("Generation action failed jobId={} phase={} error={}", job.getJobId(), job.getStatus(), error.code());
     }
 
-    /** 与 Run 取消同事务撤销采用权；有效 worker 保留原租约以等待真实响应。 */
+    /** 与 Run 取消同事务取消图片发布；有效 worker 保留原租约以等待真实响应。 */
     @EventListener
     @Transactional(propagation = Propagation.MANDATORY)
     public void stopped(CreativeRunStopped stopped) {
@@ -315,7 +284,7 @@ public class GenerationJobService {
         jobs.submission(id, SubmissionStatus.DONE, job.getUpdatedBy()); finish(job);
     }
 
-    /** 在 Run 锁下撤销采用权；正在执行的 worker 继续收集事实，不能绕过未知提交核对。 */
+    /** 在 Run 锁下取消图片发布；正在执行的 worker 继续收集事实，不能绕过未知提交核对。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void cancel(String id, long userId) {
         GenerationJob candidate = jobs.find(id).filter(job -> job.getUserId() == userId)
@@ -369,13 +338,11 @@ public class GenerationJobService {
         }
         return "模型仍在生成中，进度同步稍慢，请耐心等待";
     }
-    /** 读取用户配置的模型最大调用时限：图片控制同步请求与租约，视频控制整笔任务最长等待时间。 */
+    /** 读取用户配置的模型最大调用时限：控制图片请求与租约。 */
     private ModelCallTimeout resolveCallTimeout(GenerationJob job) {
         if (Objects.isNull(job.getConfigId()) || Objects.isNull(job.getUserId())) return null;
         try {
-            ResolvedAiProviderConfig resolved = job.getMediaKind() == ChangeSetKind.VIDEO_GENERATION
-                    ? videoConfigs.resolve(job.getConfigId(), job.getUserId())
-                    : imageConfigs.resolve(job.getProvider(), job.getConfigId(), job.getUserId());
+            ResolvedAiProviderConfig resolved = imageConfigs.resolve(job.getProvider(), job.getConfigId(), job.getUserId());
             return Objects.isNull(resolved) ? null : resolved.callTimeout();
         } catch (RuntimeException exception) {
             return null;
@@ -391,7 +358,7 @@ public class GenerationJobService {
     /** 同步生图若配置了更长的模型调用时限，同步拉长单次执行租约防止中途误判超时。 */
     private Duration resolveLease(GenerationJob job) {
         Duration baseLease = properties.lease();
-        if (job.getStatus() != GenerationJobStatus.SUBMITTING || job.getMediaKind() == ChangeSetKind.VIDEO_GENERATION) {
+        if (job.getStatus() != GenerationJobStatus.SUBMITTING) {
             return baseLease;
         }
         ModelCallTimeout configured = resolveCallTimeout(job);
@@ -425,10 +392,8 @@ public class GenerationJobService {
         if (run.getStatus().isTerminal() || run.getStatus() == CreativeRunStatus.CANCEL_REQUESTED) return;
         CreativeStep waitingStep = steps.findByStepId(job.getStepId()).orElse(null);
         if (waitingStep == null || waitingStep.getStatus() != CreativeStepStatus.WAITING_JOB) return;
-        String sessionId = waitingStep.getStepType().usesManualMediaProposal() ? null : identifiers.nextStateSessionId();
-        if (!steps.resumeJob(job.getStepId(), sessionId, codec.write(summary(job)), ChangeSetConstants.RESUME_MAX_ATTEMPTS, actor())) return;
+        if (!steps.resumeJob(job.getStepId(), null, codec.write(summary(job)), ChangeSetConstants.RESUME_MAX_ATTEMPTS, actor())) return;
         run.setDeadlineAt(LocalDateTime.now().plus(runtime.executionTimeout(run.getOperationType()))); run.setUpdatedBy(actor()); runs.update(run);
-        if (Objects.nonNull(sessionId)) sessions.register(run, sessionId);
         CreativeStep step = steps.findByStepId(job.getStepId()).orElseThrow();
         dispatch.create(CreativeDispatchOutbox.builder().stepId(step.getStepId()).scheduleVersion(step.getScheduleVersion())
                 .status(CreativeDispatchOutboxStatus.PENDING).attempts(0).createdBy(actor()).updatedBy(actor()).build());

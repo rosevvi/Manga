@@ -131,4 +131,11 @@ public interface CreativeStepMapper extends BaseMapper<CreativeStep> {
 
     /** 统计 Run 下取消的 Step 数。 */
     int countCancelled(@Param("runId") String runId);
+
+    /** 只写结构化结果，不覆盖并发心跳续签的 lease 字段。 */
+    int saveResult(@Param("stepId") String stepId, @Param("owner") String owner, @Param("epoch") long epoch,
+            @Param("result") String result, @Param("actor") String actor);
+    /** 执行租约过期恢复时换代，拒绝旧进程晚到的 StateStore 写入。 */
+    int replaceSession(@Param("stepId") String stepId, @Param("sessionId") String sessionId,
+            @Param("actor") String actor);
 }

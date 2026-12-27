@@ -12,18 +12,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AgentOperationBindingTests {
 
     @Test
-    void shouldRouteScriptParseToReadOnlyScriptParser() {
-        AgentOperationBinding binding = AgentOperationBinding.find(CreativeOperationType.PARSE_SCRIPT)
+    void shouldRouteProjectOperationsToBuiltInAgents() {
+        AgentOperationBinding binding = AgentOperationBinding.find(CreativeOperationType.EXTRACT_CHAPTER_ASSETS)
                 .orElseThrow();
 
-        assertThat(binding.profileKey()).isEqualTo(AgentProfileKey.SCRIPT_PARSER);
-        assertThat(binding.targetType()).isEqualTo(CreativeResourceType.SCRIPT);
+        assertThat(binding.profileKey()).isEqualTo(AgentProfileKey.CHAPTER_ASSET_EXTRACTOR);
+        assertThat(binding.targetType()).isEqualTo(CreativeResourceType.CHAPTER);
         assertThat(AgentOperationBinding.find(CreativeOperationType.ASSISTANT_CHAT).orElseThrow().profileKey())
                 .isEqualTo(AgentProfileKey.MANGA_DIRECTOR);
-        AgentOperationBinding staging = AgentOperationBinding.find(CreativeOperationType.GENERATE_SHOT_STAGING)
+        AgentOperationBinding draft = AgentOperationBinding.find(CreativeOperationType.GENERATE_PROMPT_DRAFT)
                 .orElseThrow();
-        assertThat(staging.profileKey()).isEqualTo(AgentProfileKey.STAGING_DIRECTOR);
-        assertThat(staging.targetType()).isEqualTo(CreativeResourceType.PROJECT);
+        assertThat(draft.profileKey()).isEqualTo(AgentProfileKey.PROMPT_DESIGNER);
+        assertThat(draft.targetType()).isEqualTo(CreativeResourceType.PROJECT);
 
         AgentOperationBinding concept = AgentOperationBinding.find(CreativeOperationType.ENHANCE_ASSET_CONCEPT)
                 .orElseThrow();

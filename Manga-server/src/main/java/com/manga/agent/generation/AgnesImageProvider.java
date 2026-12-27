@@ -5,13 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.GenerationJob;
-import com.manga.entity.GenerationMediaObject;
 import com.manga.integration.ai.AgnesEndpoint;
 import com.manga.integration.ai.AiProviderProxySettings;
 import com.manga.integration.http.ExternalHttpClientFactory;
 import com.manga.service.MediaStorageService;
-import com.manga.service.ProjectAssetService;
-import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.MediaType;
@@ -40,8 +37,6 @@ import java.util.Set;
 public class AgnesImageProvider extends SynchronousImageProvider {
     /** 当前开放尺寸均为原生 1K。 */
     private static final String SIZE_TIER = "1K";
-    /** Agnes 图生图 / 多图融合要求的 Data URI PNG 前缀。 */
-    private static final String PNG_DATA_URI_PREFIX = "data:" + GeneratedMediaFormat.PNG.mimeType() + ";base64,";
     /** Agnes 图生图响应 Base64 协议值。 */
     private static final String BASE64_RESPONSE_FORMAT = "b64_json";
     /** Agnes 适配器允许接收的原始图片格式（PNG 透传，JPEG 转码为 PNG）。 */
@@ -52,7 +47,6 @@ public class AgnesImageProvider extends SynchronousImageProvider {
     private final ExternalHttpClientFactory clients;
     private final GenerationProperties properties;
     private final ChangeSetCodec codec;
-    private final ProjectAssetService assets;
     private final MediaStorageService storage;
 
     /** 注入完整的图片提交与参考图读取依赖。 */
@@ -62,14 +56,12 @@ public class AgnesImageProvider extends SynchronousImageProvider {
             GenerationProperties properties,
             ChangeSetCodec codec,
             ObjectMapper mapper,
-            ProjectAssetService assets,
             MediaStorageService storage) {
         super(imageConfigs, clients, properties, codec, mapper);
         this.imageConfigs = imageConfigs;
         this.clients = clients;
         this.properties = properties;
         this.codec = codec;
-        this.assets = assets;
         this.storage = storage;
     }
 
@@ -84,18 +76,10 @@ public class AgnesImageProvider extends SynchronousImageProvider {
         return new Request(input.model(), input.prompt(), SIZE_TIER, size.agnesRatio(), true);
     }
 
-    /** 资产图片关联参考图时，读取最新已登记参考图并编码为 Data URI 数组放入 extra_body.image。 */
+    /** 读取已确认的参考图并编码为 Data URI 数组放入 extra_body.image。 */
     @Override
     protected ImageRequest prepareRequest(GenerationJob job, ImageGenerationChange input) {
-        if (job.getTargetVisualId() == null) {
-            return super.prepareRequest(job, input);
-        }
-        List<GenerationMediaObject> references;
-        try {
-            references = assets.currentReferenceMedia(job.getProjectId(), job.getTargetVisualId());
-        } catch (RuntimeException exception) {
-            throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE);
-        }
+        var references = input.references();
         if (references.isEmpty()) {
             return super.prepareRequest(job, input);
         }
@@ -105,13 +89,13 @@ public class AgnesImageProvider extends SynchronousImageProvider {
         List<String> encodedImages = new ArrayList<>(references.size());
         int remaining = properties.maxMediaBytes();
         try {
-            for (GenerationMediaObject reference : references) {
+            for (ImageReference reference : references) {
                 if (remaining <= 0) {
                     throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE);
                 }
-                byte[] bytes = storage.readGeneratedBytes(reference.reference(), remaining);
+                byte[] bytes = reference.read(storage, job.getUserId(), remaining);
                 remaining -= bytes.length;
-                encodedImages.add(PNG_DATA_URI_PREFIX + Base64.getEncoder().encodeToString(bytes));
+                encodedImages.add("data:" + reference.mimeType() + ";base64," + Base64.getEncoder().encodeToString(bytes));
             }
         } catch (GenerationException exception) {
             throw exception;

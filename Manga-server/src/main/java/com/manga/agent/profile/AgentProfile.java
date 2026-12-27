@@ -25,10 +25,10 @@ public record AgentProfile(
         AgentPermissionPolicy permissionPolicy,
         /** 单次执行允许的最大推理轮次。 */
         int maxTurns,
-        /** 已发布身份、模型与预算快照；内置初始化定义可为空。 */ AgentExecutionPolicy executionPolicy
+        /** 已发布身份和模型配置；内置初始化定义可为空。 */ AgentExecutionPolicy executionPolicy
 ) {
 
-    /** 内置初始化定义使用平台默认模型策略与预算。 */
+    /** 内置初始化定义使用平台默认模型策略。 */
     public AgentProfile(AgentProfileKey key, long version, String displayName, String description,
             String systemPrompt, Set<CapabilityName> allowedCapabilities, AgentPermissionPolicy permissionPolicy, int maxTurns) {
         this(key, version, displayName, description, systemPrompt, allowedCapabilities, permissionPolicy, maxTurns, null);

@@ -35,12 +35,12 @@ public class ImageGenerationConfigService {
                     || Objects.isNull(config.getApiKeyCiphertext())) continue;
             GenerationProviderKey provider = route(config.getProviderType(), config.getDefaultModel(), config.getBaseUrl());
             if (Objects.nonNull(provider)) {
-                result.add(new ImageGenerationOption(provider, config.getId(), config.getName(), config.getDefaultModel(),
-                        ImageGenerationSize.options(provider), supportsReferences(provider, config.getBaseUrl())));
+                result.add(ImageGenerationOption.image(provider, config.getId(), config.getName(), config.getDefaultModel(),
+                        supportsReferences(provider, config.getBaseUrl()), configs.parseCapabilityOverride(config.getCapabilityOverrideJson())));
             }
         }
-        result.add(new ImageGenerationOption(GenerationProviderKey.FAKE, null, "流程验证（FAKE）", GenerationConstants.FAKE_MODEL,
-                ImageGenerationSize.options(GenerationProviderKey.FAKE)));
+        result.add(ImageGenerationOption.image(GenerationProviderKey.FAKE, null, "流程验证（FAKE）",
+                GenerationConstants.FAKE_MODEL, false, null));
         return List.copyOf(result);
     }
 
@@ -54,10 +54,17 @@ public class ImageGenerationConfigService {
             ResolvedAiProviderConfig config = resolve(input.provider(), input.configId(), userId);
             if (!Objects.equals(config.defaultModel(), input.model())) throw new BusinessException(GenerationError.INVALID);
             snapshot = GenerationConfigSnapshot.from(config);
+            var option = ImageGenerationOption.image(input.provider(), input.configId(), null, input.model(),
+                    supportsReferences(input.provider(), snapshot), configs.capabilityOverride(input.configId(), userId));
+            if (input.references().size() > option.maxReferenceImages()) {
+                throw new BusinessException(GenerationError.REFERENCES_UNSUPPORTED);
+            }
+            var sizes = input.references().isEmpty() ? option.sizes() : option.referenceSizes();
+            if (!sizes.contains(input.width() + "x" + input.height())) throw new BusinessException(GenerationError.INVALID);
         }
-        return new ImageGenerationChange(input.shotId(), input.provider(),
+        return new ImageGenerationChange(input.provider(),
                 input.provider() == GenerationProviderKey.FAKE ? null : input.configId(), input.model(), input.prompt().trim(),
-                input.width(), input.height(), snapshot);
+                input.width(), input.height(), snapshot, input.references());
     }
 
     /** 官方 OpenAI 编辑端点、MiniMax 和 Agnes 网关均支持接收参考图，其余兼容网关继续按文生图能力运行。 */

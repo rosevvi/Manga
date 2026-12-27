@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
   Check,
@@ -12,6 +12,7 @@ import {
   Sparkles,
   Type,
 } from 'lucide-react'
+import type { ArtStylePreset } from '@/api/systemConfigApi'
 import { createProject, getArtStylePresets, updateProject } from '@/api/projectApi'
 import {
   CUSTOM_ART_STYLE,
@@ -19,6 +20,7 @@ import {
   PROJECT_LIMITS,
   PROJECT_STATUS,
   PROJECT_TYPES,
+  VISUAL_THEMES,
   PROJECT_VISIBILITY_SCOPE,
 } from '@/constants/project'
 import { toast } from '@/stores/toastStore'
@@ -42,6 +44,7 @@ interface ProjectFormState {
   description: string
   coverUrl: string
   genre: string
+  visualTheme: string
   aspectRatio: string
   visibilityScope: string
   status: string
@@ -56,6 +59,7 @@ const EMPTY_PROJECT: ProjectFormState = {
   description: '',
   coverUrl: '',
   genre: PROJECT_TYPES[0],
+  visualTheme: '',
   aspectRatio: PROJECT_ASPECT_RATIOS[0].value,
   visibilityScope: PROJECT_VISIBILITY_SCOPE.PRIVATE,
   status: PROJECT_STATUS.DRAFT,
@@ -78,6 +82,7 @@ function toFormState(project?: any | null): ProjectFormState {
     description: project.description ?? '',
     coverUrl: project.coverUrl ?? '',
     genre: project.genre ?? PROJECT_TYPES[0],
+    visualTheme: project.visualTheme ?? '',
     aspectRatio: project.aspectRatio ?? PROJECT_ASPECT_RATIOS[0].value,
     visibilityScope: project.visibilityScope ?? PROJECT_VISIBILITY_SCOPE.PRIVATE,
     status: project.status ?? PROJECT_STATUS.DRAFT,
@@ -118,9 +123,11 @@ export default function ProjectSettingsDialog({
     setFieldErrors({})
   }, [open, project])
 
-  const presetsQuery = useQuery<any[]>({
-    queryKey: ['art-style-presets', accessToken],
-    queryFn: () => getArtStylePresets(accessToken),
+  const client = useQueryClient()
+  const presetsQuery = useQuery({
+    queryKey: ['art-style-presets', accessToken, project?.id],
+    staleTime: 0,
+    queryFn: () => getArtStylePresets(accessToken, project?.id),
     enabled: Boolean(open && accessToken),
   })
 
@@ -133,6 +140,10 @@ export default function ProjectSettingsDialog({
     },
     onSuccess: async (savedProject) => {
       const wasCreate = !project?.id
+      if (project?.id) {
+        void client.invalidateQueries({ queryKey: ['studio-style', String(project.id)] })
+        void client.invalidateQueries({ queryKey: ['style-board', String(project.id)] })
+      }
       onOpenChange(false)
       toast.success(wasCreate ? '项目已创建' : '项目设置已保存')
       await onSaved?.(savedProject, wasCreate)
@@ -149,7 +160,7 @@ export default function ProjectSettingsDialog({
     }
   }
 
-  const selectPreset = (preset: any) => {
+  const selectPreset = (preset: ArtStylePreset) => {
     setForm((current) => ({
       ...current,
       artStyle: current.artStyle === preset.key ? '' : preset.key,
@@ -181,6 +192,7 @@ export default function ProjectSettingsDialog({
       ...form,
       artStyle: artStyleMode === 'custom' ? CUSTOM_ART_STYLE : form.artStyle,
       artStyleDescription: artStyleMode === 'custom' ? form.artStyleDescription : '',
+      visualTheme: form.visualTheme.trim(),
       artStyleImagePrompt: form.artStyleImagePrompt,
       artStyleImageUrl: artStyleMode === 'custom' ? form.artStyleImageUrl : '',
     })
@@ -188,7 +200,7 @@ export default function ProjectSettingsDialog({
 
   const artStylePresets = presetsQuery.data ?? []
   const selectedPreset = artStyleMode === 'preset'
-    ? artStylePresets.find((preset: any) => preset.key === form.artStyle) ?? null
+    ? artStylePresets.find((preset: ArtStylePreset) => preset.key === form.artStyle) ?? null
     : null
 
   return (
@@ -365,18 +377,34 @@ export default function ProjectSettingsDialog({
                   placeholder={t('projects.uploadUrlPlaceholder')}
                 />
 
+                <section className="space-y-2">
+                  <Label htmlFor="project-theme" className="text-xs">题材风格</Label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {VISUAL_THEMES.map(theme => (
+                      <Button key={theme} size="sm" variant={form.visualTheme === theme ? 'default' : 'outline'}
+                        className="h-7 rounded-lg px-2.5 text-xs" aria-pressed={form.visualTheme === theme}
+                        onClick={() => updateForm('visualTheme', form.visualTheme === theme ? '' : theme)}>
+                        {theme}
+                      </Button>
+                    ))}
+                  </div>
+                  <Input id="project-theme" className="h-8 text-xs" value={form.visualTheme}
+                    maxLength={PROJECT_LIMITS.visualTheme} placeholder="也可自定义，如唐代历史、都市仙侠"
+                    onChange={event => updateForm('visualTheme', event.target.value)} />
+                </section>
+
                 <section
-                  aria-label={t('projects.field.artStyle')}
+                  aria-label="画面媒介"
                   className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#141418] p-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="inline-flex items-center gap-1.5 text-xs">
                       <Palette size={12} className="text-zinc-400" />
-                      {t('projects.field.artStyle')}
+                      画面媒介
                     </Label>
                     <div
                       role="group"
-                      aria-label={t('projects.field.artStyle')}
+                      aria-label="画面媒介"
                       className="inline-flex gap-1 rounded-lg border border-white/[0.08] bg-[#0b0b0d] p-0.5"
                     >
                       <button
@@ -402,13 +430,20 @@ export default function ProjectSettingsDialog({
                     </div>
                   </div>
 
+                  <p className="text-[11px] leading-relaxed text-zinc-400">
+                    各类资产共用核心画风。建议写明线条、上色与写实程度，构图和布光按图设置。修改只影响新建议稿。
+                  </p>
                   {artStyleMode === 'preset' ? (
                     presetsQuery.isLoading ? (
                       <div className="py-6 text-center text-xs text-zinc-500">{t('common.loading')}</div>
                     ) : (
                       <div className="space-y-2.5">
+                        {presetsQuery.isError && <p role="alert" className="text-xs text-red-300">画面媒介加载失败，请稍后重试。</p>}
+                        {!presetsQuery.isError && !artStylePresets.length && (
+                          <p className="py-3 text-xs text-zinc-400">暂无启用的画面媒介，仍可选择自定义。</p>
+                        )}
                         <div className="grid max-h-[210px] grid-cols-3 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-4">
-                          {artStylePresets.map((preset: any) => {
+                          {artStylePresets.map((preset: ArtStylePreset) => {
                             const active = form.artStyle === preset.key
                             return (
                               <button
@@ -424,7 +459,7 @@ export default function ProjectSettingsDialog({
                               >
                                 <span className="relative grid aspect-[16/10] w-full place-items-center overflow-hidden bg-[#19191d]">
                                   <MediaImage
-                                    src={preset.referenceImagePath}
+                                    src={preset.previewUrl || preset.referenceImagePath}
                                     fallback={
                                       <div className="flex h-full w-full items-center justify-center text-zinc-600">
                                         <ImageOff size={15} />
@@ -433,8 +468,8 @@ export default function ProjectSettingsDialog({
                                     className="absolute inset-0 h-full w-full object-cover"
                                   />
                                 </span>
-                                <strong className="truncate px-2 py-1 text-[11px] font-medium text-zinc-200">
-                                  {preset.name}
+                                <strong title={preset.name} className="max-w-full truncate px-2 py-1 text-[11px] font-medium text-zinc-200">
+                                  {preset.name}{!preset.enabled && ' · 已停用'}
                                 </strong>
                               </button>
                             )
@@ -445,34 +480,35 @@ export default function ProjectSettingsDialog({
                           <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[#101014] p-2.5 text-[11px]">
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <span className="font-medium text-zinc-200">
-                                全局统一画风 · {selectedPreset.name}
+                                项目核心画风 · {selectedPreset.name}
                               </span>
                               <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                                全项目生图 / 场景 / 视频自动锁定
+                                统一用于各类资产
                               </span>
                             </div>
-                            <p className="leading-relaxed text-zinc-300">
-                              {selectedPreset.imagePromptZh || selectedPreset.description}
-                            </p>
-                            {selectedPreset.negativePromptZh && (
-                              <p className="leading-relaxed text-zinc-500">
-                                <span className="text-zinc-400">自动排斥漂移：</span>
-                                {selectedPreset.negativePromptZh}
-                              </p>
-                            )}
+                            {!selectedPreset.enabled && <p className="text-amber-300">此媒介已停用，当前项目仍可继续使用。</p>}
+                            {selectedPreset.description && <p className="leading-relaxed text-zinc-400">{selectedPreset.description}</p>}
                             <div className="space-y-1 pt-0.5">
                               <Label className="text-[10px] text-zinc-400">
-                                微调本项目专属画风词（可选，留空自动使用上方双语默认专属词）
+                                核心画风（留空沿用预设）
                               </Label>
                               <Textarea
                                 maxLength={PROJECT_LIMITS.artStyleImagePrompt}
                                 rows={2}
                                 value={form.artStyleImagePrompt}
-                                placeholder={selectedPreset.imagePromptZh || selectedPreset.imagePrompt}
+                                placeholder={selectedPreset.imagePromptZh}
                                 onChange={(event) => updateForm('artStyleImagePrompt', event.target.value)}
-                                className="min-h-[52px] text-[11.5px]"
+                                className="min-h-20 resize-y text-xs leading-relaxed"
                               />
                             </div>
+                            <details className="space-y-1.5 leading-relaxed text-zinc-400">
+                              <summary className="cursor-pointer text-zinc-300">查看预设与画风排除项</summary>
+                              <p className="whitespace-pre-wrap break-words">{selectedPreset.imagePromptZh}</p>
+                              {selectedPreset.sheetStylePromptZh && !form.artStyleImagePrompt.trim() && (
+                                <p>白底起草补充 · {selectedPreset.sheetStylePromptZh}</p>
+                              )}
+                              {selectedPreset.negativePromptZh && <p>避免 · {selectedPreset.negativePromptZh}</p>}
+                            </details>
                           </div>
                         )}
                       </div>
@@ -502,6 +538,7 @@ export default function ProjectSettingsDialog({
                             maxLength={PROJECT_LIMITS.artStyleImagePrompt}
                             rows={2}
                             value={form.artStyleImagePrompt}
+                            placeholder="例如，细线勾勒，透明水彩薄涂，柔和明暗，简化细碎纹理。"
                             onChange={(event) => updateForm('artStyleImagePrompt', event.target.value)}
                             className="min-h-[60px] text-xs"
                           />

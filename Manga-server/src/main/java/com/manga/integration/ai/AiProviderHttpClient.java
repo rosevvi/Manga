@@ -60,23 +60,6 @@ public class AiProviderHttpClient {
      */
     public ResponseEntity<String> probe(AiProviderType providerType, String baseUrl, String apiKey,
             AiProviderProxySettings proxySettings) {
-        if (providerType == AiProviderType.VECTRON_MINIMAX) {
-            // 只探测任务列表，既不创建任务，也不把历史任务内容带回配置页。
-            return externalHttpClientFactory.createBoundedWebClient(MiniMaxEndpoint.rootBaseUrl(baseUrl),
-                            proxySettings == null ? null : proxySettings.toExternalProxySettings(),
-                            CATALOG_PROBE_TIMEOUT, CATALOG_PROBE_RESPONSE_BYTES)
-                    .get().uri("/v2/query/video_generation")
-                    .headers(headers -> headers.setBearerAuth(apiKey))
-                    .exchangeToMono(response -> {
-                        // 防止网关返回登录页或前端 HTML 时误报连通。
-                        if (response.statusCode().is2xxSuccessful() && response.headers().contentType()
-                                .filter(MediaType.APPLICATION_JSON::isCompatibleWith).isEmpty()) {
-                            return response.releaseBody().then(Mono.error(new IllegalStateException("Expected JSON")));
-                        }
-                        return response.releaseBody().thenReturn(ResponseEntity.status(response.statusCode()).body(""));
-                    })
-                    .block(CATALOG_PROBE_TIMEOUT);
-        }
         if (providerType == AiProviderType.AGNES
                 || providerType == AiProviderType.MINIMAX
                 || providerType == AiProviderType.APIMART) {
@@ -123,7 +106,7 @@ public class AiProviderHttpClient {
         return listModels(provider, null, serviceUri, apiKey, proxySettings);
     }
 
-    /** 按可选模型能力过滤读取上游目录（APIMart 支持按 chat/image/video 分类筛选，空结果自动回退全量）。 */
+    /** 按可选模型能力过滤读取上游目录（APIMart 支持按 chat/image 分类筛选，空结果自动回退全量）。 */
     public List<AiProviderModelOptionResponse> listModels(AiProviderType provider, AiModelType modelType,
             URI serviceUri, String apiKey, AiProviderProxySettings proxySettings) {
         if (provider == AiProviderType.MINIMAX || provider == AiProviderType.APIMART) {
@@ -136,7 +119,7 @@ public class AiProviderHttpClient {
             case DASHSCOPE -> ExternalHttpEndpointConstants.DASHSCOPE_MODELS_PATH;
             case VOLCENGINE -> ExternalHttpEndpointConstants.VOLCENGINE_MODELS_PATH;
             case OLLAMA -> ExternalHttpEndpointConstants.OLLAMA_TAGS_PATH;
-            case VECTRON_MINIMAX, KLING, JIMENG, COMFYUI ->
+            case COMFYUI ->
                     throw new BusinessException(AiProviderConfigResponseCode.MODEL_LIST_UNSUPPORTED);
         };
         if (provider.apiKeyRequired() && (apiKey == null || apiKey.isBlank())) {
@@ -219,7 +202,6 @@ public class AiProviderHttpClient {
         return switch (modelType) {
             case TEXT -> "chat";
             case IMAGE -> "image";
-            case VIDEO -> "video";
         };
     }
 

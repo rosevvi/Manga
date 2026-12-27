@@ -3,12 +3,7 @@ package com.manga.agent.execution;
 import java.util.Set;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.manga.agent.collaboration.CreativeDelegationService;
-import com.manga.agent.collaboration.CreativeGraphService;
-import com.manga.agent.collaboration.CreativeStepResultService;
-import com.manga.agent.collaboration.CreativeRunBudgetService;
-import com.manga.agent.collaboration.CreativeReviewGate;
-import com.manga.agent.collaboration.CollaborationMessages;
+import com.manga.repository.CreativeStepRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
@@ -28,16 +23,13 @@ import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.domain.CreativeToolStatus;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.harness.MangaAgentInvoker;
-import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.prompt.AssetConceptPersistenceService;
 import com.manga.agent.prompt.PromptAutoApplyOutcome;
 import com.manga.agent.prompt.PromptDraftContext;
-import com.manga.agent.prompt.PromptDraftMode;
 import com.manga.agent.prompt.PromptDraftOutput;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftRuntime;
 import com.manga.agent.prompt.PromptDraftSnapshot;
-import com.manga.agent.prompt.PromptTranslationPersistenceService;
 import com.manga.service.WorldVisualBibleService;
 import com.manga.common.constant.AsyncConstants;
 import com.manga.agent.event.CreativeTextChannel;
@@ -78,20 +70,14 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
     private final Scheduler journalScheduler;
     private final Scheduler streamTimer;
     private final ChangeSetApprovalService approvals;
-    private final CreativeDelegationService delegation;
-    private final CreativeGraphService graph;
-    private final CreativeStepResultService results;
-    private final CreativeRunBudgetService budgets;
-    private final CreativeReviewGate reviewGate;
+    private final CreativeStepRepository steps;
     private final ChapterAssetBlueprintPreparation assetPreparation;
-    /** 提示词翻译完成后的业务表中文译文回填服务。 */
-    private final PromptTranslationPersistenceService translationPersistence;
     /** 章节自动资产概念深化完成后的业务表自动回写服务。 */
     private final AssetConceptPersistenceService assetConceptPersistence;
     /** 项目世界美术圣经自动生成完成后的业务表回写服务。 */
     private final WorldVisualBibleService worldVisualBibleService;
 
-    /** 注入 Agent 步骤执行、审批、提示词译文回填、自动资产概念落库与世界美术圣经落库依赖。 */
+    /** 注入 Agent 步骤执行、审批、自动资产概念落库与世界美术圣经落库依赖。 */
     @Autowired
     public AgentCreativeStepExecutor(
             AgentBlueprintCodec blueprintCodec,
@@ -106,9 +92,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             ObjectMapper objectMapper,
             ChangeSetCodec changeSetCodec,
             ChangeSetApprovalService approvals,
-            CreativeDelegationService delegation, CreativeGraphService graph, CreativeStepResultService results,
-            CreativeRunBudgetService budgets, CreativeReviewGate reviewGate, ChapterAssetBlueprintPreparation assetPreparation,
-            PromptTranslationPersistenceService translationPersistence,
+            CreativeStepRepository steps, ChapterAssetBlueprintPreparation assetPreparation,
             AssetConceptPersistenceService assetConceptPersistence,
             WorldVisualBibleService worldVisualBibleService) {
         this.blueprintCodec = blueprintCodec;
@@ -123,64 +107,12 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
         this.objectMapper = objectMapper;
         this.changeSetCodec = changeSetCodec;
         this.approvals = approvals;
-        this.delegation = delegation;
-        this.graph = graph;
-        this.results = results;
-        this.budgets = budgets;
-        this.reviewGate = reviewGate;
+        this.steps = steps;
         this.assetPreparation = assetPreparation;
-        this.translationPersistence = translationPersistence;
         this.assetConceptPersistence = assetConceptPersistence;
         this.worldVisualBibleService = worldVisualBibleService;
     }
 
-    /** 兼容未注入世界美术圣经落库服务的既有单元测试构造。 */
-    public AgentCreativeStepExecutor(
-            AgentBlueprintCodec blueprintCodec,
-            MangaAgentInvoker agentInvoker,
-            CreativeStepLifecycleService lifecycleService,
-            CreativeExecutionProperties executionProperties,
-            CreativeJournalProperties journalProperties,
-            CreativeProgressMetrics metrics,
-            TaskScheduler taskScheduler,
-            Scheduler journalScheduler,
-            Scheduler streamTimer,
-            ObjectMapper objectMapper,
-            ChangeSetCodec changeSetCodec,
-            ChangeSetApprovalService approvals,
-            CreativeDelegationService delegation, CreativeGraphService graph, CreativeStepResultService results,
-            CreativeRunBudgetService budgets, CreativeReviewGate reviewGate, ChapterAssetBlueprintPreparation assetPreparation,
-            PromptTranslationPersistenceService translationPersistence,
-            AssetConceptPersistenceService assetConceptPersistence) {
-        this(blueprintCodec, agentInvoker, lifecycleService, executionProperties, journalProperties, metrics,
-                taskScheduler, journalScheduler, streamTimer, objectMapper, changeSetCodec, approvals,
-                delegation, graph, results, budgets, reviewGate, assetPreparation, translationPersistence,
-                assetConceptPersistence, null);
-    }
-
-    /** 兼容未注入自动资产概念与世界圣经落库服务的既有单元测试构造。 */
-    public AgentCreativeStepExecutor(
-            AgentBlueprintCodec blueprintCodec,
-            MangaAgentInvoker agentInvoker,
-            CreativeStepLifecycleService lifecycleService,
-            CreativeExecutionProperties executionProperties,
-            CreativeJournalProperties journalProperties,
-            CreativeProgressMetrics metrics,
-            TaskScheduler taskScheduler,
-            Scheduler journalScheduler,
-            Scheduler streamTimer,
-            ObjectMapper objectMapper,
-            ChangeSetCodec changeSetCodec,
-            ChangeSetApprovalService approvals,
-            CreativeDelegationService delegation, CreativeGraphService graph, CreativeStepResultService results,
-            CreativeRunBudgetService budgets, CreativeReviewGate reviewGate, ChapterAssetBlueprintPreparation assetPreparation,
-            PromptTranslationPersistenceService translationPersistence) {
-        this(blueprintCodec, agentInvoker, lifecycleService, executionProperties, journalProperties, metrics,
-                taskScheduler, journalScheduler, streamTimer, objectMapper, changeSetCodec, approvals,
-                delegation, graph, results, budgets, reviewGate, assetPreparation, translationPersistence, null, null);
-    }
-
-    /** 返回持久化 Agent 调用步骤类型。 */
     @Override
     public CreativeStepType stepType() {
         return CreativeStepType.AGENT_INVOCATION;
@@ -195,7 +127,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
         }
     }
 
-    /** 心跳覆盖预检、预算、Kernel 获取、模型流和终态提交。 */
+    /** 心跳覆盖预检、Kernel 获取、模型流和终态提交。 */
     private void executeOwned(ClaimedCreativeStep step, CreativeStepLeaseHeartbeat heartbeat) {
         CreativeStepInput input = readInput(step.inputJson());
         if (input.operationType().isFieldDraft()) {
@@ -207,61 +139,47 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
                 ? assetPreparation.freeze(step) : restoreBlueprint(step);
         // 上次执行可能在草稿落库后进程退出；此时直接开放审批，不再次调用模型。
         if (approvals.hasDraft(step.stepId()) && approvals.suspendIfProposed(step)) return;
-        if (delegation.hasDraft(step.runId(), step.stepId()) && graph.suspendIfDelegated(step)) return;
-        String submitted = results.submitted(step.stepId());
+        String submitted = extracting ? submitted(step.stepId()) : null;
         if (Objects.nonNull(submitted)) { lifecycleService.complete(step, submitted); return; }
-        boolean worker = results.isWorker(step);
-        budgets.reserve(step, blueprint);
         AgentRuntimeContext context = runtimeContext(step);
         StringBuilder content = new StringBuilder();
-        {
-            String instruction = input.instruction();
-            if (Objects.nonNull(input.target())) instruction += ChangeSetConstants.TARGET_TEMPLATE
-                    .formatted(input.target().resourceType(), input.target().resourceId());
-            agentInvoker.invokeUntil(blueprint, context, graph.instruction(step, approvals.instruction(step, instruction)),
-                            event -> event instanceof ToolResultEndEvent tool && checkpointSubmitted(step, tool.getToolCallName()))
-                    .takeUntilOther(heartbeat.lossSignal())
-                    .transform(events -> CreativeAgentEventBuffer.coalesce(events, streamTimer, journalProperties))
-                    // delayError 保证失败前已接收的文本和工具按序落库。
-                    .publishOn(journalScheduler, true, journalProperties.eventQueueCapacity())
-                    .doOnNext(entry -> {
-                        metrics.queued(System.nanoTime() - entry.queuedAtNanos());
-                        if (Objects.nonNull(entry.delta())) {
-                            if (!lifecycleService.appendText(step, entry.delta(), entry.replyId(), entry.blockId(), entry.channel())) {
-                                throw new AgentRuntimeException(CreativeErrorCode.OWNER_LEASE_LOST,
-                                        CreativeRuntimeMessages.AGENT_STEP_OWNER_LEASE_LOST);
-                            }
-                            if (entry.channel() == CreativeTextChannel.CONTENT) { content.append(entry.delta()); }
+        String instruction = input.instruction();
+        if (Objects.nonNull(input.target())) instruction += ChangeSetConstants.TARGET_TEMPLATE
+                .formatted(input.target().resourceType(), input.target().resourceId());
+        agentInvoker.invokeUntil(blueprint, context, approvals.instruction(step, instruction),
+                        event -> event instanceof ToolResultEndEvent tool && checkpointSubmitted(step, tool.getToolCallName()))
+                .takeUntilOther(heartbeat.lossSignal())
+                .transform(events -> CreativeAgentEventBuffer.coalesce(events, streamTimer, journalProperties))
+                // delayError 保证失败前已接收的文本和工具按序落库。
+                .publishOn(journalScheduler, true, journalProperties.eventQueueCapacity())
+                .doOnNext(entry -> {
+                    metrics.queued(System.nanoTime() - entry.queuedAtNanos());
+                    if (Objects.nonNull(entry.delta())) {
+                        if (!lifecycleService.appendText(step, entry.delta(), entry.replyId(), entry.blockId(), entry.channel())) {
+                            throw new AgentRuntimeException(CreativeErrorCode.OWNER_LEASE_LOST,
+                                    CreativeRuntimeMessages.AGENT_STEP_OWNER_LEASE_LOST);
                         }
-                        else commitEvent(step, entry.event(), content);
-                    })
-                    .blockLast();
-        }
+                        if (entry.channel() == CreativeTextChannel.CONTENT) { content.append(entry.delta()); }
+                    }
+                    else commitEvent(step, entry.event(), content);
+                })
+                .blockLast();
         if (approvals.suspendIfProposed(step)) return;
-        if (graph.suspendIfDelegated(step)) return;
         if (!lifecycleService.canContinue(step)) {
             lifecycleService.acknowledgeCancellation(step);
             return;
         }
         if (extracting) {
-            String receipt = results.submitted(step.stepId());
+            String receipt = submitted(step.stepId());
             if (receipt == null) throw new AgentRuntimeException(CreativeErrorCode.STEP_RESULT_REQUIRED,
                     ProjectAssetError.EXTRACTION_NOT_SUBMITTED.message());
             lifecycleService.complete(step, receipt);
             return;
         }
-        if (worker) {
-            String result = results.submitted(step.stepId());
-            if (Objects.isNull(result)) throw new AgentRuntimeException(CreativeErrorCode.STEP_RESULT_REQUIRED, CollaborationMessages.RESULT_REQUIRED);
-            lifecycleService.complete(step, result);
-            return;
-        }
-        reviewGate.requirePassedStep(step.stepId());
-        approvals.requireGenerationResult(step, input.operationType());
         lifecycleService.complete(step, write(new AgentStepResult(content.toString())));
     }
 
-    /** 字段草稿与导演演出设计无需历史对话、委派或审批，只有经校验的字段值进入最终结果。 */
+    /** 字段草稿无需历史对话或审批，只有经校验的字段值进入最终结果。 */
     private void executePromptDraft(ClaimedCreativeStep step, CreativeStepLeaseHeartbeat heartbeat, String snapshot) {
         AgentBlueprint blueprint = restoreBlueprint(step);
         if (!blueprint.profileKey().isSingleTurnDraft()) {
@@ -269,7 +187,6 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
                     CreativeRuntimeMessages.AGENT_BLUEPRINT_CONTRACT_MISMATCH);
         }
         String instruction = PromptDraftRuntime.instruction(snapshot, changeSetCodec);
-        budgets.reserve(step, blueprint);
         StringBuilder content = new StringBuilder();
         agentInvoker.invoke(blueprint, runtimeContext(step), instruction)
                 .takeUntilOther(heartbeat.lossSignal())
@@ -288,10 +205,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
                     () -> persistAutoApplyAndSerialize(step, snapshot, autoApplyField, output));
             return;
         }
-        boolean completed = lifecycleService.complete(step, write(new AgentStepResult(output.value(), output.valueZh())));
-        if (completed) {
-            translationPersistence.backfillIfApplicable(step.projectId(), snapshot, output.value());
-        }
+        lifecycleService.complete(step, write(new AgentStepResult(output.value())));
     }
 
     /** 识别当前单轮草稿任务是否需要在围栏事务内同步自动落库，返回目标字段类型或空。 */
@@ -301,9 +215,6 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
         }
         try {
             PromptDraftSnapshot parsed = changeSetCodec.read(snapshotJson, PromptDraftSnapshot.class);
-            if (PromptDraftMode.resolve(parsed.mode()) != PromptDraftMode.GENERATE) {
-                return null;
-            }
             PromptDraftContext context = parsed.context();
             if (context == null || !Boolean.TRUE.equals(context.autoApply())) {
                 return null;
@@ -326,15 +237,11 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             PromptDraftOutput output) {
         PromptAutoApplyOutcome outcome;
         if (field == PromptDraftRequest.Field.WORLD_VISUAL_BIBLE) {
-            outcome = worldVisualBibleService == null
-                    ? PromptAutoApplyOutcome.notPersisted("世界美术圣经持久化服务不可用，未自动保存。")
-                    : worldVisualBibleService.applyDraftWithOutcome(step.projectId(), step.userId(), snapshot, output.value());
+            outcome = worldVisualBibleService.applyDraftWithOutcome(step.projectId(), step.userId(), snapshot, output.value());
         } else {
-            outcome = assetConceptPersistence == null
-                    ? PromptAutoApplyOutcome.notPersisted("资产概念持久化服务不可用，未自动保存。")
-                    : assetConceptPersistence.applyWithOutcome(step.projectId(), step.userId(), snapshot, output.value());
+            outcome = assetConceptPersistence.applyWithOutcome(step.projectId(), step.userId(), snapshot, output.value());
         }
-        return write(new AgentStepResult(output.value(), output.valueZh(), outcome.persisted(), outcome.message()));
+        return write(new AgentStepResult(output.value(), outcome.persisted(), outcome.message()));
     }
 
     /** 单轮草稿实时流式写入思考过程（REASONING），原始 JSON 正文仅在内存中收集并经校验后进入最终结果。 */
@@ -363,15 +270,10 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
 
     /** 只有会提交检查点的工具才查数据库，读取工具结束不再触发三次额外查询。 */
     private boolean checkpointSubmitted(ClaimedCreativeStep step, String toolName) {
-        if (CapabilityName.SUBMIT_CREATIVE_STEP_RESULT.code().equals(toolName)
-                || CapabilityName.REGISTER_CHAPTER_ASSETS.code().equals(toolName)) {
-            return Objects.nonNull(results.submitted(step.stepId()));
+        if (CapabilityName.REGISTER_CHAPTER_ASSETS.code().equals(toolName)) {
+            return Objects.nonNull(submitted(step.stepId()));
         }
-        if (CapabilityName.DELEGATE_CREATIVE_PLAN.code().equals(toolName)) {
-            return delegation.hasDraft(step.runId(), step.stepId());
-        }
-        return Set.of(CapabilityName.PROPOSE_SCRIPT_CHANGE.code(), CapabilityName.PROPOSE_STORYBOARD_CHANGE.code(),
-                CapabilityName.PROPOSE_IMAGE_GENERATION.code(), CapabilityName.PROPOSE_VIDEO_GENERATION.code(),
+        return Set.of(CapabilityName.PROPOSE_SCRIPT_CHANGE.code(),
                 CapabilityName.PROPOSE_ASSET_EDIT.code(), CapabilityName.PROPOSE_PROJECT_EDIT.code(),
                 CapabilityName.START_PROJECT_TASK.code()).contains(toolName) && approvals.hasDraft(step.stepId());
     }
@@ -483,5 +385,9 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             throw new IllegalStateException(
                     CreativeRuntimeMessages.AGENT_STEP_OUTPUT_SERIALIZATION_FAILED, exception);
         }
+    }
+
+    private String submitted(String stepId) {
+        return steps.findByStepId(stepId).map(step -> step.getResultJson()).orElse(null);
     }
 }

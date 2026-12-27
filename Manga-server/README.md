@@ -82,7 +82,7 @@ docker run --rm `
 
 ## 数据库初始化
 
-数据库结构由 Flyway 管理，迁移位于 `src/main/resources/db/migration/`。空数据库会依次执行 `V1__baseline_schema.sql` 和后续增量迁移；已有 Manga 数据库会在首次启动时基线到版本 `1`，随后只执行新迁移。不要直接修改已发布迁移文件。
+数据库结构由 Flyway 管理，迁移位于 `src/main/resources/db/migration/`。空库从 B44__script_workspace.sql 建表。已迁移到 V43 的开发库执行 V44，清理旧制作流程和 Agent 定义，首次启动时发布四个内置 Agent。不要直接修改已发布迁移文件。
 
 所有表和字段均带中文注释。新增或修改结构时创建新的 Flyway 版本化 SQL，并在目标数据库执行前先完成备份和 `flyway validate`。
 
@@ -160,16 +160,6 @@ Redis 建连超时、命令超时、Manga 业务 Key 前缀、扫码会话过期
 
 Manga 访问令牌继续使用无状态 JWT。当前没有退出登录、强制下线或令牌撤销需求，因此不把每个 JWT 重复保存到 Redis，避免所有鉴权请求额外访问一次 Redis；增加撤销需求时再接入 `jti` 黑名单或会话注册表。
 
-## Agnes 镜头视频
-
-在「AI 配置」新建 Agnes AI 视频模型，选择 `agnes-video-2.5-flash` 或 `agnes-video-2.5`，填写该用户的 API Key。默认网关为 `https://apihub.agnes-ai.com`，可在视频类别单独设为默认。
-
-进入项目分镜，选择「视频」、镜头和模型，填写画面提示词，预览并批准费用。首版支持文生视频、720P、4–12 秒。按两款模型的公开标价估算为 `0.025 USD/秒`，实际以供应商账单为准。生成完成后在任务卡播放 MP4。
-
-本地后端启动时由 Flyway 应用 V13。转存沿用媒体大小上限 `manga.creative.generation.max-media-bytes`。提交结果不明时，平台保留待核对状态，避免自动重复提交付费请求。
-
-协议来源为 [Agnes Video 2.5](https://wiki.agnes-ai.com/en/docs/agnes-video-25.md) 和 [Agnes Video 2.5 Flash](https://wiki.agnes-ai.com/en/docs/agnes-video-25-flash.md)。
-
 ## 媒体存储
 
 本地开发默认把上传图片和生成的图片、视频保存到启动目录下的 `uploads`，并通过 `/uploads` 路径访问。可在 `.env` 中用 `MANGA_UPLOAD_DIR` 指定完整路径，让不同启动方式使用同一个目录。
@@ -216,18 +206,17 @@ MANGA_AI_SECRET_ENCRYPTION_KEY=请替换为独立的高强度随机值
 
 ## 项目创作工作流
 
-项目创建后会进入项目详情工作区，当前推荐流程为“剧本 → 分镜 → 角色与场景 → 图片与视频 → 合成与导出”。项目详情、剧本和分镜可以通过阶段导航自由往返，阶段只表示当前推荐工作位置，不会锁定其他节点。
+导入章节后自动识别角色、场景与道具。用户可在剧本页手动执行 AI 渲染，查看原文、概览与模型渲染结果。渲染完成后直接使用新结果，原文独立保留。
 
-首期剧本接口如下：
+| 接口（均以 /api/v1/projects/{projectId} 开头） | 功能 |
+| --- | --- |
+| GET /studio/screenplays/{chapterId} | 查看已渲染的场次与对白 |
+| POST /studio/screenplays/{chapterId}/render | 使用默认文本模型渲染当前章节 |
+| GET、PUT /studio/drafts/adaptation | 读取和保存改编偏好 |
+| GET /studio/style | 查看项目画面媒介、题材和美术基调 |
+| GET /studio/visuals/{visualId}/candidates | 查看资产图片版本 |
 
-- `GET /api/v1/projects/{projectId}/workspace` / 项目详情、阶段和剧本/分镜统计
-- `PUT /api/v1/projects/{projectId}/workflow-stage` / 手动切换推荐阶段
-- `GET /api/v1/projects/{projectId}/script` / 查询剧本结构
-- `PUT /api/v1/projects/{projectId}/script` / 保存原文、分集、场景和对白
-- `POST /api/v1/projects/{projectId}/script/import` / 通过文件上传导入 TXT 或 Markdown 文本
-- `POST /api/v1/projects/{projectId}/script/generate` / 使用默认 OpenAI 兼容模型进行 SSE 流式生成
-
-剧本生成提示词位于 `src/main/resources/prompts/script/`，以版本化 JSON 文件维护。角色/场景素材、图片/视频生成和成片导出阶段暂显示为规划中状态。
+资产图片在用户选择模型、尺寸和参考图后生成。当前支持项目管理助手、章节资产识别师、美术概念设计师和提示词设计师。分镜仅保留导航入口。
 
 ## 日志与 traceId
 

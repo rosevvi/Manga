@@ -42,8 +42,8 @@ public final class CreativeAgentTestSupport {
     public static CreativeRun run(long userId) {
         return CreativeRun.builder().runId(UUID.randomUUID().toString()).requestId(UUID.randomUUID().toString())
                 .requestFingerprint("0".repeat(64)).userId(userId).triggerSource(CreativeRunTriggerSource.MANUAL)
-                .operationType(CreativeOperationType.PARSE_SCRIPT).workflowType(CreativeWorkflowType.SCRIPT_PARSE)
-                .targetType(CreativeResourceType.SCRIPT).targetId(1L).engineVersion("test-v3").workflowVersion("v1")
+                .operationType(CreativeOperationType.EXTRACT_CHAPTER_ASSETS).workflowType(CreativeWorkflowType.CHAPTER_ASSETS)
+                .targetType(CreativeResourceType.CHAPTER).targetId(1L).engineVersion("test-v3").workflowVersion("v1")
                 .permissionPolicy(AgentPermissionPolicy.READ_ONLY).status(CreativeRunStatus.QUEUED)
                 .ownerEpoch(0L).deadlineAt(LocalDateTime.now().plusMinutes(30)).nextSequence(1L)
                 .projectedThroughSequence(0L).stateGeneration(1L).createdBy("test:memory").updatedBy("test:memory").build();

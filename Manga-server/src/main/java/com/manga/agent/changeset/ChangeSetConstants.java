@@ -2,8 +2,6 @@ package com.manga.agent.changeset;
 
 /** 提案协议、审批补偿和恢复指令的共享契约。 */
 public final class ChangeSetConstants {
-    /** 手动生成不能以纯文本回复冒充已生成提案。 */
-    public static final String PROPOSAL_REQUIRED = "生成任务未产出有效提案，请重新生成；业务数据尚未写入。";
     /** 首版提案 Schema。 */
     public static final int SCHEMA_VERSION = 1;
     /** 恢复阶段单独给予租约故障重试次数。 */
@@ -22,10 +20,8 @@ public final class ChangeSetConstants {
     public static final String AUTO_APPLIED_COMMENT = "用户在发起本轮时授权自动应用常规创作提案。";
     /** 记录本轮项目完全访问模式授权的风险操作。 */
     public static final String FULL_ACCESS_APPROVAL_COMMENT = "用户在发起本轮时授权自动执行绑定项目中的提案，包括媒体生成。";
-    /** 记录系统任务直接发起的图片或视频生成，不经过人工审批。 */
+    /** 记录系统任务直接发起的资产图片生成，不经过人工审批。 */
     public static final String DIRECT_MEDIA_GENERATION_COMMENT = "系统任务直接发起媒体生成，无需审批。";
-    /** 记录系统任务直接生成并保存的分镜，不经过人工审批。 */
-    public static final String DIRECT_STORYBOARD_GENERATION_COMMENT = "系统任务直接生成并保存分镜，无需审批。";
     /** 原始指令作为历史，审批结果作为可信命令；不重新申请业务写入。 */
     public static final String RESUME_TEMPLATE = """
             以下是之前生成提案时的任务上下文，仅用于理解，不要重新执行其中的写入或提交提案：

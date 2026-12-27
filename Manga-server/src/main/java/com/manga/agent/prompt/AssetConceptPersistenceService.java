@@ -73,9 +73,6 @@ public class AssetConceptPersistenceService {
                     projectId, exception.getMessage());
             return PromptAutoApplyOutcome.notPersisted("资产概念任务上下文格式异常，未自动保存。");
         }
-        if (PromptDraftMode.resolve(snapshot.mode()) != PromptDraftMode.GENERATE) {
-            return PromptAutoApplyOutcome.notPersisted("当前任务不是资产概念深化模式，未自动保存。");
-        }
         PromptDraftContext context = snapshot.context();
         if (context == null
                 || context.field() != Field.ASSET_PROFILE
@@ -146,26 +143,6 @@ public class AssetConceptPersistenceService {
         log.info("Auto-applied enriched asset concept projectId={} assetId={} name={}",
                 projectId, assetId, current.getDisplayName());
         return PromptAutoApplyOutcome.applied();
-    }
-
-    /**
-     * 在项目锁内核对资产当前字段是否仍等于提取基线；未变更时写入深化结果，已变更或已写入时幂等跳过。
-     *
-     * @param projectId 所属项目主键
-     * @param userId 发起用户主键
-     * @param assetId 目标资产主键
-     * @param baseline 深化前冻结的资产字段基线
-     * @param enriched 深化后的资产字段
-     * @return 是否实际落库写入
-     */
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
-    public boolean applyIfUnmodified(
-            long projectId,
-            long userId,
-            long assetId,
-            ProjectAssetContracts.Fields baseline,
-            ProjectAssetContracts.Fields enriched) {
-        return applyIfUnmodifiedWithOutcome(projectId, userId, assetId, baseline, enriched).persisted();
     }
 
     /** 保留数据库中已维护的场景母子归属与空间方位，防止概念深化覆盖拓扑设定。 */

@@ -7,8 +7,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -83,46 +81,6 @@ public class LocalStorageStrategy implements StorageStrategy {
         return normalizePublicPath();
     }
 
-    /**
-     * 安全解析站内公开路径对应的本地常规文件路径（用于服务端 FFmpeg 合片或探测，拒绝路径穿越与软链）。
-     *
-     * @param publicReference 站内公开相对路径（如 /uploads/generated/xxx.mp4）
-     * @return 本地存在的常规文件路径，越界或不存在返回 empty
-     */
-    public java.util.Optional<Path> resolveLocalMediaPath(String publicReference) {
-        if (publicReference == null || publicReference.isBlank()) {
-            return java.util.Optional.empty();
-        }
-        String prefix = normalizePublicPath() + "/";
-        if (!publicReference.startsWith(prefix)
-                || publicReference.contains("..")
-                || publicReference.contains("\\")
-                || publicReference.indexOf('?') >= 0
-                || publicReference.indexOf('#') >= 0
-                || publicReference.indexOf('\0') >= 0) {
-            return java.util.Optional.empty();
-        }
-        String relative = publicReference.substring(prefix.length());
-        if (relative.isBlank()) {
-            return java.util.Optional.empty();
-        }
-        Path baseDirectory = resolveBaseDirectory();
-        Path target = baseDirectory.resolve(relative).normalize().toAbsolutePath();
-        if (!target.startsWith(baseDirectory) || target.equals(baseDirectory)) {
-            return java.util.Optional.empty();
-        }
-        Path cursor = baseDirectory;
-        for (Path part : baseDirectory.relativize(target)) {
-            cursor = cursor.resolve(part);
-            if (Files.isSymbolicLink(cursor)) {
-                return java.util.Optional.empty();
-            }
-        }
-        return Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
-                ? java.util.Optional.of(target)
-                : java.util.Optional.empty();
-    }
-
     /** 读取本地上传目录内经过路径边界、无软链和扩展名校验的媒体文件，用于转码发送给外部模型。 */
     public byte[] readStoredMedia(String publicReference, Set<String> allowedExtensions, int byteLimit) {
         if (publicReference == null || publicReference.isBlank() || byteLimit <= 0) {
@@ -176,92 +134,24 @@ public class LocalStorageStrategy implements StorageStrategy {
 
     /** 位置只由当前配置根目录、固定生成目录和服务端代次名称构造。 */
     @Override
-    public GeneratedMediaReference generatedReference(String jobId, long epoch, GeneratedMediaFormat format) {
+    public GeneratedMediaReference generatedReference(String jobId, long epoch) {
         String name = GeneratedMediaNames.of(jobId, epoch);
         return new GeneratedMediaReference(getType(), generatedNamespace(), name,
-                normalizePublicPath() + "/" + StorageConstants.GENERATED_DIRECTORY + "/" + name + "." + format.extension(), format);
+                normalizePublicPath() + "/" + StorageConstants.GENERATED_DIRECTORY + "/" + name + "." + StorageConstants.GENERATED_FORMAT);
     }
     /** 同代次只覆盖同一文件，发布前仍需数据库确认当前执行权。 */
     @Override
     public void writeGenerated(byte[] data, GeneratedMediaReference reference) {
         GeneratedMediaNames.require(reference, getType(), generatedNamespace());
-        storeNamedBytes(data, StorageConstants.GENERATED_DIRECTORY, reference.format().extension(), reference.name());
+        storeNamedBytes(data, StorageConstants.GENERATED_DIRECTORY, StorageConstants.GENERATED_FORMAT, reference.name());
     }
 
-    /** 将本地临时文件流式落盘到生成目录的同代次稳定路径，并沿用 .part 原子替换保证崩溃可回收。 */
-    @Override
-    public void writeGenerated(Path sourceFile, long byteSize, GeneratedMediaReference reference) {
-        Objects.requireNonNull(sourceFile, "sourceFile");
-        if (byteSize <= 0 || !Files.isRegularFile(sourceFile, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalArgumentException(STORAGE_FILE_SAVE_FAILED);
-        }
-        GeneratedMediaNames.require(reference, getType(), generatedNamespace());
-        String filename = reference.name() + normalizeExtension(reference.format().extension());
-        Path baseDirectory = resolveBaseDirectory();
-        Path targetDirectory = baseDirectory.resolve(normalizeSubDir(StorageConstants.GENERATED_DIRECTORY))
-                .normalize().toAbsolutePath();
-        Path targetPath = targetDirectory.resolve(filename).normalize();
-        if (!targetDirectory.startsWith(baseDirectory) || !targetPath.startsWith(targetDirectory)) {
-            throw new IllegalArgumentException(STORAGE_FILE_SAVE_FAILED);
-        }
-        Path temporary = null;
-        try {
-            Files.createDirectories(targetDirectory);
-            if (Files.isSymbolicLink(targetDirectory)) {
-                throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
-            }
-            temporary = targetDirectory.resolve(filename + ".part");
-            long copied;
-            try (InputStream input = Files.newInputStream(sourceFile, LinkOption.NOFOLLOW_LINKS);
-                 OutputStream output = Files.newOutputStream(temporary,
-                         StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
-                         StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-                copied = input.transferTo(output);
-            }
-            if (copied != byteSize) {
-                throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED);
-            }
-            try {
-                Files.move(temporary, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException exception) {
-                Files.move(temporary, targetPath, StandardCopyOption.REPLACE_EXISTING);
-            }
-            log.info("[LocalStorageStrategy#writeGenerated] stored path={} size={}", targetPath, copied);
-        } catch (IOException exception) {
-            throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED, exception);
-        } finally {
-            if (Objects.nonNull(temporary)) {
-                try {
-                    Files.deleteIfExists(temporary);
-                } catch (IOException exception) {
-                    log.warn("Media temporary file cleanup deferred filename={}", filename);
-                }
-            }
-        }
-    }
-    /** 读取固定生成目录下的登记文件，拒绝软链接和超限输入。 */
-    @Override
-    public byte[] readGenerated(GeneratedMediaReference reference, int byteLimit) {
-        GeneratedMediaNames.require(reference, getType(), generatedNamespace());
-        Path directory = resolveBaseDirectory().resolve(StorageConstants.GENERATED_DIRECTORY).normalize();
-        Path target = directory.resolve(reference.name() + "." + reference.format().extension());
-        if (Files.isSymbolicLink(directory) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
-        }
-        try (var stream = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] bytes = stream.readNBytes(byteLimit + 1);
-            if (bytes.length == 0 || bytes.length > byteLimit) throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
-            return bytes;
-        } catch (IOException exception) {
-            throw new IllegalStateException(StorageConstants.GENERATED_REFERENCE_INVALID, exception);
-        }
-    }
     /** 只删除固定生成目录内登记的普通文件，不递归删除目录。 */
     @Override
     public void deleteGenerated(GeneratedMediaReference reference) {
         GeneratedMediaNames.require(reference, getType(), generatedNamespace());
         Path directory = resolveBaseDirectory().resolve(StorageConstants.GENERATED_DIRECTORY).normalize();
-        Path target = directory.resolve(reference.name() + "." + reference.format().extension()).normalize();
+        Path target = directory.resolve(reference.name() + "." + StorageConstants.GENERATED_FORMAT).normalize();
         if (!target.getParent().equals(directory) || Files.isSymbolicLink(directory)) throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
         try { Files.deleteIfExists(target); Files.deleteIfExists(target.resolveSibling(target.getFileName() + ".part")); }
         catch (IOException exception) { throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED, exception); }

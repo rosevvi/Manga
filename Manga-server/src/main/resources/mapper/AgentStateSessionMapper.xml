@@ -14,4 +14,8 @@
         WHERE expires_at &lt; #{before} ORDER BY expires_at, id LIMIT #{limit}
     </select>
     <delete id="deleteSession">DELETE FROM manga_agent_session WHERE state_session_id = #{sessionId}</delete>
+    <update id="retireSession">
+        UPDATE manga_agent_session SET status = 'RETIRED', updated_at = CURRENT_TIMESTAMP, updated_by = #{actor}
+        WHERE state_session_id = #{sessionId} AND status = 'ACTIVE'
+    </update>
 </mapper>

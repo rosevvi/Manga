@@ -3,8 +3,7 @@ package com.manga.agent.execution;
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCompileRequest;
 import com.manga.agent.blueprint.AgentBlueprintCompiler;
-import com.manga.agent.collaboration.CollaborationGuard;
-import com.manga.agent.collaboration.CreativeRunBudgetService;
+import com.manga.agent.execution.CreativeStepGuard;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.SystemActor;
 import com.manga.agent.harness.AgentRuntimeException;
@@ -25,7 +24,6 @@ public class ChapterAssetBlueprintPreparation {
     private final AgentBlueprintCompiler compiler;
     private final CreativeRunRepository runs;
     private final CreativeStepRepository steps;
-    private final CreativeRunBudgetService budgets;
     private final AgentStateSessionService sessions;
 
     /** 在所属 Run 锁内冻结一次，后续恢复沿用标准 Blueprint 校验。 */
@@ -33,14 +31,13 @@ public class ChapterAssetBlueprintPreparation {
     public AgentBlueprint freeze(ClaimedCreativeStep claim) {
         var run = runs.lockByRunId(claim.runId());
         var step = steps.findByStepId(claim.stepId()).orElseThrow();
-        CollaborationGuard.requireOwner(step, claim.ownerInstanceId(), claim.ownerEpoch(), null);
+        CreativeStepGuard.requireOwner(step, claim.ownerInstanceId(), claim.ownerEpoch(), null);
         try {
             var compiled = compiler.compile(new AgentBlueprintCompileRequest(claim.userId(),
-                    AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, claim.permissionPolicy(), null, Map.of(), null));
+                    AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, claim.permissionPolicy(), null, Map.of()));
             steps.freezeBlueprint(claim.stepId(), compiled.snapshotJson(), compiled.blueprint().fingerprint(),
                     claim.stateSessionId(), SystemActor.STEP_EXECUTION.code());
             sessions.register(run, claim.stateSessionId());
-            budgets.constrain(claim.runId(), compiled.blueprint());
             return compiled.blueprint();
         } catch (BusinessException failure) {
             throw new AgentRuntimeException(CreativeErrorCode.RUN_CONFIG_UNAVAILABLE, failure.getResponseCode().message(), failure);

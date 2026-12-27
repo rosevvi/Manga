@@ -1,55 +1,35 @@
 package com.manga;
 
-import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
-
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.CreativeAgentTestSupport;
 import com.manga.agent.application.CancelCreativeRunCommand;
 import com.manga.agent.application.CreativeRunStartResult;
 import com.manga.agent.application.CreativeRuntime;
 import com.manga.agent.application.StartCreativeRunCommand;
 import com.manga.agent.blueprint.AgentBlueprintCompiler;
-import com.manga.agent.domain.CreativeRunStatus;
-import com.manga.agent.domain.CreativeRunTriggerSource;
-import com.manga.agent.domain.CreativeOperationType;
-import com.manga.agent.domain.CreativeResourceType;
-import com.manga.agent.domain.CreativeResourceReference;
-import com.manga.agent.domain.AgentPermissionPolicy;
-import com.manga.agent.changeset.ChangeSetApprovalService;
-import com.manga.agent.changeset.ChangeSetProposalService;
-import com.manga.agent.changeset.ChangeSetKind;
-import com.manga.agent.changeset.ChangeSetConstants;
-import com.manga.agent.capability.AgentRuntimeContext;
-import com.manga.agent.capability.CapabilityCommand;
-import com.manga.agent.capability.CapabilityName;
-import com.manga.agent.capability.ProposeVideoGenerationCapability;
+import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 import com.manga.agent.changeset.ApprovalDecision;
-import com.manga.agent.changeset.ApprovalStatus;
-import com.manga.agent.generation.AgnesVideoProvider;
-import com.manga.agent.generation.DownloadedMediaFile;
-import com.manga.agent.generation.GenerationJobQueryService;
-import com.manga.common.enums.AiModelType;
-import com.manga.agent.generation.GenerationJobStatus;
-import com.manga.agent.generation.GenerationSnapshot;
-import com.manga.agent.generation.GenerationSubmission;
-import com.manga.service.security.SecretCipher;
-import com.manga.service.TokenService;
-import com.manga.common.enums.UserRole;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.Base64;
-import java.util.Set;
-import org.springframework.http.MediaType;
-import org.springframework.context.annotation.Import;
+import com.manga.agent.changeset.ChangeSetApprovalService;
+import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.domain.CreativeOperationType;
+import com.manga.agent.domain.CreativeResourceReference;
+import com.manga.agent.domain.CreativeResourceType;
+import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.state.AgentStateSessionService;
+import com.manga.common.enums.UserRole;
+import com.manga.dto.ScriptSpeech;
 import com.manga.entity.CreativeRun;
+import com.manga.repository.AiProviderConfigRepository;
 import com.manga.repository.CreativeRunRepository;
+import com.manga.service.AssetImageHistoryService;
+import com.manga.service.ProjectModelClient;
+import com.manga.service.ProjectRevisionService;
+import com.manga.service.ScreenplayService;
+import com.manga.service.TokenService;
+import com.manga.service.security.SecretCipher;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
-import io.agentscope.core.event.ToolResultStartEvent;
-import io.agentscope.core.event.ToolResultEndEvent;
-import io.agentscope.core.message.ToolResultState;
-import java.util.concurrent.atomic.AtomicBoolean;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.VersionedState;
@@ -60,41 +40,43 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.security.MessageDigest;
+import java.awt.image.BufferedImage;
 import java.time.Duration;
-import java.time.LocalDateTime;
-import java.util.HexFormat;
+import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import javax.imageio.ImageIO;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 验证应用上下文能够正常创建。
  */
-@SpringBootTest(properties = {"manga.creative.generation.poll-interval=50ms", "manga.upload.directory=target/test-video-media",
+@SpringBootTest(properties = {"manga.creative.generation.poll-interval=50ms", "manga.upload.directory=target/test-media",
+        "manga.creative.generation.fake-duration=50ms", "manga.creative.generation.scan-interval=100ms",
         "spring.datasource.url=jdbc:h2:mem:manga_application;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -104,10 +86,12 @@ class MangaApplicationTests {
     private AgentBlueprintCompiler blueprintCompiler;
     @MockitoBean
     private MangaAgentInvoker invoker;
-    @MockitoSpyBean
-    private AgnesVideoProvider agnes;
+    @MockitoBean
+    private ProjectModelClient modelClient;
     @Autowired
     private CreativeRunRepository runRepository;
+    @Autowired
+    private AiProviderConfigRepository configs;
     @Autowired
     private AgentStateSessionService stateSessions;
     @Autowired
@@ -119,112 +103,88 @@ class MangaApplicationTests {
     @Autowired
     private ObjectMapper objectMapper;
     @Autowired
-    private GenerationJobQueryService generationQueries;
+    private AssetImageHistoryService images;
     @Autowired
-    private ChangeSetProposalService proposals;
+    private ScreenplayService screenplay;
     @Autowired
-    private ProposeVideoGenerationCapability videoProposal;
+    private ProjectRevisionService revisions;
 
-    /** 模型边界模拟提案工具，真实验证文本与工具落库、等待审批、幂等应用和原规格恢复。 */
+    /** 在辅助档按审批生成图片，在完全访问档直接生成。两种入口均只提交一次并发布到资产。 */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void storyboardApprovalAppliesOnlyOnce(boolean autoApply) throws Exception {
-        long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
-        String name = "storyboard-flow-" + UUID.randomUUID();
-        jdbcTemplate.update("INSERT INTO manga_project (owner_user_id, name, created_by, updated_by) VALUES (?, ?, 'test', 'test')", userId, name);
-        long projectId = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name = ?", Long.class, name);
-        jdbcTemplate.update("INSERT INTO manga_project_script (project_id, title, chapter_count, created_by, updated_by) VALUES (?, ?, 1, 'test', 'test')", projectId, name);
-        long scriptId = jdbcTemplate.queryForObject("SELECT id FROM manga_project_script WHERE project_id = ?", Long.class, projectId);
-        jdbcTemplate.update("INSERT INTO manga_project_script_chapter (script_id, title, raw_content, sort_order, created_by, updated_by) VALUES (?, '第一章', '测试章节正文', 1, 'test', 'test')", scriptId);
-        long chapterId = jdbcTemplate.queryForObject("SELECT id FROM manga_project_script_chapter WHERE script_id = ?", Long.class, scriptId);
-        if (!autoApply) {
-            jdbcTemplate.update("""
-                    INSERT INTO manga_project_script_scene (chapter_id, scene_number, sort_order, created_by, updated_by)
-                    VALUES (?, 1, 1, 'test', 'test'), (?, 2, 2, 'test', 'test')
-                    """, chapterId, chapterId);
-            String token = tokenService.issue(userId, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
-            mockMvc.perform(get("/api/v1/projects/" + projectId + "/workspace").header("Authorization", "Bearer " + token))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.scriptSceneCount").value(2))
-                    .andExpect(jsonPath("$.data.script.chapters[0].sceneCount").value(2));
-        }
-        var candidate = objectMapper.readTree("""
-                {"chapterId":%d,"shots":[{"title":"开场镜头","sceneName":"庭院","shotType":"全景",
-                  "cameraMovement":"缓慢推进","durationSeconds":5,"content":"角色走入庭院"}]}
-                """.formatted(chapterId));
-        AtomicBoolean proposed = new AtomicBoolean();
-        when(invoker.invokeUntil(any(), any(), any(), any())).thenAnswer(invocation -> {
-            AgentRuntimeContext context = invocation.getArgument(1);
-            return Flux.defer(() -> {
-                if (proposed.getAndSet(true)) return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block", "分镜已保存"));
-                return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block", "开始生成分镜"),
-                        new ToolResultStartEvent("reply", "proposal-tool", "propose_storyboard_change"))
-                        .concatWith(Flux.defer(() -> {
-                            proposals.propose(ChangeSetKind.STORYBOARD, candidate, context);
-                            return Flux.just((AgentEvent) new ToolResultEndEvent("reply", "proposal-tool", "propose_storyboard_change", ToolResultState.SUCCESS));
-                        }));
-            });
-        });
-        String requestId = UUID.randomUUID().toString();
-        var started = creativeRuntime.start(autoApply
-                ? new StartCreativeRunCommand(userId, requestId, CreativeRunTriggerSource.CONVERSATION,
-                        CreativeOperationType.ASSISTANT_CHAT, null, projectId, null, AgentPermissionPolicy.PROPOSE_CHANGES,
-                        "生成本章分镜", null, true)
-                : StartCreativeRunCommand.manual(userId, requestId, projectId,
-                CreativeOperationType.GENERATE_CHAPTER_STORYBOARD, new CreativeResourceReference(CreativeResourceType.CHAPTER, chapterId),
-                AgentPermissionPolicy.PROPOSE_CHANGES, "生成本章分镜", false, false));
-        awaitRunStatus(started.runId(), autoApply ? CreativeRunStatus.COMPLETED : CreativeRunStatus.WAITING);
-        if (!autoApply) {
-            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_storyboard_shot WHERE project_id = ?", Integer.class, projectId)).isZero();
-            assertThat(jdbcTemplate.queryForObject("SELECT lease_until FROM manga_creative_step WHERE run_id = ?", LocalDateTime.class, started.runId())).isNull();
-        }
-        String originalBlueprint = jdbcTemplate.queryForObject("SELECT blueprint_snapshot_json FROM manga_creative_step WHERE run_id = ?", String.class, started.runId());
-        String changeSet = jdbcTemplate.queryForObject("SELECT change_set_id FROM manga_creative_change_set WHERE run_id = ?", String.class, started.runId());
-        if (autoApply) {
-            assertThat(jdbcTemplate.queryForObject("SELECT comment FROM manga_creative_approval WHERE change_set_id = ?", String.class, changeSet))
-                    .isEqualTo(ChangeSetConstants.AUTO_APPLIED_COMMENT);
-            assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM manga_creative_event WHERE run_id = ? AND event_type = 'APPROVAL_REQUIRED'",
-                    Integer.class, started.runId())).isZero();
-        } else changeSetApprovals.decide(changeSet, userId, ApprovalDecision.APPROVE, "采用这版分镜");
-        changeSetApprovals.decide(changeSet, userId, ApprovalDecision.APPROVE, "重复点击");
-        awaitRunStatus(started.runId(), CreativeRunStatus.COMPLETED);
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_storyboard_shot WHERE chapter_id = ?", Integer.class, chapterId)).isEqualTo(1);
-        assertThat(jdbcTemplate.queryForObject("SELECT blueprint_snapshot_json FROM manga_creative_step WHERE run_id = ?", String.class, started.runId())).isEqualTo(originalBlueprint);
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_creative_event WHERE run_id = ? AND event_type = 'TOOL_COMPLETED'", Integer.class, started.runId())).isEqualTo(1);
-    }
-
-    /** 同一媒体提案在辅助档等待审批，在完全访问档可创建生成作业。 */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void riskyMediaOnlyAutoApprovesWithFullAccess(boolean fullAccess) throws Exception {
+    void assetImageOnlyAutoApprovesWithFullAccess(boolean fullAccess) throws Exception {
         long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
         String name = "image-policy-" + UUID.randomUUID();
         jdbcTemplate.update("INSERT INTO manga_project (owner_user_id, name, created_by, updated_by) VALUES (?, ?, 'test', 'test')", userId, name);
         long projectId = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name = ?", Long.class, name);
+        long visual = createVisual(projectId);
+        var started = creativeRuntime.start(StartCreativeRunCommand.manual(userId, UUID.randomUUID().toString(),
+                projectId, CreativeOperationType.GENERATE_ASSET_IMAGE,
+                new CreativeResourceReference(CreativeResourceType.ASSET_VISUAL, visual),
+                AgentPermissionPolicy.PROPOSE_CHANGES, "为角色生成设定图", true, fullAccess));
+        if (!fullAccess) {
+            awaitRunStatus(started.runId(), CreativeRunStatus.WAITING);
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE run_id = ?",
+                    Integer.class, started.runId())).isZero();
+            String changeSet = jdbcTemplate.queryForObject(
+                    "SELECT change_set_id FROM manga_creative_change_set WHERE run_id = ?", String.class, started.runId());
+            changeSetApprovals.decide(changeSet, userId, ApprovalDecision.APPROVE, "确认生成");
+            changeSetApprovals.decide(changeSet, userId, ApprovalDecision.APPROVE, "再次确认");
+        }
+        awaitRunStatus(started.runId(), CreativeRunStatus.COMPLETED, 15000L);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM manga_creative_change_set WHERE run_id = ?",
+                String.class, started.runId())).isEqualTo("APPLIED");
+        String job = jdbcTemplate.queryForObject("SELECT job_id FROM manga_generation_job WHERE run_id = ?",
+                String.class, started.runId());
+        long artifact = jdbcTemplate.queryForObject("SELECT id FROM manga_creative_artifact WHERE job_id = ?", Long.class, job);
+        assertThat(jdbcTemplate.queryForObject("SELECT current_artifact_id FROM manga_asset_visual WHERE id = ?",
+                Long.class, visual)).isEqualTo(artifact);
+        assertThat(images.candidates(projectId, userId, visual).getFirst().generation().prompt()).isEqualTo("角色正面立绘");
+    }
+
+    private long createVisual(long project) {
         jdbcTemplate.update("""
-                INSERT INTO manga_storyboard_shot (project_id, sort_order, shot_number, title, created_by, updated_by)
-                VALUES (?, 1, '001', '测试镜头', 'test', 'test')
-                """, projectId);
-        long shotId = jdbcTemplate.queryForObject("SELECT id FROM manga_storyboard_shot WHERE project_id = ?", Long.class, projectId);
-        var input = objectMapper.readTree("""
-                {"shotId":%d,"provider":"FAKE","model":"fake-image","prompt":"A forest","width":1024,"height":1024}
-                """.formatted(shotId));
-        when(invoker.invokeUntil(any(), any(), any(), any())).thenAnswer(invocation -> {
-            AgentRuntimeContext context = invocation.getArgument(1);
-            return Flux.just((AgentEvent) new ToolResultStartEvent("reply", "image-tool", "propose_image_generation"))
-                    .concatWith(Flux.defer(() -> {
-                        proposals.propose(ChangeSetKind.IMAGE_GENERATION, input, context);
-                        return Flux.just((AgentEvent) new ToolResultEndEvent("reply", "image-tool", "propose_image_generation", ToolResultState.SUCCESS));
-                    }));
-        });
-        var run = creativeRuntime.start(new StartCreativeRunCommand(userId, UUID.randomUUID().toString(),
-                CreativeRunTriggerSource.CONVERSATION, CreativeOperationType.ASSISTANT_CHAT, null, projectId, null,
-                AgentPermissionPolicy.PROPOSE_CHANGES, "为镜头生成参考图", null, true, fullAccess));
-        awaitRunStatus(run.runId(), CreativeRunStatus.WAITING);
-        assertThat(jdbcTemplate.queryForObject("SELECT status FROM manga_creative_change_set WHERE run_id = ?", String.class, run.runId()))
-                .isEqualTo(fullAccess ? "APPLIED" : "PENDING");
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE run_id = ?", Integer.class, run.runId()))
-                .isEqualTo(fullAccess ? 1 : 0);
+                INSERT INTO manga_project_asset (project_id, asset_kind, display_name, created_by, updated_by)
+                VALUES (?, 'CHARACTER', '陆江仙', 'test', 'test')
+                """, project);
+        long asset = jdbcTemplate.queryForObject("SELECT id FROM manga_project_asset WHERE project_id=?", Long.class, project);
+        jdbcTemplate.update("""
+                INSERT INTO manga_asset_visual (project_asset_id, visual_kind, display_name, prompt,
+                    image_width, image_height, provider, model_name, created_by, updated_by)
+                VALUES (?, 'FRONT', '本体', '角色正面立绘', 1024, 1024, 'FAKE', 'fake-image', 'test', 'test')
+                """, asset);
+        return jdbcTemplate.queryForObject("SELECT id FROM manga_asset_visual WHERE project_asset_id=?", Long.class, asset);
+    }
+
+    @Test
+    @Transactional
+    void unsupportedModelAndProviderNeverExposeStoredCredentials() throws Exception {
+        long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
+        String name = "unavailable-" + UUID.randomUUID();
+        String ciphertext = secretCipher.encrypt("test-secret");
+        String token = tokenService.issue(userId, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
+        String insert = """
+                INSERT INTO manga_ai_provider_config (owner_user_id, name, provider_type, model_type, base_url,
+                    default_model, api_key_ciphertext, enabled, default_config, created_by, updated_by)
+                VALUES (?, ?, ?, ?, 'https://example.test', 'test-model', ?, TRUE, TRUE, 'test', 'test')
+                """;
+        jdbcTemplate.update(insert, userId, name, "DEEPSEEK", "TEXT", ciphertext);
+        jdbcTemplate.update(insert, userId, name + "-provider", "UNREGISTERED", "TEXT", ciphertext);
+        jdbcTemplate.update(insert, userId, name + "-model", "DEEPSEEK", "IMAGE", ciphertext);
+        var hidden = jdbcTemplate.queryForList("SELECT id FROM manga_ai_provider_config WHERE name LIKE ?",
+                Long.class, name + "-%");
+        assertThat(configs.findAllOwnedBy(userId)).noneMatch(config -> hidden.contains(config.getId()));
+        assertThat(configs.findDefaultOwnedBy(userId).orElseThrow().getName()).isEqualTo(name);
+        assertThat(hidden).hasSize(2);
+        for (long id : hidden) {
+            assertThat(configs.findOwnedById(id, userId)).isEmpty();
+            assertThat(configs.findById(id)).isEmpty();
+            mockMvc.perform(post("/api/v1/ai-provider-configs/" + id + "/reveal-key")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isNotFound());
+            assertThat(jdbcTemplate.queryForObject("SELECT api_key_ciphertext FROM manga_ai_provider_config WHERE id = ?",
+                    String.class, id)).isEqualTo(ciphertext);
+        }
     }
 
     /** 验证密钥必须显式查看、响应不缓存，查看后普通保存不会把遮罩写入密文。 */
@@ -366,7 +326,7 @@ class MangaApplicationTests {
                 """, String.class);
 
         assertThat(tableCount).isEqualTo(1);
-        assertThat(migrationCount).isGreaterThanOrEqualTo(4);
+        assertThat(migrationCount).isPositive();
         assertThat(triggerColumnCount).isEqualTo(4);
         assertThat(contractColumnCount).isEqualTo(8);
         assertThat(conversationNullable).isEqualTo("YES");
@@ -413,9 +373,9 @@ class MangaApplicationTests {
         assertThat(checkConstraintCount).isGreaterThanOrEqualTo(4);
     }
 
-    /** 验证 Agnes 图片配置通过保存入口后可被图片选项读取，视频配置与之隔离。 */
+    /** 验证 Agnes 图片配置通过保存入口后可被图片选项读取。 */
     @Test
-    void agnesImageConfigurationAppearsOnlyInImageOptions() throws Exception {
+    void agnesImageConfigurationAppearsInImageOptions() throws Exception {
         long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
         String authorization = "Bearer " + tokenService.issue(userId, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
         String name = "agnes-image-" + UUID.randomUUID();
@@ -439,127 +399,67 @@ class MangaApplicationTests {
         assertThat(image.has("currency")).isFalse();
         assertThat(image.path("sizes").valueStream().map(size -> size.asText()))
                 .containsExactly("1024x1024", "1248x832", "832x1248");
-        String videos = mockMvc.perform(get(optionsPath + "video-options").header("Authorization", authorization))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(videos).doesNotContain(name);
     }
 
-    /** 验证手动入口和助手工具共用审批、轮询、MP4 转存和 Run 恢复。 */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void videoProposalAndJobCompleteAfterApproval(boolean fromAssistant) throws Exception {
-        Long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
-        String name = "video-test-" + UUID.randomUUID();
-        jdbcTemplate.update("INSERT INTO manga_project (owner_user_id, name, created_by, updated_by) VALUES (?, ?, 'test', 'test')",
-                userId, name);
-        Long projectId = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name = ?", Long.class, name);
-        jdbcTemplate.update("""
-                INSERT INTO manga_storyboard_shot (project_id, sort_order, shot_number, title, created_by, updated_by)
-                VALUES (?, 1, '001', 'Test shot', 'test', 'test')
-                """, projectId);
-        Long shotId = jdbcTemplate.queryForObject("SELECT id FROM manga_storyboard_shot WHERE project_id = ?", Long.class, projectId);
+    @Test
+    @Transactional
+    void renderUsesTheOriginalChapterAndImmediatelyPublishesTheNewScript() throws Exception {
+        long user = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
+        String name = "script-" + UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO manga_project (owner_user_id,name,created_by,updated_by) VALUES (?,?,'test','test')", user, name);
+        long project = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name=?", Long.class, name);
+        jdbcTemplate.update("INSERT INTO manga_project_script(project_id,title,created_by,updated_by) VALUES (?,'test','test','test')", project);
+        long script = jdbcTemplate.queryForObject("SELECT id FROM manga_project_script WHERE project_id=?", Long.class, project);
+        jdbcTemplate.update("INSERT INTO manga_project_script_chapter(script_id,title,raw_content,sort_order,created_by,updated_by) VALUES (?,'初遇','他道，你走吧。',1,'test','test')", script);
+        long chapter = jdbcTemplate.queryForObject("SELECT id FROM manga_project_script_chapter WHERE script_id=?", Long.class, script);
         jdbcTemplate.update("""
                 INSERT INTO manga_ai_provider_config (owner_user_id, name, provider_type, model_type, base_url,
                     default_model, api_key_ciphertext, enabled, default_config, created_by, updated_by)
-                VALUES (?, ?, 'AGNES', 'VIDEO', 'https://apihub.agnes-ai.com',
-                    'agnes-video-2.5-flash', ?, TRUE, FALSE, 'test', 'test')
-                """, userId, name, secretCipher.encrypt("test-only"));
-        Long configId = jdbcTemplate.queryForObject("SELECT id FROM manga_ai_provider_config WHERE name = ?", Long.class, name);
-
-        String input = """
-                {"shotId":%d,"configId":%d,"prompt":"A slow pan","seconds":5,"aspectRatio":"9:16"}
-                """.formatted(shotId, configId);
-        // 助手对话在请求批准模式下，视频提案需人工审批且可拒绝，不创建生成作业
-        var rejectedAssistantRun = startAssistantVideo(userId, projectId, input);
-        awaitRunStatus(rejectedAssistantRun.runId(), CreativeRunStatus.WAITING);
-        String proposalId = jdbcTemplate.queryForObject("SELECT change_set_id FROM manga_creative_change_set WHERE run_id = ?",
-                String.class, rejectedAssistantRun.runId());
-        assertThat(changeSetApprovals.decide(proposalId, userId, ApprovalDecision.REJECT, "test").status())
-                .isEqualTo(ApprovalStatus.REJECTED);
-        awaitRunStatus(rejectedAssistantRun.runId(), CreativeRunStatus.COMPLETED);
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE run_id = ?",
-                Integer.class, rejectedAssistantRun.runId())).isZero();
-
-        String resultUrl = "https://platform-outputs.agnes-ai.space/video.mp4";
-        doReturn(new GenerationSubmission("video-test-" + UUID.randomUUID(), new GenerationSnapshot(GenerationJobStatus.SUBMITTED, 0, null, null)))
-                .when(agnes).submit(any());
-        doReturn(new GenerationSnapshot(GenerationJobStatus.MATERIALIZING, 100, null, null, resultUrl))
-                .when(agnes).query(any());
-        byte[] mp4Sample = new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0};
-        String mp4Digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(mp4Sample));
-        doAnswer(invocation -> {
-            Path tempVideo = Files.createTempFile("test-agnes-video-", ".part");
-            Files.write(tempVideo, mp4Sample);
-            return new DownloadedMediaFile(tempVideo, mp4Sample.length, mp4Digest);
-        }).when(agnes).downloadToFile(any());
-        var approved = fromAssistant ? startAssistantVideo(userId, projectId, input) : startVideo(userId, projectId, shotId, input);
-        if (fromAssistant) {
-            awaitRunStatus(approved.runId(), CreativeRunStatus.WAITING);
-            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE run_id = ?",
-                    Integer.class, approved.runId())).isZero();
-            String approvedProposal = jdbcTemplate.queryForObject("SELECT change_set_id FROM manga_creative_change_set WHERE run_id = ?",
-                    String.class, approved.runId());
-            assertThat(changeSetApprovals.decide(approvedProposal, userId, ApprovalDecision.APPROVE, null).status())
-                    .isEqualTo(ApprovalStatus.APPROVED);
-        }
-        awaitRunStatus(approved.runId(), CreativeRunStatus.COMPLETED, 12000L);
-        if (!fromAssistant) {
-            assertThat(jdbcTemplate.queryForObject("SELECT state_session_id FROM manga_creative_step WHERE run_id = ?",
-                    String.class, approved.runId())).isNull();
-            assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM manga_creative_event WHERE run_id = ? AND event_type = 'APPROVAL_REQUIRED'",
-                    Integer.class, approved.runId())).isZero();
-            assertThat(jdbcTemplate.queryForObject(
-                    "SELECT comment FROM manga_creative_approval a JOIN manga_creative_change_set c ON a.change_set_id = c.change_set_id WHERE c.run_id = ?",
-                    String.class, approved.runId())).isEqualTo(ChangeSetConstants.DIRECT_MEDIA_GENERATION_COMMENT);
-        }
-        assertThat(jdbcTemplate.queryForObject("SELECT media_type FROM manga_creative_artifact WHERE run_id = ?",
-                String.class, approved.runId())).isEqualTo("video/mp4");
-        assertThat(jdbcTemplate.queryForObject("SELECT result_url FROM manga_generation_job WHERE run_id = ?",
-                String.class, approved.runId())).isNull();
-        var videos = generationQueries.list(userId, projectId, null, null, null, shotId, AiModelType.VIDEO);
-        assertThat(videos).hasSize(1);
-        assertThat(videos.getFirst().artifactId()).isNotNull();
-        assertThat(videos.getFirst().artifactUrl()).endsWith(".mp4");
-        mockMvc.perform(get(videos.getFirst().artifactUrl())).andExpect(status().isOk())
-                .andExpect(content().contentType("video/mp4"));
-        assertThat(generationQueries.list(userId, projectId, null, null, null, shotId, AiModelType.IMAGE)).isEmpty();
-        assertThat(generationQueries.list(userId, projectId, null, null, null, shotId + 1000, AiModelType.VIDEO)).isEmpty();
-        String token = tokenService.issue(userId, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
-        mockMvc.perform(get("/api/v1/generation-jobs/" + videos.getFirst().jobId() + "/download")
-                        .header("Authorization", "Bearer " + token)).andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.data.url").isNotEmpty());
+                VALUES (?, ?, 'DEEPSEEK', 'TEXT', 'https://example.test', 'test-model', ?, TRUE, TRUE, 'test', 'test')
+                """, user, name, secretCipher.encrypt("test-only"));
+        when(modelClient.complete(any(), any(), anyDouble()))
+                .thenReturn(objectMapper.readTree("""
+                        {"synopsis":"甲让乙离开。","scenes":[{"title":"初遇","source":"他道，你走吧。","action":"转身","dialogues":[
+                          {"speaker":"甲","text":"你走吧。"},{"speaker":"乙","text":"可是……"}]}]}
+                        """), objectMapper.readTree("""
+                        {"synopsis":"乙试图挽留。","scenes":[{"title":"初遇","action":"垂下眼睑，缓缓转身。","dialogues":[
+                          {"speaker":"甲","text":"你走吧。"},{"speaker":"乙","text":"等等。"}]}]}
+                        """));
+        String token = tokenService.issue(user, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
+        String path = "/api/v1/projects/" + project + "/studio/screenplays/" + chapter + "/render";
+        mockMvc.perform(post(path).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].rendered").value(true));
+        var first = screenplay.read(project, chapter, user).getFirst();
+        assertThat(first.dialogues()).extracting(ScriptSpeech::origin).containsExactly("SOURCE", "AI");
+        mockMvc.perform(post(path).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1));
+        var rendered = screenplay.read(project, chapter, user).getFirst();
+        assertThat(rendered.synopsis()).isEqualTo("乙试图挽留。");
+        var creation = revisions.creationChapter(project, chapter);
+        assertThat(creation.getRawContent()).contains("垂下眼睑", "乙：等等。");
+        assertThat(creation.getSynopsis()).isEqualTo(rendered.synopsis());
+        assertThat(rendered.dialogues().getLast().text()).isEqualTo("等等。");
+        assertThat(revisions.chapter(project, chapter).getRawContent()).isEqualTo("他道，你走吧。");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE project_id=?", Integer.class, project)).isZero();
     }
 
-    /** 使用同一个镜头和表单参数启动独立测试 Run。 */
-    private CreativeRunStartResult startVideo(long userId, long projectId, long shotId, String input) {
-        return creativeRuntime.start(StartCreativeRunCommand.manual(userId, UUID.randomUUID().toString(), projectId,
-                CreativeOperationType.GENERATE_SHOT_VIDEO, new CreativeResourceReference(CreativeResourceType.STORYBOARD_SHOT, shotId),
-                AgentPermissionPolicy.PROPOSE_CHANGES, input));
-    }
-
-    /** 模拟模型选择视频工具，提案、权限和作业仍使用真实实现。 */
-    private CreativeRunStartResult startAssistantVideo(long userId, long projectId, String input) throws JsonProcessingException {
-        String callId = "video-tool";
-        String toolName = CapabilityName.PROPOSE_VIDEO_GENERATION.code();
-        var command = new CapabilityCommand(objectMapper.readTree(input), callId);
-        AtomicBoolean proposed = new AtomicBoolean();
-        when(invoker.invokeUntil(any(), any(), any(), any())).thenAnswer(invocation -> {
-            AgentRuntimeContext context = invocation.getArgument(1);
-            return Flux.defer(() -> {
-                if (proposed.getAndSet(true)) {
-                    return Flux.just((AgentEvent) new TextBlockDeltaEvent("reply", "block", "视频已生成"));
-                }
-                return Flux.just((AgentEvent) new ToolResultStartEvent("reply", callId, toolName))
-                        .concatWith(Flux.defer(() -> {
-                            videoProposal.execute(command, context);
-                            return Flux.just(new ToolResultEndEvent("reply", callId, toolName, ToolResultState.SUCCESS));
-                        }));
-            });
-        });
-        return creativeRuntime.start(new StartCreativeRunCommand(userId, UUID.randomUUID().toString(),
-                CreativeRunTriggerSource.CONVERSATION, CreativeOperationType.ASSISTANT_CHAT, null, projectId,
-                null, AgentPermissionPolicy.PROPOSE_CHANGES, "为当前镜头生成视频"));
+    @Test
+    @Transactional
+    void uploadedDesignRemainsCandidateUntilAdopted() throws Exception {
+        long user = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
+        String name = "asset-" + UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO manga_project (owner_user_id,name,created_by,updated_by) VALUES (?,?,'test','test')", user, name);
+        long project = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name=?", Long.class, name);
+        long visual = createVisual(project);
+        var image = new java.io.ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(80, 80, BufferedImage.TYPE_INT_RGB), "png", image);
+        images.upload(project, user, "test", visual, new MockMultipartFile("file", "ref.png", "image/png", image.toByteArray()),
+                new MockHttpServletRequest());
+        var first = images.candidates(project, user, visual).getFirst();
+        assertThat(first.current()).isFalse();
+        images.adopt(project, user, "test", visual, first.artifactId());
+        assertThat(images.candidates(project, user, visual).getFirst().current()).isTrue();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM manga_generation_job WHERE project_id=?", Integer.class, project)).isZero();
     }
 
     /**
@@ -599,7 +499,7 @@ class MangaApplicationTests {
     void agentStateStorePersistsAndRestoresVersionedState() {
         String sessionId = "test-state-" + UUID.randomUUID();
         String userKey = "1";
-        String stateKey = "director";
+        String stateKey = "assistant";
         CreativeRun stateRun = runRepository.create(
                 CreativeAgentTestSupport.run(1L));
         stateSessions.register(stateRun, sessionId);

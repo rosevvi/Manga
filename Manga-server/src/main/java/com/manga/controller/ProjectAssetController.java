@@ -5,7 +5,6 @@ import com.manga.agent.application.ChapterAssetExtraction;
 import com.manga.common.security.SecurityUtils;
 import com.manga.dto.ProjectAssetContracts.*;
 import com.manga.dto.ProjectReferenceVisualOption;
-import com.manga.dto.StoryboardImageSnapshot;
 import com.manga.service.ProjectAssetService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -108,20 +107,6 @@ public class ProjectAssetController {
             @PathVariable @Positive long visualId) {
         assets.deleteVisual(projectId, assetId, visualId, userId());
         log.info("Project asset visual deleted projectId={} assetId={} visualId={}", projectId, assetId, visualId);
-        return ApiResponse.success(null);
-    }
-
-    /** 读取镜头当前参考图及采用检查信息。 */
-    @GetMapping("/storyboard-shots/{shotId}/asset-image")
-    public ApiResponse<StoryboardImageSnapshot> shotImage(@PathVariable @Positive long projectId, @PathVariable @Positive long shotId) {
-        return ApiResponse.success(assets.shotImageContext(projectId, shotId, userId()));
-    }
-
-    /** 将章节资产的当前产物保存为镜头参考图。 */
-    @PutMapping("/storyboard-shots/{shotId}/asset-image")
-    public ApiResponse<Void> adopt(@PathVariable @Positive long projectId, @PathVariable @Positive long shotId,
-            @Valid @RequestBody ShotAssetImage request) {
-        assets.adoptForShot(projectId, shotId, userId(), request);
         return ApiResponse.success(null);
     }
 

@@ -27,8 +27,6 @@ public record DirectorPromptDraftCommand(
         Integer width,
         /** 可选输出高度像素。 */
         Integer height,
-        /** 镜头字段必填的镜头主键。 */
-        Long shotId,
         /** 可选用户对话补充微调要求。 */
         String userInstruction
 ) {

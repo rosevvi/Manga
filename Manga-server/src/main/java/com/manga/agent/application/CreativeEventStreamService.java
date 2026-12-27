@@ -1,7 +1,5 @@
 package com.manga.agent.application;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.manga.agent.api.CreativeTimelinePage;
 import java.util.ArrayList;
 import java.util.List;
@@ -116,20 +114,9 @@ public class CreativeEventStreamService {
                 event.getEventType(),
                 event.getSource(),
                 event.getCorrelationId(),
-                publicPayload(event),
+                eventService.payload(event),
                 event.getCreatedAt(), activity
         );
-    }
-
-    /** 临时 Agent 声明含系统提示词，只允许公开标识；其他业务事件沿用既有安全载荷。 */
-    private JsonNode publicPayload(CreativeEvent event) {
-        var payload = eventService.payload(event);
-        if (event.getEventType() == CreativeEventType.DYNAMIC_AGENT_CREATED) {
-            var safe = JsonNodeFactory.instance.objectNode();
-            safe.put("stepId", event.getStepId());
-            return safe;
-        }
-        return payload;
     }
 
     /** 判断事件是否为关闭 SSE 的 Run 终态事件。 */

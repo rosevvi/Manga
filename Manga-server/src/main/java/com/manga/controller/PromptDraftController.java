@@ -3,7 +3,6 @@ package com.manga.controller;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftService;
 import com.manga.agent.prompt.PromptDraftService.Result;
-import com.manga.agent.prompt.PromptTranslateRequest;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.constant.OpenApiConstants;
 import com.manga.common.security.SecurityUtils;
@@ -24,7 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 在剧本或分镜表单中提交和查询单字段 AI 草稿。 */
+/** 在剧本表单中提交和查询单字段 AI 草稿。 */
 @RestController
 @Validated
 @RequestMapping("/api/v1/projects/{projectId}/prompt-drafts")
@@ -38,25 +37,11 @@ public class PromptDraftController {
     /** 受理当前表单草稿以及项目内上下文。 */
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
-    @Operation(summary = "生成图片或分镜字段草稿")
+    @Operation(summary = "生成资产字段草稿")
     public ApiResponse<Result> start(@PathVariable @Positive long projectId, @Valid @RequestBody PromptDraftRequest request) {
         long userId = SecurityUtils.requireCurrentUserId();
         var result = drafts.start(projectId, userId, request);
         log.info("Prompt draft accepted projectId={} userId={} field={} runId={}", projectId, userId, request.field(), result.runId());
-        return ApiResponse.success(result);
-    }
-
-    /** 受理提示词中英互译任务，用于英文主提示词与中文阅读/编辑视图之间的保真切换。 */
-    @PostMapping("/translate")
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    @Operation(summary = "中英互译提示词")
-    public ApiResponse<Result> translate(
-            @PathVariable @Positive long projectId,
-            @Valid @RequestBody PromptTranslateRequest request) {
-        long userId = SecurityUtils.requireCurrentUserId();
-        var result = drafts.startTranslation(projectId, userId, request);
-        log.info("Prompt translation accepted projectId={} userId={} field={} {}->{} runId={}",
-                projectId, userId, request.field(), request.sourceLanguage(), request.targetLanguage(), result.runId());
         return ApiResponse.success(result);
     }
 

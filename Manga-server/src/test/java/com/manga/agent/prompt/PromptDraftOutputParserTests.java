@@ -64,7 +64,7 @@ class PromptDraftOutputParserTests {
     /** 验证世界美术圣经解析支持解包 {"value":...} 封装、过滤非法拓扑项并拒绝空白圣经。 */
     @Test
     void parsesWorldVisualBiblePayloadAndRejectsEmptyBible() {
-        String snapshot = codec.write(PromptDraftSnapshot.generate(
+        String snapshot = codec.write(new PromptDraftSnapshot(
                 "fp-wb",
                 PromptDraftContext.builder().field(PromptDraftRequest.Field.WORLD_VISUAL_BIBLE).build()));
         String wrappedOutput = """

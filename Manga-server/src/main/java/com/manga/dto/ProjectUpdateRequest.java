@@ -22,6 +22,8 @@ public record ProjectUpdateRequest(
         /** 项目作品类型。 */
         @Size(max = PROJECT_GENRE_MAX_LENGTH, message = PROJECT_GENRE_TOO_LONG)
         String genre,
+        /** 题材风格。 */
+        @Size(max = PROJECT_GENRE_MAX_LENGTH) String visualTheme,
         /** 默认画面比例。 */
         @Size(max = PROJECT_ASPECT_RATIO_MAX_LENGTH, message = PROJECT_ASPECT_RATIO_TOO_LONG)
         String aspectRatio,

@@ -5,31 +5,26 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.integration.http.ExternalHttpClientFactory;
 import com.manga.entity.GenerationJob;
-import com.manga.entity.GenerationMediaObject;
 import com.manga.service.MediaStorageService;
-import com.manga.service.ProjectAssetService;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.MultipartBodyBuilder;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
 
 /** OpenAI Images API 的单张 PNG 请求适配。 */
 @Component
 public class OpenAiImageProvider extends SynchronousImageProvider {
     private final ImageGenerationConfigService imageConfigs;
-    private final ProjectAssetService assets;
     private final MediaStorageService storage;
     private final GenerationProperties properties;
 
     /** 注入共享的图片提交依赖。 */
     public OpenAiImageProvider(ImageGenerationConfigService imageConfigs, ExternalHttpClientFactory clients,
             GenerationProperties properties, ChangeSetCodec codec, ObjectMapper mapper,
-            ProjectAssetService assets, MediaStorageService storage) {
+            MediaStorageService storage) {
         super(imageConfigs, clients, properties, codec, mapper);
         this.imageConfigs = imageConfigs;
-        this.assets = assets;
         this.storage = storage;
         this.properties = properties;
     }
@@ -45,16 +40,10 @@ public class OpenAiImageProvider extends SynchronousImageProvider {
                 GenerationConstants.QUALITY, GenerationConstants.FORMAT);
     }
 
-    /** 每次提交解析当前参考图，并发送文件内容。 */
+    /** 按确认清单的顺序发送图片内容。 */
     @Override
     protected ImageRequest prepareRequest(GenerationJob job, ImageGenerationChange input) {
-        if (job.getTargetVisualId() == null) return super.prepareRequest(job, input);
-        List<GenerationMediaObject> references;
-        try {
-            references = assets.currentReferenceMedia(job.getProjectId(), job.getTargetVisualId());
-        } catch (RuntimeException exception) {
-            throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE);
-        }
+        var references = input.references();
         if (references.isEmpty()) return super.prepareRequest(job, input);
         if (!imageConfigs.supportsReferences(input.provider(), input.configSnapshot())) {
             throw new GenerationException(GenerationError.REFERENCES_UNSUPPORTED);
@@ -68,11 +57,11 @@ public class OpenAiImageProvider extends SynchronousImageProvider {
         body.part("n", "1");
         int remaining = properties.maxMediaBytes();
         try {
-            for (GenerationMediaObject reference : references) {
-                byte[] bytes = storage.readGeneratedBytes(reference.reference(), remaining);
+            for (ImageReference reference : references) {
+                byte[] bytes = reference.read(storage, job.getUserId(), remaining);
                 remaining -= bytes.length;
-                body.part("image[]", new ByteArrayResource(bytes), MediaType.IMAGE_PNG)
-                        .filename(reference.getObjectName() + ".png");
+                body.part("image[]", new ByteArrayResource(bytes), MediaType.parseMediaType(reference.mimeType()))
+                        .filename("ref-" + remaining + "." + reference.extension());
             }
         } catch (RuntimeException exception) {
             throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE);

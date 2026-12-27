@@ -7,7 +7,6 @@ import com.manga.entity.CreativeStep;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -34,24 +33,14 @@ public class CreativeStepDispatcher {
     private final CreativeStepLifecycleService lifecycleService;
     /** 主创作步骤使用的有界线程池。 */
     private final Executor taskExecutor;
-    /** 提示词草稿与互译任务使用的隔离有界线程池。 */
+    /** 提示词草稿与资产深化任务使用的隔离有界线程池。 */
     private final Executor promptDraftTaskExecutor;
     /** 用于 Outbox 与恢复调度按 Step 解析操作类型的步骤仓储。 */
     private final CreativeStepRepository stepRepository;
     /** 用于 Outbox 与恢复调度按 Run 解析操作类型的运行仓储。 */
     private final CreativeRunRepository runRepository;
 
-    /** 兼容仅传入单一执行器的既有单元测试构造。 */
-    public CreativeStepDispatcher(
-            CreativeStepClaimService claimService,
-            CreativeStepExecutorRegistry executorRegistry,
-            CreativeStepLifecycleService lifecycleService,
-            Executor taskExecutor) {
-        this(claimService, executorRegistry, lifecycleService, taskExecutor, taskExecutor, null, null);
-    }
-
     /** 注入主创作线程池、提示词草稿隔离线程池及恢复路由所需仓储。 */
-    @Autowired
     public CreativeStepDispatcher(
             CreativeStepClaimService claimService,
             CreativeStepExecutorRegistry executorRegistry,
@@ -79,7 +68,7 @@ public class CreativeStepDispatcher {
         selectExecutor(operationType).execute(() -> dispatch(stepId, scheduleVersion));
     }
 
-    /** 按业务操作类型选择执行池：提示词草稿与视觉演出设计进入独立隔离池，其余创作步骤进入主创作池。 */
+    /** 按业务操作类型选择执行池：提示词草稿与资产深化进入独立隔离池，其余创作步骤进入主创作池。 */
     private Executor selectExecutor(CreativeOperationType operationType) {
         return operationType != null && operationType.isFieldDraft()
                 ? promptDraftTaskExecutor
@@ -88,9 +77,6 @@ public class CreativeStepDispatcher {
 
     /** 为无操作类型提示的恢复调度查询对应 Run 的业务操作类型。 */
     private CreativeOperationType resolveOperationType(String stepId) {
-        if (stepRepository == null || runRepository == null) {
-            return null;
-        }
         return stepRepository.findByStepId(stepId)
                 .map(CreativeStep::getRunId)
                 .flatMap(runRepository::findByRunId)

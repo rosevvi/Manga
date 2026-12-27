@@ -207,7 +207,7 @@ class CreativeStepPersistenceTests {
                 INSERT INTO manga_creative_step (
                     step_id, run_id, step_type, status, schedule_version, owner_instance_id,
                     owner_epoch, lease_until, attempt_no, max_attempts, input_json, created_by, updated_by
-                ) VALUES (?, ?, 'ROOT_WORKFLOW', ?, ?, ?, ?, ?, ?, 3, '{}', 'test:fixture', 'test:fixture')
+                ) VALUES (?, ?, 'AGENT_INVOCATION', ?, ?, ?, ?, ?, ?, 3, '{}', 'test:fixture', 'test:fixture')
                 """, stepId, runId, status, scheduleVersion, owner, epoch, leaseUntil, attempts);
         return stepId;
     }
@@ -226,7 +226,7 @@ class CreativeStepPersistenceTests {
                 VALUES (?, ?, ?, ?, ?, 'IMAGE_GENERATION', 1, 'test image', 'APPLIED', 1, '{}', '{}', 'test:fixture', 'test:fixture')
                 """, changeSetId, runId, stepId, userId, projectId);
         var job = GenerationJob.builder().jobId(UUID.randomUUID().toString()).runId(runId).stepId(stepId)
-                .changeSetId(changeSetId).userId(userId).projectId(projectId).shotId(1L)
+                .changeSetId(changeSetId).userId(userId).projectId(projectId).targetVisualId(1L)
                 .provider(GenerationProviderKey.FAKE).requestJson("{}").status(GenerationJobStatus.SUBMITTING)
                 .cancelRequested(false).ownerInstanceId("test:original-worker").ownerEpoch(1L)
                 .leaseUntil(now.plusMinutes(5)).nextActionAt(now.plusMinutes(5)).attempts(1)

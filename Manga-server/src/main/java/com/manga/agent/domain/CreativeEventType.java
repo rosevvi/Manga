@@ -11,8 +11,6 @@ public enum CreativeEventType {
     RUN_ACCEPTED,
     /** Run 开始执行。 */
     RUN_STARTED,
-    /** 工作流计划已经创建。 */
-    PLAN_CREATED,
     /** Step 已创建。 */
     STEP_CREATED,
     /** Step 开始执行。 */
@@ -24,8 +22,6 @@ public enum CreativeEventType {
     /** 模型输出一段增量文本。 */
     CONTENT_DELTA,
     /** 供应商实际返回的分析文本增量，不注入主会话记忆。 */ REASONING_DELTA,
-    /** 评审未通过，等待用户确认是否修订。 */ REPAIR_CONFIRMATION_REQUIRED,
-    /** 修订确认已决定、冲突或到期。 */ REPAIR_CONFIRMATION_DECIDED,
     /** 工具调用开始。 */
     TOOL_STARTED,
     /** 工具调用完成。 */
@@ -52,8 +48,6 @@ public enum CreativeEventType {
     JOB_CANCELLED,
     /** 新的创作产物已经入库。 */
     ARTIFACT_CREATED,
-    /** 用户显式采用产物到镜头，包含认证采用人与项目版本。 */
-    ARTIFACT_ADOPTED,
     /** Run 已收到取消请求。 */
     RUN_CANCEL_REQUESTED,
     /** Run 已完成取消。 */
@@ -61,9 +55,7 @@ public enum CreativeEventType {
     /** Run 成功完成。 */
     RUN_COMPLETED,
     /** Run 执行失败。 */
-    RUN_FAILED,
-    /** 临时 Worker 的声明、输入与有效规格已经持久化。 */ DYNAMIC_AGENT_CREATED,
-    /** 临时 Worker 已提交可追溯的结构化输出。 */ DYNAMIC_AGENT_RESULT;
+    RUN_FAILED;
 
     /** 返回用于数据库和事件协议的稳定机器编码。 */
     public String code() {

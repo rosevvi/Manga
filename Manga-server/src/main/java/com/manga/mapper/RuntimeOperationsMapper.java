@@ -27,7 +27,6 @@ public interface RuntimeOperationsMapper extends BaseMapper<ModelCallLedger> {
     List<Map<String, Object>> archiveSteps(@Param("runId") String runId, @Param("limit") int limit);
     List<Map<String, Object>> archiveEvents(@Param("runId") String runId, @Param("limit") int limit);
     List<Map<String, Object>> archiveMessages(@Param("runId") String runId, @Param("limit") int limit);
-    List<Map<String, Object>> archivePlans(@Param("runId") String runId, @Param("limit") int limit);
     List<Map<String, Object>> archiveChanges(@Param("runId") String runId, @Param("limit") int limit);
     List<Map<String, Object>> archiveApprovals(@Param("runId") String runId, @Param("limit") int limit);
     int activeJobs(@Param("runId") String runId);

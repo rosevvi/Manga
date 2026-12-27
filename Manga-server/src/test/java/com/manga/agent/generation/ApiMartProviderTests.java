@@ -12,16 +12,12 @@ import com.manga.config.properties.ExternalHttpProperties;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.AiProviderConfig;
 import com.manga.entity.GenerationJob;
-import com.manga.entity.GenerationMediaObject;
 import com.manga.integration.ai.AiProviderHttpClient;
 import com.manga.integration.ai.ApiMartEndpoint;
 import com.manga.integration.http.ExternalHttpClientFactory;
 import com.manga.repository.AiProviderConfigRepository;
 import com.manga.service.AiProviderConfigService;
 import com.manga.service.MediaStorageService;
-import com.manga.service.ProjectAssetService;
-import com.manga.service.storage.GeneratedMediaFormat;
-import com.manga.service.storage.GeneratedMediaReference;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.agentscope.core.message.Msg;
@@ -50,15 +46,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 端到端验证 APIMart 文本对话、分类模型目录、异步图片（含多参考图上传）及异步视频（含首尾帧与参考音频）适配。 */
+/** 端到端验证 APIMart 文本对话、分类模型目录、异步图片（含多参考图上传）适配。 */
 class ApiMartProviderTests {
 
     /** 测试模拟服务统一上下文前缀，验证自定义反向代理路径不被剥离。 */
@@ -79,11 +73,9 @@ class ApiMartProviderTests {
     private AiProviderConfigService configService;
     private AiProviderConfigRepository configRepository;
     private MediaStorageService mediaStorage;
-    private ProjectAssetService projectAssets;
     private GenerationProperties generationProperties;
     private ApiMartMediaUploadClient uploadClient;
     private ImageGenerationConfigService imageConfigs;
-    private VideoGenerationConfigService videoConfigs;
 
     /** 启动本地模拟 HTTP 网关并装配 APIMart 所需全部依赖。 */
     @BeforeEach
@@ -96,7 +88,6 @@ class ApiMartProviderTests {
         configService = mock(AiProviderConfigService.class);
         configRepository = mock(AiProviderConfigRepository.class);
         mediaStorage = mock(MediaStorageService.class);
-        projectAssets = mock(ProjectAssetService.class);
         generationProperties = new GenerationProperties(
                 8, 40, 20, 8, 6,
                 Duration.ofMinutes(20), Duration.ofSeconds(10),
@@ -105,7 +96,6 @@ class ApiMartProviderTests {
                 "", Duration.ofMinutes(5));
         uploadClient = new ApiMartMediaUploadClient(clients);
         imageConfigs = new ImageGenerationConfigService(configService, configRepository);
-        videoConfigs = new VideoGenerationConfigService(configRepository, configService, mediaStorage);
     }
 
     /** 关闭模拟 HTTP 网关释放端口资源。 */
@@ -157,20 +147,19 @@ class ApiMartProviderTests {
     /** 验证 APIMart 拉取模型目录按能力自动附加 expand=category 与 category 过滤。 */
     @Test
     void modelCatalogFiltersByCategoryForApiMart() {
-        respond("/v1/models?expand=category&category=video", 200, "application/json", """
-                {"data":[{"id":"seedance-2-0","category":"video"},{"id":"viduq4-preview","category":"video"}]}
+        respond("/v1/models?expand=category&category=image", 200, "application/json", """
+                {"data":[{"id":"gpt-image-2-official","category":"image"},{"id":"seedream-5-0-pro","category":"image"}]}
                 """);
         AiProviderHttpClient httpClient = new AiProviderHttpClient(clients);
         var options = httpClient.listModels(
-                AiProviderType.APIMART, AiModelType.VIDEO, URI.create(baseUrl), "apimart-key", null);
-        assertThat(options).extracting("id").containsExactly("seedance-2-0", "viduq4-preview");
-        assertThat(requestLog).containsExactly("GET " + PREFIX + "/v1/models?expand=category&category=video");
+                AiProviderType.APIMART, AiModelType.IMAGE, URI.create(baseUrl), "apimart-key", null);
+        assertThat(options).extracting("id").containsExactly("gpt-image-2-official", "seedream-5-0-pro");
+        assertThat(requestLog).containsExactly("GET " + PREFIX + "/v1/models?expand=category&category=image");
     }
 
     /** 验证 APIMart 异步生图支持多参考图上传去重、任务轮询及 JPEG 成图转码为 PNG。 */
     @Test
     void asyncImageUploadsReferencesPollsTaskAndTranscodesJpegToPng() throws Exception {
-        byte[] samplePng = createImageBytes("png");
         byte[] sampleJpeg = createImageBytes("jpeg");
         AtomicInteger uploadCounter = new AtomicInteger();
 
@@ -186,31 +175,10 @@ class ApiMartProviderTests {
                 """.formatted(baseUrl));
         routes.put("/cdn/out.jpg", exchange -> writeBytes(exchange, 200, "image/jpeg", sampleJpeg));
 
-        ResolvedAiProviderConfig resolved = resolvedConfig(AiModelType.IMAGE, "gpt-image-2-official");
-        when(configService.resolveOwned(7L, 3L, AiModelType.IMAGE)).thenReturn(Optional.of(resolved));
-        GenerationMediaObject ref1 = GenerationMediaObject.builder()
-                .id(1L).storageType("LOCAL").storageNamespace("generated").objectName("hero-front")
-                .mediaFormat(GeneratedMediaFormat.PNG).url("/uploads/generated/hero-front.png").build();
-        GenerationMediaObject ref2 = GenerationMediaObject.builder()
-                .id(2L).storageType("LOCAL").storageNamespace("generated").objectName("style-anchor")
-                .mediaFormat(GeneratedMediaFormat.PNG).url("/uploads/generated/style-anchor.png").build();
-        when(projectAssets.currentReferenceMedia(5L, 88L)).thenReturn(List.of(ref1, ref2, ref1));
-        when(mediaStorage.readGeneratedBytes(any(GeneratedMediaReference.class), anyInt())).thenReturn(samplePng);
-
-        ImageGenerationChange input = imageConfigs.canonicalize(
-                new ImageGenerationChange(null, GenerationProviderKey.APIMART, 3L, "gpt-image-2-official",
-                        "Ancient bronze mirror in moonlit creek", 1920, 1080, null),
-                7L);
-        GenerationJob job = GenerationJob.builder()
-                .jobId("job-img-1").userId(7L).projectId(5L).targetVisualId(88L)
-                .provider(GenerationProviderKey.APIMART).configId(3L)
-                .configSnapshotJson(codec.write(GenerationConfigSnapshot.from(resolved)))
-                .requestJson(codec.write(input))
-                .status(GenerationJobStatus.SUBMITTING)
-                .build();
-
+        var job = imageJobWithReferences();
         ApiMartImageProvider imageProvider = new ApiMartImageProvider(
-                imageConfigs, clients, generationProperties, codec, projectAssets, mediaStorage, uploadClient, null, null);
+                imageConfigs, clients, generationProperties, codec, mediaStorage, uploadClient,
+                mock(GenerationCancellationChecker.class));
 
         GenerationSubmission submitted = imageProvider.submit(job);
         assertThat(submitted.providerJobId()).isEqualTo("task_img_001");
@@ -238,103 +206,39 @@ class ApiMartProviderTests {
                 .isNotEmpty();
     }
 
-    /** 验证 APIMart 异步视频支持本地参考图与音频自动上传、多角色参数构造及 MP4 成片下载。 */
     @Test
-    void asyncVideoUploadsLocalReferencesPollsTaskAndDownloadsMp4() throws Exception {
-        byte[] samplePng = createImageBytes("png");
-        byte[] sampleAudio = "ID3-fake-mp3-payload".getBytes(StandardCharsets.UTF_8);
-        byte[] sampleMp4 = new byte[]{0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0, 0, 0, 0, 0};
+    void cancellationDuringReferenceUploadSkipsRemainingUploadsAndGeneration() throws Exception {
+        var job = imageJobWithReferences();
+        var checker = mock(GenerationCancellationChecker.class);
+        var uploads = new AtomicInteger();
+        when(checker.isCancellationRequested(job)).thenAnswer(invocation -> uploads.get() > 0);
+        routes.put("/v1/uploads/images?retention_days=3", exchange -> {
+            uploads.incrementAndGet();
+            writeJson(exchange, 200, "{\"url\":\"" + baseUrl + "/cdn/ref.png\"}");
+        });
+        var provider = new ApiMartImageProvider(imageConfigs, clients, generationProperties, codec,
+                mediaStorage, uploadClient, checker);
 
-        respond("/v1/uploads/images?retention_days=3", 200, "application/json",
-                "{\"url\":\"" + baseUrl + "/cdn/char-ref.png\"}");
-        respond("/v1/uploads/audios?retention_days=3", 200, "application/json",
-                "{\"url\":\"" + baseUrl + "/cdn/voice-ref.mp3\"}");
-        respond("/v1/videos/generations", 200, "application/json", """
-                {"code":200,"data":[{"status":"submitted","task_id":"task_vid_001"}]}
-                """);
-        respond("/v1/tasks/task_vid_001?language=zh", 200, "application/json", """
-                {"code":200,"data":{"id":"task_vid_001","status":"completed","progress":100,"result":{"videos":[{"url":["%s/cdn/shot.mp4"]}]}}}
-                """.formatted(baseUrl));
-        routes.put("/cdn/shot.mp4", exchange -> writeBytes(exchange, 200, "video/mp4", sampleMp4));
-
-        ResolvedAiProviderConfig resolved = resolvedConfig(AiModelType.VIDEO, "seedance-2-0");
-        when(configService.resolveOwned(7L, 3L, AiModelType.VIDEO)).thenReturn(Optional.of(resolved));
-        when(mediaStorage.normalizeStoredMediaReference(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(mediaStorage.isLocalUploadPath("/uploads/generated/hero.png")).thenReturn(true);
-        when(mediaStorage.isLocalUploadPath("/uploads/audio/voice.mp3")).thenReturn(true);
-        when(mediaStorage.readVideoInput(eq("/uploads/generated/hero.png"), anyLong(), eq(false), anyInt()))
-                .thenReturn(samplePng);
-        when(mediaStorage.readVideoInput(eq("/uploads/audio/voice.mp3"), anyLong(), eq(true), anyInt()))
-                .thenReturn(sampleAudio);
-
-        VideoGenerationChange input = videoConfigs.canonicalize(
-                new VideoGenerationChange(
-                        12L, 3L, "A young cultivator gazes into a bronze mirror", 6, "16:9",
-                        "seedance-2-0", null, VideoGenerationMode.REFERENCE,
-                        null, null,
-                        List.of("/uploads/generated/hero.png"),
-                        List.of("/uploads/audio/voice.mp3"),
-                        new VideoOutputSettings("720P", true, 42, null)),
-                7L);
-        GenerationJob job = GenerationJob.builder()
-                .jobId("job-vid-1").userId(7L).projectId(5L).shotId(12L)
-                .provider(GenerationProviderKey.APIMART).configId(3L)
-                .configSnapshotJson(codec.write(GenerationConfigSnapshot.from(resolved)))
-                .requestJson(codec.write(input))
-                .status(GenerationJobStatus.SUBMITTING)
-                .build();
-
-        ApiMartVideoProvider videoProvider = new ApiMartVideoProvider(
-                videoConfigs, clients, generationProperties, codec, mediaStorage, uploadClient);
-
-        GenerationSubmission submitted = videoProvider.submit(job);
-        assertThat(submitted.providerJobId()).isEqualTo("task_vid_001");
-        assertThat(submitted.snapshot().status()).isEqualTo(GenerationJobStatus.SUBMITTED);
-
-        JsonNode submitBody = jsonBodies.getLast();
-        assertThat(submitBody.path("model").asText()).isEqualTo("seedance-2-0");
-        assertThat(submitBody.path("size").asText()).isEqualTo("16:9");
-        assertThat(submitBody.path("resolution").asText()).isEqualTo("720p");
-        assertThat(submitBody.path("duration").asInt()).isEqualTo(6);
-        assertThat(submitBody.path("seed").asInt()).isEqualTo(42);
-        assertThat(submitBody.path("generate_audio").asBoolean()).isTrue();
-        assertThat(submitBody.at("/image_with_roles/0/url").asText()).isEqualTo(baseUrl + "/cdn/char-ref.png");
-        assertThat(submitBody.at("/image_with_roles/0/role").asText()).isEqualTo("reference_image");
-        assertThat(submitBody.at("/audio_urls/0").asText()).isEqualTo(baseUrl + "/cdn/voice-ref.mp3");
-
-        job.setProviderJobId(submitted.providerJobId());
-        job.setStatus(GenerationJobStatus.SUBMITTED);
-        GenerationSnapshot polled = videoProvider.query(job);
-        assertThat(polled.status()).isEqualTo(GenerationJobStatus.MATERIALIZING);
-        assertThat(polled.resultUrl()).isEqualTo(baseUrl + "/cdn/shot.mp4");
-
-        job.setResultUrl(polled.resultUrl());
-        assertThat(videoProvider.download(job)).isEqualTo(sampleMp4);
+        assertThat(provider.submit(job).snapshot().status()).isEqualTo(GenerationJobStatus.CANCELLED);
+        assertThat(uploads.get()).isOne();
+        assertThat(requestLog).hasSize(1);
     }
 
-    /** 验证不同视频模型家族的首尾帧与音频字段映射符合 APIMart 官方文档。 */
-    @Test
-    void videoPayloadBuilderAdaptsKeyframesAndAudioAcrossModelFamilies() {
-        VideoGenerationChange wanInput = new VideoGenerationChange(
-                1L, 3L, "prompt", 5, "16:9", "wan3.0-video", null, VideoGenerationMode.KEYFRAME,
-                "https://cdn.example/first.png", "https://cdn.example/last.png",
-                null, null, new VideoOutputSettings("1080P", false, null, null));
-        Map<String, Object> wanBody = ApiMartVideoPayloadBuilder.build(
-                wanInput, "prompt", "https://cdn.example/first.png", "https://cdn.example/last.png", List.of(), List.of());
-        assertThat(wanBody).containsEntry("aspect_ratio", "16:9")
-                .containsEntry("resolution", "1080P")
-                .containsEntry("audio", false)
-                .containsKey("image_with_roles");
-
-        VideoGenerationChange veoInput = new VideoGenerationChange(
-                1L, 3L, "prompt", 8, "16:9", "veo3.1-lite", null, VideoGenerationMode.KEYFRAME,
-                "https://cdn.example/first.png", null, null, null, new VideoOutputSettings("720P", true, null, null));
-        Map<String, Object> veoBody = ApiMartVideoPayloadBuilder.build(
-                veoInput, "prompt", "https://cdn.example/first.png", null, List.of(), List.of());
-        assertThat(veoBody).containsEntry("aspect_ratio", "16:9")
-                .containsEntry("resolution", "720p")
-                .doesNotContainKey("generate_audio")
-                .containsEntry("image_urls", List.of("https://cdn.example/first.png"));
+    private GenerationJob imageJobWithReferences() throws Exception {
+        var resolved = resolvedConfig(AiModelType.IMAGE, "gpt-image-2-official");
+        when(configService.resolveOwned(7L, 3L, AiModelType.IMAGE)).thenReturn(Optional.of(resolved));
+        byte[] samplePng = createImageBytes("png");
+        when(mediaStorage.readImageInput(anyString(), anyLong(), anyInt())).thenReturn(samplePng);
+        var subject = new ImageReference(1L, 1L, "SUBJECT", "/uploads/generated/hero-front.png");
+        var style = new ImageReference(2L, 2L, "STYLE_ANCHOR", "/uploads/generated/style-anchor.png");
+        var input = imageConfigs.canonicalize(
+                new ImageGenerationChange(GenerationProviderKey.APIMART, 3L, "gpt-image-2-official",
+                        "月下溪流中的青铜古镜", 1920, 1080, null, List.of(subject, style, subject)), 7L);
+        return GenerationJob.builder()
+                .jobId("job-img-1").userId(7L).projectId(5L).targetVisualId(88L)
+                .provider(GenerationProviderKey.APIMART).configId(3L)
+                .configSnapshotJson(codec.write(GenerationConfigSnapshot.from(resolved)))
+                .requestJson(codec.write(input)).status(GenerationJobStatus.SUBMITTING).build();
     }
 
     /** 验证图片配置选项开放 APIMart 多种常用比例并启用参考图能力。 */

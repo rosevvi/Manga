@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.manga.agent.generation.GenerationProviderKey;
 import com.manga.agent.generation.ImageGenerationChange;
 import com.manga.agent.generation.ImageGenerationConfigService;
-import com.manga.agent.prompt.PromptLanguage;
 import com.manga.common.enums.AssetReferenceRole;
 import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetError;
@@ -20,9 +19,7 @@ import com.manga.mapper.AssetVisualReferenceMapper;
 import com.manga.mapper.CreativeArtifactMapper;
 import com.manga.mapper.ProjectAssetMapper;
 import com.manga.mapper.ScriptChapterAssetRefMapper;
-import com.manga.repository.GenerationMediaObjectRepository;
 import com.manga.repository.ProjectAssetRepository;
-import com.manga.repository.StoryboardShotRepository;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionTemplate;
@@ -145,14 +142,15 @@ class ProjectAssetServiceTests {
         SaveVisual request = new SaveVisual(
                 AssetVisualKind.SIDE,
                 "侧面精修图",
-                "Side profile view of cultivator",
+                "修士侧面立绘",
                 null,
                 1024,
                 1536,
                 null,
                 null,
                 null,
-                List.of(201L));
+                null,
+                List.of(new AssetVisualReferenceItem(201L, AssetReferenceRole.SUBJECT)));
         long savedId = env.service().saveVisual(PROJECT_ID, ASSET_ID, 202L, USER_ID, request);
 
         assertThat(savedId).isEqualTo(202L);
@@ -163,56 +161,20 @@ class ProjectAssetServiceTests {
     }
 
     @Test
-    void resolveAssetPromptLanguageRecognizesChineseMarker() {
-        assertThat(ProjectAssetService.resolveAssetPromptLanguage(null)).isEqualTo(PromptLanguage.EN);
-        assertThat(ProjectAssetService.resolveAssetPromptLanguage("生成资产图片")).isEqualTo(PromptLanguage.EN);
-        assertThat(ProjectAssetService.resolveAssetPromptLanguage("生成资产图片（中文提示词）")).isEqualTo(PromptLanguage.ZH);
-        assertThat(ProjectAssetService.resolveAssetPromptLanguage("promptLanguage=ZH")).isEqualTo(PromptLanguage.ZH);
-        assertThat(ProjectAssetService.resolveAssetPromptLanguage("zh")).isEqualTo(PromptLanguage.ZH);
-    }
-
-    @Test
-    void saveVisualPersistsChineseOnlyPromptAndGenerationSettingsUsesRequestedLanguage() throws Exception {
+    void generationSettingsUsesChinesePromptByDefault() throws Exception {
         var env = createTransactionalEnvironment();
         try (Connection conn = env.dataSource().getConnection(); Statement sql = conn.createStatement()) {
             seedFixture(sql);
         }
         when(env.imageConfigs().canonicalize(any(ImageGenerationChange.class), eq(USER_ID)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
-        when(env.imageConfigs().supportsReferences(any(), any())).thenReturn(true);
 
-        // 仅填写中文提示词（英文为空）时，应完整保存 promptZh 与 negativePromptZh，而非清空
-        SaveVisual chineseOnly = new SaveVisual(
-                AssetVisualKind.FRONT,
-                "中文设定图",
-                "",
-                "",
-                1024,
-                1536,
-                GenerationProviderKey.OPENAI,
-                null,
-                "gpt-image-1",
-                List.of(),
-                "【视图与构图】全身正面设定图。\n【服饰与配饰】青衫束发，纯白背景。",
-                "文字水印");
-        env.service().saveVisual(PROJECT_ID, ASSET_ID, 201L, USER_ID, chineseOnly);
-
-        var savedVisual = env.repository().findVisual(201L).orElseThrow();
-        assertThat(savedVisual.getPrompt()).isEmpty();
-        assertThat(savedVisual.getPromptZh()).isEqualTo("【视图与构图】全身正面设定图。\n【服饰与配饰】青衫束发，纯白背景。");
-        assertThat(savedVisual.getNegativePromptZh()).isEqualTo("文字水印");
-
-        // 选择 ZH 生成时直接提交剥离模块标签后的中文正/负向提示词
-        ImageGenerationChange zhSettings = env.service().generationSettings(PROJECT_ID, 201L, USER_ID, PromptLanguage.ZH);
-        assertThat(zhSettings.prompt())
-                .doesNotContain("【视图与构图】", "【服饰与配饰】")
-                .isEqualTo("全身正面设定图。 青衫束发，纯白背景。\n\n严格避免：文字水印");
-
-        // 英文主源为空时按 EN 生成应报 INVALID_VISUAL
-        assertThatThrownBy(() -> env.service().generationSettings(PROJECT_ID, 201L, USER_ID, PromptLanguage.EN))
-                .isInstanceOf(BusinessException.class)
-                .satisfies(ex -> assertThat(((BusinessException) ex).getResponseCode())
-                        .isEqualTo(ProjectAssetError.INVALID_VISUAL));
+        // 保存后再次编辑的原文不能被项目预设或模块格式化改变。
+        var prompt = "【视图与构图】月下的青铜古镜。\n【画风与渲染】重彩泼墨，大片留白。";
+        env.service().saveVisual(PROJECT_ID, ASSET_ID, 201L, USER_ID, new SaveVisual(
+                AssetVisualKind.FRONT, "设定图", prompt, "", 1024, 1536, GenerationProviderKey.OPENAI,
+                null, "gpt-image-1", List.of(), List.of()));
+        assertThat(env.service().generationSettings(PROJECT_ID, 201L, USER_ID).prompt()).isEqualTo(prompt);
     }
 
     /** 构造基于真实 H2 JDBC 连接与 Spring @Transactional 代理的测试环境。 */
@@ -249,17 +211,14 @@ class ProjectAssetServiceTests {
 
         ProjectService projectService = mock(ProjectService.class);
         MediaStorageService mediaStorage = mock(MediaStorageService.class);
-        GenerationMediaObjectRepository mediaObjects = mock(GenerationMediaObjectRepository.class);
-        AssetVisualReferenceResolver referenceResolver = new AssetVisualReferenceResolver(repository, mediaStorage, mediaObjects);
+        AssetVisualReferenceResolver referenceResolver = new AssetVisualReferenceResolver(repository, mediaStorage);
         AssetVisualGenerationSettingsBuilder settingsBuilder = new AssetVisualGenerationSettingsBuilder(
-                repository, projectService, imageConfigs, referenceResolver);
+                repository, imageConfigs, referenceResolver);
         ProjectAssetService target = new ProjectAssetService(
                 repository,
                 projectService,
                 revisions,
                 mediaStorage,
-                mock(StoryboardShotRepository.class),
-                mock(StoryboardShotService.class),
                 null,
                 referenceResolver,
                 settingsBuilder);
@@ -310,9 +269,7 @@ class ProjectAssetServiceTests {
                     variant_tag VARCHAR(64) NULL,
                     current_artifact_id BIGINT NULL,
                     prompt VARCHAR(6000) NULL,
-                    prompt_zh VARCHAR(6000) NULL,
                     negative_prompt VARCHAR(1000) NULL,
-                    negative_prompt_zh VARCHAR(1000) NULL,
                     image_width INT NULL,
                     image_height INT NULL,
                     provider VARCHAR(24) NULL,
@@ -399,7 +356,7 @@ class ProjectAssetServiceTests {
     }
 
     @Test
-    void saveVisualSupportsCrossAssetReferencesWithRolesAndPrependsRoleGuidance() throws Exception {
+    void saveVisualPreservesCrossAssetReferenceRolesAndOrder() throws Exception {
         var env = createTransactionalEnvironment();
         try (Connection conn = env.dataSource().getConnection(); Statement sql = conn.createStatement()) {
             seedFixture(sql);
@@ -418,7 +375,7 @@ class ProjectAssetServiceTests {
         SaveVisual request = new SaveVisual(
                 AssetVisualKind.SCENE_DESIGN,
                 "村口视角",
-                "Wide establishing shot at village south gate",
+                "村口广角定场",
                 "",
                 1248,
                 832,
@@ -428,9 +385,7 @@ class ProjectAssetServiceTests {
                 List.of(205L, 201L),
                 List.of(
                         new AssetVisualReferenceItem(205L, AssetReferenceRole.WORLD_ENV),
-                        new AssetVisualReferenceItem(201L, AssetReferenceRole.STYLE_ANCHOR)),
-                "村口广角定场",
-                "");
+                        new AssetVisualReferenceItem(201L, AssetReferenceRole.STYLE_ANCHOR)));
 
         long savedId = env.service().saveVisual(PROJECT_ID, 104L, 206L, USER_ID, request);
         assertThat(savedId).isEqualTo(206L);

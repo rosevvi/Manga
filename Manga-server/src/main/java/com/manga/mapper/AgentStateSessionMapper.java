@@ -15,4 +15,7 @@ public interface AgentStateSessionMapper extends BaseMapper<AgentStateSession> {
     List<AgentStateSession> expired(@Param("before") LocalDateTime before, @Param("limit") int limit);
     /** 删除已锁定的过期会话登记。 */
     int deleteSession(@Param("sessionId") String sessionId);
+
+    /** 撤销步骤状态写入许可。 */
+    int retireSession(@Param("sessionId") String sessionId, @Param("actor") String actor);
 }

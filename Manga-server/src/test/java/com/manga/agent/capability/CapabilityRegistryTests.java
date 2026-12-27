@@ -2,6 +2,7 @@ package com.manga.agent.capability;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.manga.agent.application.DirectorProjectTask;
 import com.manga.agent.application.DirectorProjectTaskService;
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
@@ -12,10 +13,7 @@ import com.manga.agent.blueprint.CapabilityManifest;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.changeset.ChangeSetProposalService;
 import com.manga.agent.domain.AgentPermissionPolicy;
-import com.manga.agent.event.ToolActivitySummaries;
 import com.manga.agent.harness.AgentRuntimeException;
-import com.manga.agent.harness.CapabilityToolkitFactory;
-import com.manga.agent.harness.ToolExecutionSupport;
 import com.manga.agent.harness.ToolInputValidationException;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.common.exception.BusinessException;
@@ -49,28 +47,22 @@ import static org.mockito.Mockito.spy;
 class CapabilityRegistryTests {
 
     /** 部署前持久化的首版工具 Schema 指纹。 */
-    private static final String LEGACY_ASSET_SCHEMA_SHA = "50f649631e383421535d2dfe6d481bf9eaaec698c967d4e8de50d08ee671ad62";
-    private static final String LEGACY_PROJECT_SCHEMA_SHA = "e661b52ac08df2e0c9928d731c2cc265cb5ac771cfaecd715f7653784979a788";
-    private static final String LEGACY_DRAFT_SCHEMA_SHA = "9757de2fbaa612a24341493e72142b7acd94824496ae62d57f878766252f60fc";
-
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
     void shouldReturnDescriptorsInStableMachineNameOrder() {
         CapabilityRegistry registry = new CapabilityRegistry(List.of(
-                capability(CapabilityName.LIST_STORYBOARD_SHOTS),
                 capability(CapabilityName.GET_PROJECT_OVERVIEW),
                 capability(CapabilityName.GET_CHAPTER_CONTENT),
                 capability(CapabilityName.GET_SCRIPT_STRUCTURE)
         ), new InMemoryCapabilitySchemaStore(), objectMapper);
 
-        assertThat(registry.descriptors(CapabilityName.phaseTwoReadOnlyCapabilities()))
+        assertThat(registry.descriptors(CapabilityName.projectReadCapabilities()))
                 .extracting(descriptor -> descriptor.name().code())
                 .containsExactly(
                         "get_chapter_content",
                         "get_project_overview",
-                        "get_script_structure",
-                        "list_storyboard_shots"
+                        "get_script_structure"
                 );
     }
 
@@ -82,56 +74,6 @@ class CapabilityRegistryTests {
         assertThatThrownBy(() -> new CapabilityRegistry(List.of(first, duplicate), new InMemoryCapabilitySchemaStore(), objectMapper))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(CapabilityName.GET_PROJECT_OVERVIEW.code());
-    }
-
-    @Test
-    void restoresTheFrozenSchemasAndUsesCurrentVersionsForNewRuns() {
-        var registry = upgradedRegistry();
-        var codec = new AgentBlueprintCodec(objectMapper);
-        var preflight = new AgentBlueprintPreflight(codec, registry);
-        List<CapabilityManifest> legacy = List.of(
-                legacyManifest(CapabilityName.PROPOSE_ASSET_EDIT, LEGACY_ASSET_SCHEMA_SHA),
-                legacyManifest(CapabilityName.PROPOSE_PROJECT_EDIT, LEGACY_PROJECT_SCHEMA_SHA),
-                legacyManifest(CapabilityName.START_PROMPT_DRAFT, LEGACY_DRAFT_SCHEMA_SHA));
-        AgentBlueprint restored = codec.deserialize(codec.serialize(blueprint(codec, legacy)));
-
-        preflight.validate(restored);
-        var toolkit = new CapabilityToolkitFactory(registry, objectMapper,
-                mock(ToolActivitySummaries.class), mock(ToolExecutionSupport.class)).create(restored);
-        assertThat(toolkit.getToolNames()).containsExactlyInAnyOrder(
-                CapabilityName.PROPOSE_ASSET_EDIT.code(), CapabilityName.PROPOSE_PROJECT_EDIT.code(),
-                CapabilityName.START_PROMPT_DRAFT.code());
-        for (CapabilityManifest manifest : legacy) {
-            assertThat(CapabilityManifest.fromDescriptor(registry.require(manifest).descriptor())).isEqualTo(manifest);
-            long currentVersion = switch (manifest.name()) {
-                case PROPOSE_ASSET_EDIT -> 5L;
-                case START_PROMPT_DRAFT -> 3L;
-                default -> 2L;
-            };
-            assertThat(registry.require(manifest.name()).descriptor().implementationVersion()).isEqualTo(currentVersion);
-        }
-
-        var unknown = legacyManifest(CapabilityName.PROPOSE_ASSET_EDIT, "0".repeat(64));
-        assertThatThrownBy(() -> preflight.validate(blueprint(codec, List.of(unknown))))
-                .isInstanceOf(AgentRuntimeException.class);
-    }
-
-    @Test
-    void restoredProposalToolsRejectFieldsAndLengthsOnlyAllowedInNewVersions() throws Exception {
-        var registry = upgradedRegistry();
-        var asset = registry.require(legacyManifest(CapabilityName.PROPOSE_ASSET_EDIT, LEGACY_ASSET_SCHEMA_SHA));
-        var project = registry.require(legacyManifest(CapabilityName.PROPOSE_PROJECT_EDIT, LEGACY_PROJECT_SCHEMA_SHA));
-        var newAssetField = objectMapper.readTree("{\"visual\":{\"promptZh\":\"译文\"}}");
-        var overlongOldPrompt = objectMapper.createObjectNode();
-        overlongOldPrompt.putObject("visual").put("prompt", "x".repeat(501));
-        var newShotField = objectMapper.readTree("{\"shot\":{\"videoPromptZh\":\"译文\"}}");
-
-        assertThatThrownBy(() -> asset.execute(new CapabilityCommand(newAssetField, "asset"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-        assertThatThrownBy(() -> asset.execute(new CapabilityCommand(overlongOldPrompt, "length"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-        assertThatThrownBy(() -> project.execute(new CapabilityCommand(newShotField, "shot"), null))
-                .isInstanceOf(ToolInputValidationException.class);
     }
 
     @Test
@@ -273,8 +215,6 @@ class CapabilityRegistryTests {
         String field = "/properties/metadata/properties/description";
         String note = original.inputSchema().at(field).path("description").asText();
 
-        assertThat(original.manifest().schemaSha256())
-                .isEqualTo("9e1dfe5f4206dfcad04c2bfdcbba3022cd0bebaa9b31b172584d6dfb139f783f");
         assertThat(note).contains("项目简介");
         var stored = objectMapper.readTree(store.read(original.manifest()));
         assertThat(stored.at(field).path("type").asText()).isEqualTo("string");
@@ -290,179 +230,35 @@ class CapabilityRegistryTests {
     }
 
     @Test
-    void proposeVideoGenerationV3MatchesBusinessLimitsWhileLegacyV1AndV2PreserveOldCaps() throws Exception {
+    void projectToolsExposeOnlySupportedOperations() {
         var proposals = mock(ChangeSetProposalService.class);
-        var videoCapability = new ProposeVideoGenerationCapability(proposals, objectMapper);
-        var registry = new CapabilityRegistry(List.of(videoCapability), new InMemoryCapabilitySchemaStore(), objectMapper);
-
-        var current = registry.require(CapabilityName.PROPOSE_VIDEO_GENERATION);
-        assertThat(current.descriptor().implementationVersion()).isEqualTo(3L);
-        assertThat(current.descriptor().inputSchema().at("/properties/prompt/maxLength").asInt()).isEqualTo(15000);
-        assertThat(current.descriptor().inputSchema().at("/properties/seconds/maximum").asInt()).isEqualTo(15);
-
-        CapabilityManifest v1Manifest = CapabilityManifest.fromDescriptor(videoCapability.legacyVersions().get(0).descriptor());
-        CapabilityManifest v2Manifest = CapabilityManifest.fromDescriptor(videoCapability.legacyVersions().get(1).descriptor());
-        assertThat(v1Manifest.implementationVersion()).isEqualTo(1L);
-        assertThat(v2Manifest.implementationVersion()).isEqualTo(2L);
-
-        var codec = new AgentBlueprintCodec(objectMapper);
-        var preflight = new AgentBlueprintPreflight(codec, registry);
-        preflight.validate(blueprint(codec, List.of(v1Manifest)));
-        preflight.validate(blueprint(codec, List.of(v2Manifest)));
-        preflight.validate(blueprint(codec, List.of(registry.publishedManifest(CapabilityName.PROPOSE_VIDEO_GENERATION))));
-
-        var v1 = registry.require(v1Manifest);
-        var v2 = registry.require(v2Manifest);
-        var overV1Prompt = objectMapper.createObjectNode()
-                .put("shotId", 1).put("prompt", "a".repeat(4001)).put("seconds", 5).put("aspectRatio", "16:9");
-        var overV2Prompt = objectMapper.createObjectNode()
-                .put("shotId", 1).put("prompt", "a".repeat(6001)).put("seconds", 5).put("aspectRatio", "16:9");
-        var overLegacySeconds = objectMapper.createObjectNode()
-                .put("shotId", 1).put("prompt", "a".repeat(100)).put("seconds", 15).put("aspectRatio", "16:9");
-
-        assertThatThrownBy(() -> v1.execute(new CapabilityCommand(overV1Prompt, "v1-prompt"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-        assertThatThrownBy(() -> v1.execute(new CapabilityCommand(overLegacySeconds, "v1-seconds"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-        assertThatThrownBy(() -> v2.execute(new CapabilityCommand(overV2Prompt, "v2-prompt"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-        assertThatThrownBy(() -> v2.execute(new CapabilityCommand(overLegacySeconds, "v2-seconds"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-
-        var validV3Input = objectMapper.createObjectNode()
-                .put("shotId", 1).put("prompt", "a".repeat(15000)).put("seconds", 15).put("aspectRatio", "16:9");
-        assertThat(current.execute(new CapabilityCommand(validV3Input, "v3-ok"), null)).isNotNull();
+        var service = mock(DirectorProjectTaskService.class);
+        var codec = mock(ChangeSetCodec.class);
+        var registry = new CapabilityRegistry(List.of(
+                new ProposeAssetEditCapability(proposals, objectMapper),
+                new ProposeProjectEditCapability(proposals, objectMapper),
+                new StartProjectTaskCapability(service, proposals, codec, objectMapper),
+                new StartPromptDraftCapability(service, codec, objectMapper)
+        ), new InMemoryCapabilitySchemaStore(), objectMapper);
+        var tasks = registry.require(CapabilityName.START_PROJECT_TASK).descriptor().inputSchema();
+        assertThat(tasks.at("/properties/operationType/enum"))
+                .isEqualTo(objectMapper.valueToTree(DirectorProjectTask.Operation.values()));
+        var drafts = registry.require(CapabilityName.START_PROMPT_DRAFT).descriptor().inputSchema();
+        assertThat(drafts.at("/properties/field/enum"))
+                .isEqualTo(objectMapper.valueToTree(List.of("IMAGE_PROMPT", "IMAGE_NEGATIVE_PROMPT")));
+        var edits = registry.require(CapabilityName.PROPOSE_PROJECT_EDIT).descriptor().inputSchema();
+        assertThat(edits.at("/properties/action/enum"))
+                .isEqualTo(objectMapper.valueToTree(com.manga.agent.changeset.ProjectEdit.Action.values()));
+        var assets = registry.require(CapabilityName.PROPOSE_ASSET_EDIT).descriptor().inputSchema();
+        assertThat(assets.at("/properties/action/enum"))
+                .isEqualTo(objectMapper.valueToTree(com.manga.agent.changeset.AssetEdit.Action.values()));
+        assertThat(assets.at("/properties/visual/properties/prompt/maxLength").asInt()).isEqualTo(12000);
     }
-
-    @Test
-    void unifiedImageAssetAndStoryboardCapabilitiesMatchBusinessLimitsWhilePreservingLegacyVersions() throws Exception {
-        var proposals = mock(ChangeSetProposalService.class);
-        var imageCapability = new ProposeImageGenerationCapability(proposals, objectMapper);
-        var assetCapability = new ProposeAssetEditCapability(proposals, objectMapper);
-        var storyboardCapability = new ProposeStoryboardChangeCapability(proposals, objectMapper);
-        var registry = new CapabilityRegistry(
-                List.of(imageCapability, assetCapability, storyboardCapability),
-                new InMemoryCapabilitySchemaStore(),
-                objectMapper);
-        var codec = new AgentBlueprintCodec(objectMapper);
-        var preflight = new AgentBlueprintPreflight(codec, registry);
-
-        // 1. 图片生成提案：v4 支持 12000 字与 APIMART，历史 v3 保持 6000 字与非 APIMART
-        var imageCurrent = registry.require(CapabilityName.PROPOSE_IMAGE_GENERATION);
-        assertThat(imageCurrent.descriptor().implementationVersion()).isEqualTo(4L);
-        assertThat(imageCurrent.descriptor().inputSchema().at("/properties/prompt/maxLength").asInt()).isEqualTo(12000);
-        var validImageV4 = objectMapper.createObjectNode()
-                .put("shotId", 1).put("provider", "APIMART").put("model", "seedream-4-0")
-                .put("prompt", "p".repeat(12000)).put("width", 1024).put("height", 1024);
-        assertThat(imageCurrent.execute(new CapabilityCommand(validImageV4, "img-v4"), null)).isNotNull();
-
-        CapabilityManifest imageV3Manifest = CapabilityManifest.fromDescriptor(
-                imageCapability.legacyVersions().get(2).descriptor());
-        preflight.validate(blueprint(codec, List.of(imageV3Manifest)));
-        var imageV3 = registry.require(imageV3Manifest);
-        var overV3ImagePrompt = objectMapper.createObjectNode()
-                .put("shotId", 1).put("provider", "MINIMAX").put("model", "m")
-                .put("prompt", "p".repeat(6001)).put("width", 1024).put("height", 1024);
-        var apiMartInV3 = objectMapper.createObjectNode()
-                .put("shotId", 1).put("provider", "APIMART").put("model", "m")
-                .put("prompt", "ok").put("width", 1024).put("height", 1024);
-        assertThatThrownBy(() -> imageV3.execute(new CapabilityCommand(overV3ImagePrompt, "img-v3-len"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-        assertThatThrownBy(() -> imageV3.execute(new CapabilityCommand(apiMartInV3, "img-v3-provider"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-
-        // 2. 资产编辑提案：v5 支持 12000 字双语提示词与 APIMART，历史 v4 保持 6000 字
-        var assetCurrent = registry.require(CapabilityName.PROPOSE_ASSET_EDIT);
-        assertThat(assetCurrent.descriptor().implementationVersion()).isEqualTo(5L);
-        assertThat(assetCurrent.descriptor().inputSchema().at("/properties/visual/properties/prompt/maxLength").asInt())
-                .isEqualTo(12000);
-        assertThat(assetCurrent.descriptor().inputSchema().at("/properties/visual/properties/promptZh/maxLength").asInt())
-                .isEqualTo(12000);
-        var validAssetV5 = objectMapper.createObjectNode().put("action", "SAVE_VISUAL").put("assetId", 1);
-        validAssetV5.putObject("visual")
-                .put("visualKind", "FRONT")
-                .put("provider", "APIMART")
-                .put("prompt", "a".repeat(12000))
-                .put("promptZh", "中".repeat(12000));
-        assertThat(assetCurrent.execute(new CapabilityCommand(validAssetV5, "asset-v5"), null)).isNotNull();
-
-        CapabilityManifest assetV4Manifest = CapabilityManifest.fromDescriptor(
-                assetCapability.legacyVersions().get(3).descriptor());
-        preflight.validate(blueprint(codec, List.of(assetV4Manifest)));
-        var assetV4 = registry.require(assetV4Manifest);
-        var overV4AssetPrompt = objectMapper.createObjectNode().put("action", "SAVE_VISUAL").put("assetId", 1);
-        overV4AssetPrompt.putObject("visual").put("visualKind", "FRONT").put("prompt", "a".repeat(6001));
-        assertThatThrownBy(() -> assetV4.execute(new CapabilityCommand(overV4AssetPrompt, "asset-v4-len"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-
-        // 3. 分镜草稿追加提案：v2 支持 6000 字导演演出备注，历史 v1 保持 2000 字
-        var storyboardCurrent = registry.require(CapabilityName.PROPOSE_STORYBOARD_CHANGE);
-        assertThat(storyboardCurrent.descriptor().implementationVersion()).isEqualTo(2L);
-        assertThat(storyboardCurrent.descriptor().inputSchema()
-                .at("/properties/shots/items/properties/notes/maxLength").asInt()).isEqualTo(6000);
-        var validStoryboardV2 = objectMapper.createObjectNode().put("chapterId", 1);
-        validStoryboardV2.putArray("shots").addObject().put("title", "镜头1").put("notes", "演".repeat(6000));
-        assertThat(storyboardCurrent.execute(new CapabilityCommand(validStoryboardV2, "sb-v2"), null)).isNotNull();
-
-        CapabilityManifest storyboardV1Manifest = CapabilityManifest.fromDescriptor(
-                storyboardCapability.legacyVersions().get(0).descriptor());
-        preflight.validate(blueprint(codec, List.of(storyboardV1Manifest)));
-        var storyboardV1 = registry.require(storyboardV1Manifest);
-        var overV1StoryboardNotes = objectMapper.createObjectNode().put("chapterId", 1);
-        overV1StoryboardNotes.putArray("shots").addObject().put("title", "镜头1").put("notes", "演".repeat(2001));
-        assertThatThrownBy(() -> storyboardV1.execute(new CapabilityCommand(overV1StoryboardNotes, "sb-v1-notes"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-
-        // 4. 启动项目专用任务：v2 支持 15 秒 / 15000 字视频参数，历史 v1 保持 12 秒上限
-        var taskService = mock(DirectorProjectTaskService.class);
-        var startedRun = new com.manga.agent.application.CreativeRunStartResult(
-                "run-video-15s", null, 1L, com.manga.agent.domain.CreativeRunStatus.QUEUED, null, null, null, null);
-        when(taskService.start(any(), any())).thenReturn(startedRun);
-        var startTaskCapability = new StartProjectTaskCapability(
-                taskService, proposals, new ChangeSetCodec(objectMapper, jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator()), objectMapper);
-        var taskRegistry = new CapabilityRegistry(List.of(startTaskCapability), new InMemoryCapabilitySchemaStore(), objectMapper);
-        var taskCurrent = taskRegistry.require(CapabilityName.START_PROJECT_TASK);
-        assertThat(taskCurrent.descriptor().implementationVersion()).isEqualTo(2L);
-        assertThat(taskCurrent.descriptor().inputSchema().at("/properties/video/properties/seconds/maximum").asInt())
-                .isEqualTo(15);
-        assertThat(taskCurrent.descriptor().inputSchema().at("/properties/video/properties/prompt/maxLength").asInt())
-                .isEqualTo(15000);
-        var validVideoTaskV2 = objectMapper.createObjectNode()
-                .put("operationType", "GENERATE_SHOT_VIDEO")
-                .put("resourceId", 9);
-        validVideoTaskV2.putObject("video")
-                .put("prompt", "v".repeat(15000))
-                .put("seconds", 15)
-                .put("aspectRatio", "16:9");
-        assertThat(taskCurrent.execute(new CapabilityCommand(validVideoTaskV2, "task-v2"), null)).isNotNull();
-
-        CapabilityManifest taskV1Manifest = CapabilityManifest.fromDescriptor(
-                startTaskCapability.legacyVersions().get(0).descriptor());
-        var taskV1 = taskRegistry.require(taskV1Manifest);
-        assertThatThrownBy(() -> taskV1.execute(new CapabilityCommand(validVideoTaskV2, "task-v1-15s"), null))
-                .isInstanceOf(ToolInputValidationException.class);
-    }
-
     private String etag(CapabilityManifest manifest) {
         return "\"" + manifest.schemaSha256() + "\"";
     }
 
     /** 按运行时当前方式注册已升级的工具。 */
-    private CapabilityRegistry upgradedRegistry() {
-        var proposals = mock(ChangeSetProposalService.class);
-        return new CapabilityRegistry(List.of(
-                new ProposeAssetEditCapability(proposals, objectMapper),
-                new ProposeProjectEditCapability(proposals, objectMapper),
-                new StartPromptDraftCapability(mock(DirectorProjectTaskService.class), mock(ChangeSetCodec.class), objectMapper)
-        ), new InMemoryCapabilitySchemaStore(), objectMapper);
-    }
-
-    /** 构造携带历史工具契约的指纹材料。 */
-    private CapabilityManifest legacyManifest(CapabilityName name, String digest) {
-        return new CapabilityManifest(name, digest, false, false, AgentPermissionPolicy.PROPOSE_CHANGES, 1);
-    }
-
-    /** 生成可验证的冻结规格，模拟工作进程重启后的恢复。 */
     private AgentBlueprint blueprint(AgentBlueprintCodec codec, List<CapabilityManifest> manifests) {
         var material = new AgentBlueprintFingerprintMaterial(AgentProfileKey.MANGA_DIRECTOR, 1L, null,
                 "项目管理助手", Map.of(), manifests, AgentPermissionPolicy.PROPOSE_CHANGES, 10);

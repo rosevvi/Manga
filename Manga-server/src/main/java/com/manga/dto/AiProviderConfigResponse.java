@@ -62,7 +62,7 @@ public record AiProviderConfigResponse(
         /** 最后更新时间。 */
         LocalDateTime updatedAt,
         /** 用户显式声明的自定义视频模型能力覆盖（为空表示使用内置目录）。 */
-        VideoCapabilityOverride capabilityOverride
+        ModelCapabilityOverride capabilityOverride
 ) {
     /** 兼容旧构造器。 */
     public AiProviderConfigResponse(

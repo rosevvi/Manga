@@ -106,8 +106,6 @@ manga:
     public-path: ${MANGA_UPLOAD_PUBLIC_PATH:/uploads}
     # 单张上传图片的大小上限，支持 MB 等容量单位。
     max-image-size: ${MANGA_UPLOAD_MAX_IMAGE_SIZE:8MB}
-    # 单段上传音频的大小上限，支持 MB 等容量单位。
-    max-audio-size: ${MANGA_UPLOAD_MAX_AUDIO_SIZE:15MB}
   # 媒体文件的对象存储配置。
   storage:
     aliyun-oss:
@@ -185,8 +183,6 @@ manga:
       fake-duration: 15s
       # 单张 PNG 的最大字节数，范围 1024 到 33554432。
       max-media-bytes: 20971520
-      # 单段视频成片流式下载的最大字节数，范围 1024 到 2147483648（默认 1GB）。
-      max-video-bytes: ${MANGA_GENERATION_MAX_VIDEO_BYTES:1073741824}
       # 生成请求的完整等待超时，独立于连接检测的短超时。
       http-timeout: 5m
       # 平台异步中继 HMAC 密钥，至少 32 字符；空时关闭，当前仅供 Fake 验证。
@@ -239,12 +235,6 @@ manga:
       director-profile-version: 5
       # Director 单次调用允许的最大模型推理轮次，达到限制后失败。
       director-max-turns: 12
-      # 只读剧本解析 Agent 的系统提示词资源位置。
-      script-parser-prompt-resource: classpath:agent/profiles/script-parser-system.md
-      # 剧本解析 Profile 的语义版本，参与 Blueprint 指纹计算。
-      script-parser-profile-version: 1
-      # 剧本解析单次调用允许的最大模型推理轮次，需覆盖章节读取与报告生成。
-      script-parser-max-turns: 24
       # 模型上下文窗口，单位：token，最小值为 1024；Harness 在约 75% 窗口时执行语义压缩。
       context-window: ${MANGA_CREATIVE_AGENT_CONTEXT_WINDOW:32768}
       # 请求级 Harness 隔离、状态会话互斥及共享 Kernel 资源限制。
@@ -257,18 +247,6 @@ manga:
         kernel-acquire-timeout: ${MANGA_CREATIVE_AGENT_KERNEL_ACQUIRE_TIMEOUT:5s}
         # 应用关闭时等待活跃 KernelHandle 和 HarnessLease 释放的最长时间。
         shutdown-drain-timeout: ${MANGA_CREATIVE_AGENT_SHUTDOWN_DRAIN_TIMEOUT:30s}
-    # 运行时临时 Worker 的执行资源限制。
-    dynamic-agent:
-      # 含修订的临时节点总数。
-      max-agents: 6
-      # 单 Run 不同临时执行规格的上限，全局仍受 Kernel 池约束。
-      max-kernels: 4
-      # 累计最大推理轮数预留，包含失败的执行。
-      max-reserved-turns: 64
-      # 临时 Worker 每次最大推理轮数。
-      max-turns: 8
-      # 累计临时提示词字符数。
-      max-prompt-characters: 18000
     # 模型调用容量、限流和故障治理。
     operations:
       # 每个模型配置跨实例的并发上限。
@@ -289,8 +267,6 @@ manga:
       archive-max-rows: 10000
     # 管理员专业 Agent 配置、版本与只读测试边界。
     profile-management:
-      # 平台配置身份总数上限，包含内置定义。
-      max-profiles: 100
       # 每个身份保留的最大版本数，不自动删除发布历史。
       max-versions: 100
       # 管理员真实只读测试的推理轮数上限，预览不调用模型。
@@ -307,16 +283,12 @@ manga:
       keep-alive: 60s
       # 关闭时等待执行资源释放的最长时间。
       await-termination: 30s
-      # 提示词草稿、演出设计与美术概念深化专用隔离线程池常驻线程数。
+      # 提示词草稿与美术概念深化专用隔离线程池常驻线程数。
       prompt-draft-core-pool-size: 12
       # 提示词草稿与概念深化专用隔离线程池最大线程数。
       prompt-draft-max-pool-size: 16
       # 提示词草稿与概念深化专用隔离线程池队列容量。
       prompt-draft-queue-capacity: 128
-    # 评审失败后的用户修订确认；等待不占模型资源，也不消耗执行时限。
-    repair:
-      # 单份确认单最多等待多久，过期后取消任务但保留候选。
-      confirmation-ttl: ${MANGA_CREATIVE_REPAIR_CONFIRMATION_TTL:24h}
     # 消息投影独立消费已提交事件，饱和时由持久化水位补偿。
     projection:
       # 投影线程上限，与 Journal 和模型执行线程隔离。
@@ -345,28 +317,6 @@ manga:
       reasoning-flush-interval: ${MANGA_CREATIVE_JOURNAL_REASONING_FLUSH_INTERVAL:1200ms}
       # 思考过程通道单次冲刷 UTF-8 字节阈值。
       reasoning-max-bytes: ${MANGA_CREATIVE_JOURNAL_REASONING_MAX_BYTES:4096}
-    # 多 Agent 协作；预算在 Run 受理时冻结，Worker 只产出候选内容，业务写入仍须审批。
-    collaboration:
-      # 每个 Run 的步骤总数上限，包含根、Worker 和汇合节点。
-      max-steps: 32
-      # 根深度为零；首版仅允许 Director 委派，不开放 Worker 递归委派。
-      max-depth: 3
-      # 同 Run 同时持有执行租约的步骤数上限，不代表进程线程池容量。
-      max-parallel: 3
-      # 首轮计划之外的修订轮数，耗尽时不再调用模型。
-      max-repair-rounds: 2
-      # 含故障重试的模型执行次数总额。
-      max-invocations: 24
-      # 按每次 Blueprint.maxTurns + 1 保守预留推理轮数。
-      max-reserved-turns: 256
-      # 一次委派最多创建的 Worker 数量。
-      max-batch-size: 8
-      # 单份结构化结果的序列化字符上限，候选正文不会完整拼接进父上下文。
-      max-result-characters: 24000
-      # 内置编剧、分镜导演与连续性评审师的提示词语义版本。
-      worker-profile-version: 1
-      # Worker 每次执行允许的最大推理轮次。
-      worker-max-turns: 8
     # 事务提交后立即调度之外的持久化补偿投递。
     dispatch-outbox:
       # 扫描待投递 Dispatch Outbox 的间隔，用于补偿遗漏或失败的调度信号。
@@ -385,8 +335,6 @@ manga:
       outbox-retry-base: ${MANGA_CREATIVE_DISPATCH_OUTBOX_RETRY_BASE:1s}
       # 调度投递重试退避允许达到的最大时长。
       outbox-retry-max: ${MANGA_CREATIVE_DISPATCH_OUTBOX_RETRY_MAX:1m}
-      # 阶段一模拟执行器两段输出之间的间隔，设为 0ms 可取消模拟等待。
-      fake-delta-interval: ${MANGA_CREATIVE_FAKE_DELTA_INTERVAL:100ms}
       # 单轮 Outbox 投递或恢复扫描的最大记录数，单位：条。
       batch-size: ${MANGA_CREATIVE_BATCH_SIZE:100}
     # 创建 Run 和事件时冻结的契约版本及运行期限。

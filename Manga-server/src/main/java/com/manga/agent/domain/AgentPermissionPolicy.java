@@ -13,7 +13,7 @@ public enum AgentPermissionPolicy {
     PROPOSE_CHANGES(10),
     /** 允许在用户明确确认后应用变更或提交高成本作业。 */
     CONFIRM_SIDE_EFFECTS(20),
-    /** 在用户授权范围和预算内执行受限自动化。 */
+    /** 在用户授权范围内执行受限自动化。 */
     AUTOMATION(30);
 
     /** 权限层级，仅用于显式权限包含判断。 */

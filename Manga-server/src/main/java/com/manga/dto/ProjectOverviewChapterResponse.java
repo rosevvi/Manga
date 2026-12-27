@@ -5,7 +5,7 @@ import lombok.Builder;
 
 import java.time.LocalDateTime;
 
-/** 按章节聚合的剧本、资产、分镜与视频推进状态。 */
+/** 按章节聚合的剧本与资产推进状态。 */
 @Builder
 public record ProjectOverviewChapterResponse(
         /** 剧本章节主键。 */
@@ -26,14 +26,6 @@ public record ProjectOverviewChapterResponse(
         int assetCount,
         /** 本章引用且已有图片预览的资产数。 */
         int assetReadyCount,
-        /** 归属本章的镜头数。 */
-        int shotCount,
-        /** 本章已设置画面图片的镜头数。 */
-        int shotWithImageCount,
-        /** 本章当前用户已有成功发布视频的镜头数。 */
-        int shotWithVideoCount,
-        /** 归属本章的镜头时长之和，单位为秒。 */
-        int durationSeconds,
         /** 章节的最后更新时间。 */
         LocalDateTime updatedAt
 ) {

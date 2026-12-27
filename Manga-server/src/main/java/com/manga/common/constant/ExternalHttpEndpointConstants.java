@@ -13,10 +13,6 @@ public final class ExternalHttpEndpointConstants {
     public static final String WECHAT_QR_CODE_CREATE_PATH = "/cgi-bin/qrcode/create";
     /** OpenAI 兼容模型列表路径。 */
     public static final String OPENAI_MODELS_PATH = "/v1/models";
-    /** OpenAI 兼容聊天补全路径。 */
-    public static final String OPENAI_CHAT_COMPLETIONS_PATH = "/v1/chat/completions";
-    /** OpenAI Responses 路径。 */
-    public static final String OPENAI_RESPONSES_PATH = "/v1/responses";
     /** Gemini 模型列表路径。 */
     public static final String GEMINI_MODELS_PATH = "/v1beta/models";
     /** DashScope 兼容模型列表路径。 */

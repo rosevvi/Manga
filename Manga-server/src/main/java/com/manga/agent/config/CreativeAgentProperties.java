@@ -17,12 +17,6 @@ public record CreativeAgentProperties(
         @Min(1) long directorProfileVersion,
         /** Director 单次调用允许的最大推理轮次。 */
         @Min(1) int directorMaxTurns,
-        /** 剧本解析 Agent 系统提示词的类路径资源。 */
-        @NotBlank String scriptParserPromptResource,
-        /** 剧本解析 Agent 定义版本，语义变化时必须递增。 */
-        @Min(1) long scriptParserProfileVersion,
-        /** 剧本解析 Agent 单次调用允许的最大推理轮次。 */
-        @Min(1) int scriptParserMaxTurns,
         /** 内置 Agent 默认模型上下文窗口大小。 */
         @Min(1024) int contextWindow
 ) {

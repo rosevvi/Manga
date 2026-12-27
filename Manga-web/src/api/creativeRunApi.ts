@@ -1,10 +1,21 @@
 import { authorizedRequest } from './authorizedApi'
 import { streamSseJson } from './sseClient'
-import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_TRIGGER } from '../constants/creative'
+import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE, CREATIVE_TRIGGER } from '../constants/creative'
 import type { ManualCreativeRunReceipt } from '@/types/project'
 
 /** Creative Run 的稳定后端路径。 */
 export const CREATIVE_RUN_ENDPOINT = '/creative-runs'
+
+export function generateAssetImage(accessToken: string, projectId: number | string, visualId: number) {
+  return createManualRun(accessToken, {
+    requestId: globalThis.crypto.randomUUID(),
+    projectId,
+    operationType: CREATIVE_OPERATION.GENERATE_ASSET_IMAGE,
+    target: { resourceType: CREATIVE_RESOURCE.ASSET_VISUAL, resourceId: visualId },
+    permissionPolicy: CREATIVE_PERMISSION.PROPOSE_CHANGES,
+    instruction: '生成资产图片',
+  })
+}
 
 export interface ConversationRunRequest {
   requestId: string
@@ -12,7 +23,6 @@ export interface ConversationRunRequest {
   projectId?: string | number | null
   permissionPolicy?: string | null
   instruction: string
-  agentProfileId?: string | null
   modelConfigId?: string | number | null
   autoApplyChanges?: boolean
   autoApproveRiskyChanges?: boolean
@@ -50,7 +60,6 @@ export function createConversationRun(accessToken: string, request: Conversation
         request.permissionPolicy ||
         (request.projectId ? CREATIVE_PERMISSION.PROPOSE_CHANGES : CREATIVE_PERMISSION.READ_ONLY),
       instruction: request.instruction,
-      agentProfileId: request.agentProfileId || null,
       modelConfigId: request.modelConfigId || null,
       autoApplyChanges: request.autoApplyChanges === true,
       autoApproveRiskyChanges: request.autoApproveRiskyChanges === true,
@@ -92,23 +101,6 @@ export function getCreativeRunTimeline(accessToken: string, runId: string, after
   return authorizedRequest(
     accessToken,
     `${CREATIVE_RUN_ENDPOINT}/${encodeURIComponent(runId)}/timeline?afterSequence=${afterSequence}&limit=${limit}`,
-  )
-}
-
-/** 从数据库恢复协作计划、依赖图、当前执行角色和预算。 */
-export function getCreativeRunGraph(accessToken: string, runId: string) {
-  return authorizedRequest(
-    accessToken,
-    `${CREATIVE_RUN_ENDPOINT}/${encodeURIComponent(runId)}/graph`,
-  )
-}
-
-/** ALL_SUCCESS 首版停止任意未完成步骤会取消整个 Run。 */
-export function cancelCreativeStep(accessToken: string, runId: string, stepId: string) {
-  return authorizedRequest(
-    accessToken,
-    `${CREATIVE_RUN_ENDPOINT}/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/cancel`,
-    { method: 'POST' },
   )
 }
 
@@ -155,26 +147,4 @@ export function streamCreativeRunEvents(
     signal,
     errorMessage: 'Unable to open Creative Run event stream',
   })
-}
-
-/** 查询需用户确认的修订与已有候选，结果不包含模型执行配置。 */
-export async function getRepairDecisions(accessToken: string, runId: string) {
-  return authorizedRequest(accessToken, `${CREATIVE_RUN_ENDPOINT}/${runId}/repair-decisions`)
-}
-
-/** 幂等授权修订或结束；不调用 ChangeSet 批准接口。 */
-export async function decideRepair(
-  accessToken: string,
-  runId: string,
-  decisionId: string | number,
-  request: Record<string, unknown>,
-) {
-  return authorizedRequest(
-    accessToken,
-    `${CREATIVE_RUN_ENDPOINT}/${runId}/repair-decisions/${decisionId}/decide`,
-    {
-      method: 'POST',
-      body: JSON.stringify(request),
-    },
-  )
 }

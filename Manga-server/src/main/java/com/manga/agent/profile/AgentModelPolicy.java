@@ -12,7 +12,7 @@ import java.util.Objects;
 
 /** 约束模型选择，不接受密钥、连接地址或其他用户的配置主键。 */
 public record AgentModelPolicy(
-        /** 根模型选择方式；Worker 始终继承父快照。 */ @NotNull AgentModelSelection selection,
+        /** 模型选择方式。 */ @NotNull AgentModelSelection selection,
         /** 允许的供应商，空集合表示平台支持的全部对话供应商。 */ @NotNull @Size(max = 16) Set<@NotNull AiProviderType> providers,
         /** 允许的模型名称，空集合表示不限制名称。 */ @NotNull @Size(max = 32) Set<@NotBlank @Size(max = 128) String> models
 ) {

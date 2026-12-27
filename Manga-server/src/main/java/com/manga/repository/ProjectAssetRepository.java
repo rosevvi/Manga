@@ -2,8 +2,6 @@ package com.manga.repository;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
-import com.manga.agent.domain.SystemActor;
 import com.manga.common.enums.ProjectAssetKind;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.AssetVisualReference;
@@ -17,11 +15,9 @@ import com.manga.mapper.ProjectAssetMapper;
 import com.manga.mapper.ScriptChapterAssetRefMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
-import org.springframework.util.StringUtils;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /** 批量读取资产、图片项和引用，所有领域写入由服务统一控制。 */
@@ -62,21 +58,6 @@ public class ProjectAssetRepository {
     /** 清空指向指定母场景的全部子场景归属关系。 */
     public int clearParentAssetReferences(long projectId, long parentAssetId, String actor) {
         return assets.clearParentAssetReferences(projectId, parentAssetId, actor);
-    }
-
-    /** 更新场景资产的可站位槽位表 JSON。 */
-    public int updateSpatialSlots(long projectId, long assetId, String spatialSlotsJson, String actor) {
-        return assets.updateSpatialSlots(projectId, assetId, spatialSlotsJson, actor);
-    }
-
-    /** 更新角色资产的固定音色档案 JSON。 */
-    public int updateVoiceProfile(long projectId, long assetId, String voiceProfileJson, String actor) {
-        return assets.updateVoiceProfile(projectId, assetId, voiceProfileJson, actor);
-    }
-
-    /** 更新资产视觉项的多态衣橱/状态变体标签。 */
-    public int updateVisualVariantTag(long visualId, String variantTag, String actor) {
-        return visuals.updateVariantTag(visualId, variantTag, actor);
     }
 
     public List<ProjectAsset> findChapter(long projectId, long chapterId) {
@@ -150,35 +131,6 @@ public class ProjectAssetRepository {
                 .set(AssetVisual::getCurrentArtifactId, artifactId).set(AssetVisual::getUpdatedBy, actor));
     }
 
-    /** 在调用方事务中锁定图片项并条件回填正向译文。 */
-    public int backfillVisualPromptZh(long visualId, String expectedPrompt, String promptZh) {
-        return backfillVisualTranslation(visualId, expectedPrompt, promptZh, AssetVisual::getPrompt, AssetVisual::getPromptZh);
-    }
-
-    /** 在调用方事务中锁定图片项并条件回填负向译文。 */
-    public int backfillVisualNegativePromptZh(long visualId, String expectedNegativePrompt, String negativePromptZh) {
-        return backfillVisualTranslation(visualId, expectedNegativePrompt, negativePromptZh,
-                AssetVisual::getNegativePrompt, AssetVisual::getNegativePromptZh);
-    }
-
-    /** 锁内逐字符比较去除首尾空白后的原稿，保留并发保存的译文及后台写入审计。 */
-    private int backfillVisualTranslation(long visualId, String expectedEnglish, String translatedChinese,
-            SFunction<AssetVisual, String> source, SFunction<AssetVisual, String> translation) {
-        AssetVisual visual = visuals.lock(visualId);
-        if (visual == null || StringUtils.hasText(translation.apply(visual))) {
-            return 0;
-        }
-        String english = source.apply(visual);
-        if (english == null || !Objects.equals(english.strip(), expectedEnglish)) {
-            return 0;
-        }
-        return visuals.update(null, Wrappers.<AssetVisual>lambdaUpdate()
-                .eq(AssetVisual::getId, visualId)
-                .set(translation, translatedChinese)
-                .set(AssetVisual::getUpdatedBy, SystemActor.STEP_EXECUTION.code()));
-    }
-
-    /** 批量按所属图片项主键有序读取参考关系与角色标记。 */
     public List<AssetVisualReference> findReferences(Collection<Long> visualIds) {
         return visualIds == null || visualIds.isEmpty() ? List.of() : references.findByVisualIds(visualIds);
     }

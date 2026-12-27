@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   Ban,
-  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -11,7 +10,6 @@ import {
   Wrench,
 } from 'lucide-react'
 import { CREATIVE_TOOL_LABEL, CREATIVE_TOOL_STATUS_LABEL } from '@/constants/creative'
-import { CREATIVE_STEP_STATUS_LABEL } from '@/constants/collaboration'
 import { groupTimelineRows } from './assistantActivitySummary'
 import { buildConversationTimeline } from './conversationTimelineModel'
 import ConversationMarkdown from './ConversationMarkdown'
@@ -39,7 +37,7 @@ export function ConversationLoading({ children = '正在思考…' }: { children
 }
 
 /** Open a live thought, follow its stream, and close it when the next activity starts. */
-function ConversationThought({ item, compact }: { item: any; compact?: boolean }) {
+function ConversationThought({ item }: { item: any }) {
   const [override, setOverride] = useState<{ streaming: boolean; open: boolean } | null>(null)
   const [now, setNow] = useState(Date.now)
   const viewport = useRef<HTMLDivElement>(null)
@@ -87,10 +85,10 @@ function ConversationThought({ item, compact }: { item: any; compact?: boolean }
             ref={viewport}
             className={cn(
               'mt-1 ml-2.5 overflow-y-auto overscroll-contain border-l border-white/[0.1] pl-3 text-zinc-400',
-              compact ? 'max-h-[88px]' : 'max-h-[160px]',
+              'max-h-[160px]',
             )}
           >
-            <ConversationMarkdown text={item.resultSummary} streaming={item.streaming} compact={compact} />
+            <ConversationMarkdown text={item.resultSummary} streaming={item.streaming} />
           </div>
         </div>
       </div>
@@ -302,71 +300,11 @@ function ConversationToolGroup({
   )
 }
 
-function ConversationWorker({ item, onOpenTask }: { item: any; onOpenTask?: (id: string) => void }) {
-  const [expanded, setExpanded] = useState(false)
-  const viewport = useRef<HTMLDivElement>(null)
-  const open = Boolean(item.active || expanded)
-  const toolCount = item.children.filter((child: any) => child.type.startsWith('TOOL_')).length
-  const summary = item.step.resultSummary
-  const lastText = item.children.findLast((child: any) => child.type === 'CONTENT_DELTA')?.resultSummary
-  const showResult = !item.active && summary && summary.trim() !== lastText?.trim()
-  const Icon = item.active ? LoaderCircle : item.status === 'COMPLETED' ? CheckCircle2 : item.status === 'FAILED' ? CircleX : Ban
-
-  useEffect(() => {
-    const element = viewport.current
-    if (!item.active || !element || !element.firstElementChild) return undefined
-    const observer = new ResizeObserver(() => { element.scrollTop = element.scrollHeight })
-    observer.observe(element.firstElementChild)
-    return () => observer.disconnect()
-  }, [item.active])
-
-  return (
-    <section
-      data-status={item.active ? 'running' : item.status?.toLowerCase()}
-      className="min-w-0 overflow-hidden rounded-xl border border-white/[0.09] bg-[#131317]"
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-disabled={item.active || undefined}
-        onClick={() => { if (!item.active) setExpanded(!expanded) }}
-        className="conversation-worker-heading flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/[0.04]"
-      >
-        <Icon size={13} className={item.active ? 'animate-spin text-zinc-200' : 'text-zinc-400'} aria-hidden="true" />
-        <Bot size={13} aria-hidden="true" className="text-zinc-400" />
-        <strong className="truncate font-medium text-zinc-100">
-          {item.step.displayName || item.step.profileId || '协作 Agent'}
-        </strong>
-        {toolCount > 0 && <small className="text-[11px] text-zinc-500">{toolCount} 步</small>}
-        <span className="ml-auto text-[11px] text-zinc-400">
-          {(CREATIVE_STEP_STATUS_LABEL as Record<string, string>)[item.status] || (item.active ? '运行中' : '已停止')}
-        </span>
-        {open ? <ChevronDown size={13} className="text-zinc-500" /> : <ChevronRight size={13} className="text-zinc-500" />}
-      </button>
-
-      <div className="conversation-disclosure" data-open={open || undefined} inert={!open}>
-        <div className="conversation-disclosure-inner">
-          <div ref={viewport} className="max-h-[360px] overflow-y-auto border-t border-white/[0.06] px-3 py-2.5">
-            <div className="grid min-w-0 gap-3 [&>*]:min-w-0">
-              <ConversationRows items={item.children} compact onOpenTask={onOpenTask} />
-              {showResult && <ConversationMarkdown text={summary} compact />}
-              {item.step.errorMessage && <p role="alert" className="text-xs text-red-300">{item.step.errorMessage}</p>}
-              {item.active && !item.children.length && <ConversationLoading />}
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  )
-}
-
 function ConversationRows({
   items,
-  compact = false,
   onOpenTask,
 }: {
   items: any[]
-  compact?: boolean
   onOpenTask?: (id: string) => void
 }) {
   const blocks = groupTimelineRows(items)
@@ -379,11 +317,9 @@ function ConversationRows({
         const item = block.item
         switch (item.type) {
           case 'REASONING_DELTA':
-            return <ConversationThought key={item.id} item={item} compact={compact} />
-          case 'SUB_AGENT':
-            return <ConversationWorker key={item.id} item={item} onOpenTask={onOpenTask} />
+            return <ConversationThought key={item.id} item={item} />
           case 'CONTENT_DELTA':
-            return <ConversationMarkdown key={item.id} text={item.resultSummary} streaming={item.streaming} compact={compact} />
+            return <ConversationMarkdown key={item.id} text={item.resultSummary} streaming={item.streaming} />
           default:
             return null
         }

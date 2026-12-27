@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StyleEditionMapper">
+    <select id="latest" resultType="string">
+        SELECT document FROM manga_style_edition
+        WHERE project_id = #{projectId} ORDER BY version DESC LIMIT 1
+    </select>
+    <select id="history" resultType="string">
+        SELECT document FROM manga_style_edition
+        WHERE project_id = #{projectId} ORDER BY version DESC
+    </select>
+    <insert id="insert">
+        INSERT INTO manga_style_edition (project_id, version, document)
+        VALUES (#{projectId}, #{version}, #{document})
+    </insert>
+    <update id="confirm">
+        UPDATE manga_style_edition SET document = #{document}
+        WHERE project_id = #{projectId} AND version = #{version}
+    </update>
+</mapper>

@@ -14,7 +14,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.Comparator;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -29,8 +28,6 @@ public class CapabilityRegistry {
 
     /** 新 Blueprint 可使用的当前实现。 */
     private final Map<CapabilityName, MangaAgentCapability> capabilities;
-    /** 每个工具注册的 Java 实现版本。 */
-    private final Map<CapabilityName, Map<Long, MangaAgentCapability>> versions;
     private final CapabilitySchemaStore schemas;
     private final ObjectMapper mapper;
 
@@ -39,7 +36,6 @@ public class CapabilityRegistry {
         this.schemas = schemas;
         this.mapper = mapper;
         EnumMap<CapabilityName, MangaAgentCapability> indexed = new EnumMap<>(CapabilityName.class);
-        Map<CapabilityName, Map<Long, MangaAgentCapability>> byName = new EnumMap<>(CapabilityName.class);
         for (MangaAgentCapability candidate : candidates) {
             CapabilityDescriptor current = candidate.descriptor();
             CapabilityName name = current.name();
@@ -47,21 +43,10 @@ public class CapabilityRegistry {
             if (Objects.nonNull(indexed.put(name, registered))) {
                 throw duplicate(name);
             }
-            Map<Long, MangaAgentCapability> byVersion = new HashMap<>();
-            byVersion.put(current.implementationVersion(), registered);
-            for (MangaAgentCapability legacy : candidate.legacyVersions()) {
-                CapabilityDescriptor descriptor = legacy.descriptor();
-                if (descriptor.name() != name || byVersion.putIfAbsent(descriptor.implementationVersion(), legacy) != null) {
-                    throw duplicate(name);
-                }
-            }
-            byName.put(name, Map.copyOf(byVersion));
         }
         capabilities = Map.copyOf(indexed);
-        versions = Map.copyOf(byName);
         try {
-            versions.forEach((name, implementations) -> implementations.values()
-                    .forEach(implementation -> initialize(implementation, implementation == capabilities.get(name))));
+            capabilities.values().forEach(this::initialize);
         } catch (DataAccessException failure) {
             log.warn("Tool schema initialization deferred: {}", failure.getClass().getSimpleName());
         }
@@ -69,18 +54,14 @@ public class CapabilityRegistry {
 
     /** 按冻结指纹读取 Schema，并绑定原 Java 实现。 */
     public MangaAgentCapability require(CapabilityManifest manifest) {
-        MangaAgentCapability capability = versions.getOrDefault(manifest.name(), Map.of())
-                .get(manifest.implementationVersion());
-        if (Objects.isNull(capability)) {
+        MangaAgentCapability capability = currentImplementation(manifest.name());
+        if (!CapabilityManifest.fromDescriptor(capability.descriptor()).withSchemaSha256(manifest.schemaSha256()).equals(manifest)) {
             throw missing(manifest.name());
         }
         CapabilityDescriptor implementation = capability.descriptor();
-        if (!CapabilityManifest.fromDescriptor(implementation).withSchemaSha256(manifest.schemaSha256()).equals(manifest)) {
-            throw missing(manifest.name());
-        }
         String json = schemas.read(manifest);
         if (json == null && implementation.schemaSha256().equals(manifest.schemaSha256())) {
-            initialize(capability, capability == capabilities.get(manifest.name()));
+            initialize(capability);
             json = schemas.read(manifest);
         }
         if (Objects.isNull(json) || !manifest.schemaSha256().equals(CapabilityContractSupport.sha256(json))) {
@@ -145,8 +126,8 @@ public class CapabilityRegistry {
         return capability;
     }
 
-    private void initialize(MangaAgentCapability capability, boolean active) {
-        CapabilityContractSupport.initializeSchema(capability.descriptor(), schemas, mapper, active);
+    private void initialize(MangaAgentCapability capability) {
+        CapabilityContractSupport.initializeSchema(capability.descriptor(), schemas, mapper, true);
     }
 
     /** 返回指定白名单对应的稳定排序能力清单。 */
@@ -170,7 +151,7 @@ public class CapabilityRegistry {
         return new IllegalArgumentException(CreativeRuntimeMessages.CAPABILITY_NOT_FOUND_TEMPLATE.formatted(name.code()));
     }
 
-    /** 拒绝同名当前实现或重复归属的历史契约。 */
+    /** 拒绝注册同名实现。 */
     private static IllegalStateException duplicate(CapabilityName name) {
         return new IllegalStateException(CreativeRuntimeMessages.CAPABILITY_DUPLICATED_TEMPLATE.formatted(name.code()));
     }

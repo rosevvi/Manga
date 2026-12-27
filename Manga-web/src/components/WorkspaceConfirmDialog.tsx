@@ -53,7 +53,7 @@ export function WorkspaceConfirmProvider({ children }: { children: ReactNode }) 
                 </span>
                 <div className="min-w-0 flex-1 space-y-1">
                   <DialogTitle className="text-[15px]">{request.title}</DialogTitle>
-                  <DialogDescription className="text-[13px] leading-relaxed">
+                  <DialogDescription className="max-h-[55vh] overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed">
                     {request.message}
                   </DialogDescription>
                 </div>

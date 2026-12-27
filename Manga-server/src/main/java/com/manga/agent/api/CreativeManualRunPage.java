@@ -22,17 +22,12 @@ public record CreativeManualRunPage(
             /** 当前状态。 */ CreativeRunStatus status,
             /** 受理时间。 */ LocalDateTime createdAt,
             /** 所属项目，用于任务中心跨项目定位。 */ Long projectId,
-            /** 可选可读目标名称（如资产名或镜头名）。 */
+            /** 可选可读目标名称（如资产名）。 */
             @JsonInclude(JsonInclude.Include.NON_NULL) String targetLabel,
             /** 挂在该父任务下的子任务总数（无子任务时为 null）。 */
             @JsonInclude(JsonInclude.Include.NON_NULL) Integer childRunCount,
             /** 仍在运行中的子任务数（无活动子任务时为 null）。 */
             @JsonInclude(JsonInclude.Include.NON_NULL) Integer activeChildRunCount
     ) {
-        /** 兼容未携带目标标签和子任务数的旧构造。 */
-        public Item(Long id, String runId, CreativeOperationType operationType, Long targetId,
-                CreativeRunStatus status, LocalDateTime createdAt, Long projectId) {
-            this(id, runId, operationType, targetId, status, createdAt, projectId, null, null, null);
-        }
     }
 }

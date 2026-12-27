@@ -54,13 +54,11 @@ public class CreativeRun {
     /** 创建时固化的最高权限策略。 */
     private AgentPermissionPolicy permissionPolicy;
 
-    /** 本轮用户是否预先授权应用章节和分镜提案。 */
+    /** 本轮用户是否预先授权应用章节提案。 */
     private Boolean autoApplyChanges;
 
     /** 用户明确授权本轮同时自动处理覆盖章节和媒体生成。 */
     private Boolean autoApproveRiskyChanges;
-    /** 临时 Agent 的冻结容量、规划费率与累计预留；实际结算另行记账。 */
-    private String budgetJson;
     /** 运行触发来源。 */
     private CreativeRunTriggerSource triggerSource;
     /** 本次运行执行的稳定业务操作。 */
@@ -69,7 +67,7 @@ public class CreativeRun {
     private CreativeResourceType targetType;
     /** 可选的直接目标资源主键。 */
     private Long targetId;
-    /** 可选的可读目标名称（如资产名、镜头标题），供任务列表与子任务面板直接展示。 */
+    /** 可选的可读目标名称（如资产名、章节标题），供任务列表与子任务面板直接展示。 */
     private String targetLabel;
     /** 当前运行状态。 */
     private CreativeRunStatus status;

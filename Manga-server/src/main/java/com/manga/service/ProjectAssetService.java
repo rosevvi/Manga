@@ -2,7 +2,6 @@ package com.manga.service;
 
 import com.manga.agent.domain.CreativeActor;
 import com.manga.agent.generation.ImageGenerationChange;
-import com.manga.agent.prompt.PromptLanguage;
 import com.manga.common.enums.AssetReferenceRole;
 import com.manga.common.enums.ProjectAssetError;
 import com.manga.common.enums.ProjectAssetKind;
@@ -14,23 +13,17 @@ import com.manga.dto.ProjectAssetContracts.CreateAsset;
 import com.manga.dto.ProjectAssetContracts.Fields;
 import com.manga.dto.ProjectAssetContracts.RecognizedAsset;
 import com.manga.dto.ProjectAssetContracts.SaveVisual;
-import com.manga.dto.ProjectAssetContracts.ShotAssetImage;
 import com.manga.dto.ProjectAssetContracts.Visual;
 import com.manga.dto.ProjectReferenceVisualOption;
-import com.manga.dto.StoryboardImageSnapshot;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.AssetVisualReference;
 import com.manga.entity.CreativeArtifact;
-import com.manga.entity.GenerationMediaObject;
 import com.manga.entity.MangaProject;
 import com.manga.entity.ProjectAsset;
 import com.manga.entity.ScriptChapterAssetRef;
 import com.manga.repository.ProjectAssetRepository;
 import com.manga.repository.ProjectRepository;
-import com.manga.repository.StoryboardShotRepository;
-import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -59,21 +52,9 @@ public class ProjectAssetService {
     private final ProjectService projects;
     private final ProjectRevisionService revisions;
     private final MediaStorageService storage;
-    private final StoryboardShotRepository shots;
-    private final StoryboardShotService storyboard;
     private final ProjectRepository projectRepository;
     private final AssetVisualReferenceResolver referenceResolver;
     private final AssetVisualGenerationSettingsBuilder generationSettingsBuilder;
-    /** 可选语义指纹与依赖标脏服务，仅在资产视觉设定或产物发生实质变化时通知下游。 */
-    private StoryboardSemanticFingerprint semanticFingerprint;
-    private StoryboardLineageService lineageService;
-
-    @Autowired(required = false)
-    void setStoryboardLineage(StoryboardSemanticFingerprint semanticFingerprint, StoryboardLineageService lineageService) {
-        this.semanticFingerprint = semanticFingerprint;
-        this.lineageService = lineageService;
-    }
-
     /** 查询项目级目录，供不同章节选择同一资产。 */
     @Transactional(readOnly = true)
     public List<AssetSummary> catalog(long projectId, long userId) {
@@ -128,12 +109,6 @@ public class ProjectAssetService {
     /** 章节资产识别回执：区分关联总资产数与首次新建的资产主键（仅新建资产会触发自动概念深化）。 */
     public record RecognitionResult(int totalCount, List<Long> newlyCreatedAssetIds) {}
 
-    /** 与手工编辑共用项目行锁，在多章并发识别时复用同名同类资产，保留人工资料。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public int registerRecognized(long projectId, long chapterId, long userId, List<RecognizedAsset> recognized) {
-        return registerRecognizedDetailed(projectId, chapterId, userId, recognized).totalCount();
-    }
-
     /** 与手工编辑共用项目行锁，在多章并发识别时复用同名同类资产，并返回本次首次新建的资产主键清单。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RecognitionResult registerRecognizedDetailed(long projectId, long chapterId, long userId, List<RecognizedAsset> recognized) {
@@ -174,20 +149,13 @@ public class ProjectAssetService {
         return new RecognitionResult(recognizedIds.size(), List.copyOf(newlyCreatedIds));
     }
 
-    /** 更新一份项目资产，所有引用它的章节看到相同资料；仅视觉描述实质变化时精准标脏下游，改名不触发返工。 */
+    /** 更新一份项目资产，所有引用它的章节看到相同资料。 */
     @Transactional
     public void edit(long projectId, long assetId, long userId, Fields fields) {
         revisions.lock(projectId, userId);
         ProjectAsset asset = requireAsset(projectId, assetId);
-        ProjectAsset before = snapshotVisualProfile(asset);
         applyFields(asset, fields, userId);
         repository.updateAsset(asset);
-        if (semanticFingerprint != null && lineageService != null
-                && semanticFingerprint.assetVisualProfileChanged(before, asset)) {
-            lineageService.markStaleOnAssetProfileChanged(projectId, assetId,
-                    "引用资产《" + asset.getDisplayName() + "》的视觉设定已更新，相关关键帧或视频待复核",
-                    CreativeActor.user(userId));
-        }
     }
 
     /** 挂接与移出均为幂等操作，范围由项目和章节共同约束。 */
@@ -214,16 +182,11 @@ public class ProjectAssetService {
         String actor = CreativeActor.user(userId);
         String nextPrompt = value(request.prompt());
         String nextNegativePrompt = value(request.negativePrompt());
-        String nextPromptZh = resolveVisualTranslation(request.promptZh(), visual.getPromptZh(), visual.getPrompt(), nextPrompt, visualId != null);
-        String nextNegativePromptZh = resolveVisualTranslation(request.negativePromptZh(), visual.getNegativePromptZh(),
-                visual.getNegativePrompt(), nextNegativePrompt, visualId != null);
         visual.setProjectAssetId(assetId);
         visual.setVisualKind(request.visualKind());
         visual.setDisplayName(StringUtils.hasText(request.displayName()) ? request.displayName().trim() : request.visualKind().getDisplayName());
         visual.setPrompt(nextPrompt);
-        visual.setPromptZh(nextPromptZh);
         visual.setNegativePrompt(nextNegativePrompt);
-        visual.setNegativePromptZh(nextNegativePromptZh);
         visual.setImageWidth(request.imageWidth());
         visual.setImageHeight(request.imageHeight());
         visual.setProvider(request.provider());
@@ -279,105 +242,29 @@ public class ProjectAssetService {
         repository.deleteVisual(visualId);
     }
 
-    /** 读取采用前的分镜缩略图和并发检查所需的项目修订号。 */
-    public StoryboardImageSnapshot shotImageContext(long projectId, long shotId, long userId) {
-        return storyboard.imageSnapshot(projectId, shotId, userId);
-    }
-
-    /** 将章内资产的当前图采用为镜头参考图，镜头记录保存具体产物 ID。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void adoptForShot(long projectId, long shotId, long userId, ShotAssetImage request) {
-        revisions.lock(projectId, userId);
-        var shot = shots.findByProjectAndId(projectId, shotId).orElseThrow(ProjectAssetService::notFound);
-        AssetVisual visual = repository.lockVisual(request.visualId()).orElseThrow(ProjectAssetService::notFound);
-        requireAsset(projectId, visual.getProjectAssetId());
-        if (shot.getChapterId() == null || !repository.linked(shot.getChapterId(), visual.getProjectAssetId())) {
-            throw new BusinessException(ProjectAssetError.NOT_IN_CHAPTER);
-        }
-        if (!Objects.equals(visual.getCurrentArtifactId(), request.artifactId())) {
-            throw new BusinessException(ProjectAssetError.VISUAL_REPLACED, HttpStatus.CONFLICT);
-        }
-        CreativeArtifact artifact = repository.findArtifacts(List.of(request.artifactId())).stream()
-                .filter(item -> item.getProjectId() == projectId && GeneratedMediaFormat.PNG.mimeType().equals(item.getMediaType()))
-                .findFirst().orElseThrow(ProjectAssetService::notFound);
-        storyboard.adoptGeneratedImage(projectId, shotId, userId, request.expectedProjectRevision(),
-                artifact.getId(), artifact.getUrl(), CreativeActor.user(userId));
-    }
-
     /** 隔离同一个图片项的并发受理和草稿编辑，权限与项目修订检查沿用创作入口。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void admitGeneration(long projectId, long visualId, long userId) {
-        admitGeneration(projectId, visualId, userId, PromptLanguage.EN);
-    }
-
-    /** 隔离同一个图片项的并发受理和草稿编辑，并按指定提示词语言校验生成参数。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void admitGeneration(long projectId, long visualId, long userId, PromptLanguage promptLanguage) {
         revisions.lock(projectId, userId);
         AssetVisual visual = repository.lockVisual(visualId).orElseThrow(ProjectAssetService::notFound);
         requireAsset(projectId, visual.getProjectAssetId());
         requireIdle(projectId, visualId);
-        generationSettingsBuilder.build(projectId, visual, userId, promptLanguage);
+        generationSettingsBuilder.build(projectId, visual, userId);
     }
 
     /** 使用既有图片参数结构生成提案；资产归属记录在 Run 和 Job 的目标列。 */
     @Transactional(readOnly = true)
     public ImageGenerationChange generationSettings(long projectId, long visualId, long userId) {
-        return generationSettings(projectId, visualId, userId, PromptLanguage.EN);
-    }
-
-    /** 按调用方选定的提示词语言（英文或中文）构造资产图片生成提案参数。 */
-    @Transactional(readOnly = true)
-    public ImageGenerationChange generationSettings(long projectId, long visualId, long userId, PromptLanguage promptLanguage) {
         AssetVisual visual = requireVisual(projectId, visualId);
-        return generationSettingsBuilder.build(projectId, visual, userId, promptLanguage);
+        return generationSettingsBuilder.build(projectId, visual, userId);
     }
 
-    /** 从手动资产生成指令解析期望提交的提示词语言（默认 EN，显式标记中文时使用 ZH）。 */
-    public static PromptLanguage resolveAssetPromptLanguage(String instruction) {
-        if (!StringUtils.hasText(instruction)) {
-            return PromptLanguage.EN;
-        }
-        String normalized = instruction.strip();
-        if (normalized.contains("中文提示词")
-                || normalized.contains("promptLanguage=ZH")
-                || "ZH".equalsIgnoreCase(normalized)) {
-            return PromptLanguage.ZH;
-        }
-        return PromptLanguage.EN;
-    }
-
-    /** 提交模型前解析已选参考图的最新产物文件（支持同资产及同项目跨资产引用），保留选择顺序。 */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public List<GenerationMediaObject> currentReferenceMedia(long projectId, long visualId) {
-        AssetVisual visual = requireVisual(projectId, visualId);
-        ProjectAsset ownerAsset = requireAsset(projectId, visual.getProjectAssetId());
-        return referenceResolver.resolveReferenceMedia(projectId, ownerAsset, visual);
-    }
-
-    /** 生成成功事务里替换当前指针，并精准标脏依赖该视觉设定图的下游关键帧与候选视频。 */
+    /** 生成成功或手动切换版本时更新当前图片。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void publishCurrent(long projectId, long visualId, long artifactId, String actor) {
-        AssetVisual visual = repository.lockVisual(visualId).orElseThrow(ProjectAssetService::notFound);
-        ProjectAsset owner = requireAsset(projectId, visual.getProjectAssetId());
+        AssetVisual visual = repository.findVisual(visualId).orElseThrow(ProjectAssetService::notFound);
+        requireAsset(projectId, visual.getProjectAssetId());
         repository.publishVisual(visualId, artifactId, actor);
-        if (lineageService != null) {
-            lineageService.markStaleOnAssetVisualPublished(projectId, visualId, artifactId,
-                    "引用资产图《" + owner.getDisplayName() + " · " + visual.getDisplayName() + "》已更新，相关画面待复核",
-                    actor);
-        }
-    }
-
-    /** 仅提取决定画面表现的视觉属性用于变更比对，刻意忽略名称等展示字段。 */
-    private static ProjectAsset snapshotVisualProfile(ProjectAsset source) {
-        ProjectAsset copy = new ProjectAsset();
-        copy.setAppearanceDescription(source.getAppearanceDescription());
-        copy.setCostumeDescription(source.getCostumeDescription());
-        copy.setEnvironmentDescription(source.getEnvironmentDescription());
-        copy.setLightingDescription(source.getLightingDescription());
-        copy.setMaterialDescription(source.getMaterialDescription());
-        copy.setPrimaryVisualId(source.getPrimaryVisualId());
-        return copy;
     }
 
     /** 新建并落库单个项目资产实体。 */
@@ -481,8 +368,8 @@ public class ProjectAssetService {
         return new Visual(visual.getId(), visual.getVisualKind(), visual.getDisplayName(), visual.getPrompt(), visual.getNegativePrompt(),
                 visual.getImageWidth(), visual.getImageHeight(), visual.getProvider(), visual.getModelConfigId(), visual.getModelName(),
                 refIds, refItems, visual.getCurrentArtifactId(),
-                artifact == null ? null : storage.previewGeneratedMedia(artifact.getUrl()),
-                artifact == null ? null : artifact.getCreatedAt(), busy, visual.getPromptZh(), visual.getNegativePromptZh());
+                artifact == null ? null : storage.previewAsset(artifact),
+                artifact == null ? null : artifact.getCreatedAt(), busy);
     }
 
     /** 将资产实体映射为包含场景空间拓扑在内的字段视图。 */
@@ -527,25 +414,6 @@ public class ProjectAssetService {
     /** 规范化可空文本并去首尾空白。 */
     private static String value(String text) {
         return text == null ? "" : text.trim();
-    }
-
-    /** 解析应落库的中文译文：显式传入优先，英文变更且未传入新译文时自动清空旧译文防止错配。 */
-    private static String resolveVisualTranslation(
-            String requestedZh,
-            String existingZh,
-            String existingEnglish,
-            String nextEnglish,
-            boolean updating) {
-        if (requestedZh != null) {
-            return StringUtils.hasText(requestedZh) ? requestedZh.trim() : null;
-        }
-        if (!StringUtils.hasText(nextEnglish)) {
-            return null;
-        }
-        if (updating && Objects.equals(value(existingEnglish), nextEnglish)) {
-            return existingZh;
-        }
-        return null;
     }
 
     /** 构造资产未找到异常。 */

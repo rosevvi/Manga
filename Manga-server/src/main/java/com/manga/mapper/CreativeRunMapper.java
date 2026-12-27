@@ -21,7 +21,7 @@ public interface CreativeRunMapper extends BaseMapper<CreativeRun> {
     /** 一次查询会话最近运行的消息与事实水位，避免逐运行回查。 */
     List<CreativeConversationHistory.ProjectionWatermark> projectionWatermarks(@Param("conversationId") String conversationId,
             @Param("limit") int limit);
-    /** 用户项目内的章节和分镜手动任务分页。 */
+    /** 用户项目内的章节资产和图片任务分页。 */
     List<CreativeRun> findManual(@Param("userId") long userId, @Param("projectId") Long projectId,
             @Param("beforeId") Long beforeId, @Param("limit") int limit);
     /** 查询最新未结束的手动生成任务，不受历史游标限制。 */

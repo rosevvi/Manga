@@ -14,16 +14,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
@@ -50,18 +45,13 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
     /** 上传图片路径和生成物路径只匹配应用自身生成的对象名。 */
     private static final Pattern UPLOADED_IMAGE_KEY = Pattern.compile(
             "[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(?:jpe?g|png|webp|gif)");
-    /** 上传音频路径只匹配应用自身生成的对象名。 */
-    private static final Pattern UPLOADED_AUDIO_KEY = Pattern.compile(
-            "[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(?:mp3|wav|m4a|aac|ogg|webm)");
     /** 生成图片仅允许读取作业 UUID 和写入代次对应的 PNG。 */
     private static final Pattern GENERATED_MEDIA_KEY = Pattern.compile(
-            "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[1-9][0-9]*\\.(?:png|mp4)");
+            "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[1-9][0-9]*\\.png");
     /** 预览链接每次随业务响应刷新，避免长期公开对象。 */
     private static final Duration PREVIEW_TTL = Duration.ofHours(1);
     /** 用户上传对象的所属路径。 */
     private static final String USER_UPLOAD_DIRECTORY = "users";
-    /** 流式上传大媒体文件使用的磁盘读取缓冲区大小（64KB）。 */
-    private static final int STREAM_UPLOAD_BUFFER_BYTES = 64 * 1024;
 
     private final AliyunOssProperties properties;
     /** 延迟创建并在应用生命周期内复用的 OSS 客户端。 */
@@ -84,19 +74,9 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
         return storeBytes(data, USER_UPLOAD_DIRECTORY + "/" + userId + "/" + subDir, extension);
     }
 
-    /** 将上传人写入音频存储路径，后续可安全识别该用户上传的私有音频。 */
-    public String storeUserAudio(long userId, byte[] data, String subDir, String extension) {
-        return storeBytes(data, USER_UPLOAD_DIRECTORY + "/" + userId + "/" + subDir, extension);
-    }
-
     /** 在调用方校验业务访问权限后，签署上传者命名空间中的图片。 */
     public String previewUserImage(String url, long ownerId) {
         return signMedia(url, USER_UPLOAD_DIRECTORY + "/" + ownerId, UPLOADED_IMAGE_KEY);
-    }
-
-    /** 在调用方校验业务访问权限后，签署上传者命名空间中的音频。 */
-    public String previewUserAudio(String url, long ownerId) {
-        return signMedia(url, USER_UPLOAD_DIRECTORY + "/" + ownerId, UPLOADED_AUDIO_KEY);
     }
 
     /** 若链接指向当前应用托管的 OSS 对象，剥离临时签名查询参数以便稳定冻结。 */
@@ -122,7 +102,7 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
         return url;
     }
 
-    /** 只为已授权的平台生成图片或视频签署预览地址。 */
+    /** 只为已授权的平台生成图片签署预览地址。 */
     public String previewGeneratedMedia(String url) {
         return signMedia(url, StorageConstants.GENERATED_DIRECTORY, GENERATED_MEDIA_KEY);
     }
@@ -150,11 +130,10 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
     }
 
     /** 通过 SDK 读取站内参考素材，不向用户指定的任意 URL 发起下载。 */
-    public byte[] readVideoInput(String url, long ownerId, boolean audio, int byteLimit) {
+    public byte[] readImageInput(String url, long ownerId, int byteLimit) {
         requireConfigured();
-        String key = mediaKey(url, USER_UPLOAD_DIRECTORY + "/" + ownerId,
-                audio ? UPLOADED_AUDIO_KEY : UPLOADED_IMAGE_KEY);
-        if (key == null && !audio && url.endsWith(".png")) {
+        String key = mediaKey(url, USER_UPLOAD_DIRECTORY + "/" + ownerId, UPLOADED_IMAGE_KEY);
+        if (key == null && url.endsWith(".png")) {
             key = mediaKey(url, StorageConstants.GENERATED_DIRECTORY, GENERATED_MEDIA_KEY);
         }
         if (key == null) throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
@@ -266,62 +245,17 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
 
     /** 冻结 Bucket、前缀和 Endpoint 对应的对象位置，不保存密钥。 */
     @Override
-    public GeneratedMediaReference generatedReference(String jobId, long epoch, GeneratedMediaFormat format) {
+    public GeneratedMediaReference generatedReference(String jobId, long epoch) {
         requireConfigured();
         String name = GeneratedMediaNames.of(jobId, epoch);
         return new GeneratedMediaReference(getType(), generatedNamespace(), name,
-                resolvePublicUrl(buildObjectKey(StorageConstants.GENERATED_DIRECTORY, format.extension(), name)), format);
+                resolvePublicUrl(buildObjectKey(StorageConstants.GENERATED_DIRECTORY, StorageConstants.GENERATED_FORMAT, name)));
     }
     /** 写入前再次确认物理位置，禁止静默切换 Bucket。 */
     @Override
     public void writeGenerated(byte[] data, GeneratedMediaReference reference) {
         requireConfigured(); GeneratedMediaNames.require(reference, getType(), generatedNamespace());
-        storeNamedBytes(data, StorageConstants.GENERATED_DIRECTORY, reference.format().extension(), reference.name());
-    }
-
-    /** 写入前再次确认物理位置并从本地临时文件流式上传，避免大视频整文件读入堆内存。 */
-    @Override
-    public void writeGenerated(Path sourceFile, long byteSize, GeneratedMediaReference reference) {
-        Objects.requireNonNull(sourceFile, "sourceFile");
-        if (byteSize <= 0 || !Files.isRegularFile(sourceFile, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalArgumentException(STORAGE_FILE_SAVE_FAILED);
-        }
-        requireConfigured();
-        GeneratedMediaNames.require(reference, getType(), generatedNamespace());
-        String objectKey = buildObjectKey(
-                StorageConstants.GENERATED_DIRECTORY, reference.format().extension(), reference.name());
-        ObjectMetadata metadata = new ObjectMetadata();
-        metadata.setContentLength(byteSize);
-        metadata.setContentType(resolveContentType(reference.format().extension()));
-        try {
-            if (Files.size(sourceFile) != byteSize) {
-                throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED);
-            }
-            try (InputStream inputStream = new BufferedInputStream(
-                    Files.newInputStream(sourceFile, LinkOption.NOFOLLOW_LINKS), STREAM_UPLOAD_BUFFER_BYTES)) {
-                ossClient().putObject(properties.bucketName(), objectKey, inputStream, metadata);
-                log.info("[AliyunOssStorageStrategy#writeGenerated] stored bucket={} key={} size={}",
-                        properties.bucketName(), objectKey, byteSize);
-            }
-        } catch (IOException exception) {
-            throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED, exception);
-        } catch (OSSException exception) {
-            log.warn("[AliyunOssStorageStrategy#writeGenerated] OSS rejected upload errorCode={} requestId={}",
-                    exception.getErrorCode(), exception.getRequestId());
-            throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED, exception);
-        } catch (ClientException exception) {
-            log.warn("[AliyunOssStorageStrategy#writeGenerated] OSS client upload failed bucket={} key={}",
-                    properties.bucketName(), objectKey);
-            throw new IllegalStateException(STORAGE_FILE_SAVE_FAILED, exception);
-        }
-    }
-    /** 使用 OSS SDK 和登记对象键读取参考图，避免依赖临时预览地址。 */
-    @Override
-    public byte[] readGenerated(GeneratedMediaReference reference, int byteLimit) {
-        requireConfigured();
-        GeneratedMediaNames.require(reference, getType(), generatedNamespace());
-        String key = buildObjectKey(StorageConstants.GENERATED_DIRECTORY, reference.format().extension(), reference.name());
-        return readObject(key, byteLimit);
+        storeNamedBytes(data, StorageConstants.GENERATED_DIRECTORY, StorageConstants.GENERATED_FORMAT, reference.name());
     }
 
     private byte[] readObject(String key, int byteLimit) {
@@ -337,7 +271,7 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
     @Override
     public void deleteGenerated(GeneratedMediaReference reference) {
         requireConfigured(); GeneratedMediaNames.require(reference, getType(), generatedNamespace());
-        ossClient().deleteObject(properties.bucketName(), buildObjectKey(StorageConstants.GENERATED_DIRECTORY, reference.format().extension(), reference.name()));
+        ossClient().deleteObject(properties.bucketName(), buildObjectKey(StorageConstants.GENERATED_DIRECTORY, StorageConstants.GENERATED_FORMAT, reference.name()));
     }
     /** 命名空间不包含 AccessKey，配置改变后旧回收请求会安全失败。 */
     private String generatedNamespace() {
@@ -379,14 +313,6 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
             case ".gif" -> "image/gif";
             case ".webp" -> "image/webp";
             case ".svg" -> "image/svg+xml";
-            case ".mp4" -> "video/mp4";
-            case ".webm" -> "video/webm";
-            case ".mov" -> "video/quicktime";
-            case ".mp3" -> "audio/mpeg";
-            case ".wav" -> "audio/wav";
-            case ".m4a" -> "audio/mp4";
-            case ".aac" -> "audio/aac";
-            case ".ogg" -> "audio/ogg";
             default -> "application/octet-stream";
         };
     }

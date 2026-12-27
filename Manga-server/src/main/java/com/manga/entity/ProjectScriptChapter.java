@@ -14,7 +14,7 @@ import java.time.LocalDateTime;
 
 /** 保存项目单个章节的原文和结构化内容。 */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 @TableName("manga_project_script_chapter")
@@ -25,7 +25,7 @@ public class ProjectScriptChapter {
     private Long id;
     /** 所属剧本主键。 */
     private Long scriptId;
-    /** 章节正文或分镜变化时推进的业务版本。 */
+    /** 章节正文变化时推进的业务版本。 */
     private Long revision;
     /** 章节标题。 */
     private String title;

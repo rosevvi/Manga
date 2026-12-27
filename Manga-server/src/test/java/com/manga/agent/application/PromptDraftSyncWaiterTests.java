@@ -55,13 +55,13 @@ class PromptDraftSyncWaiterTests {
     void settlesPersistedFlagFallbackPersistenceAndIsolatesPerItemErrors() {
         PromptDraftSyncWaiter waiter = new PromptDraftSyncWaiter(promptDrafts);
         when(promptDrafts.find(10L, 1L, "run-1"))
-                .thenReturn(new PromptDraftService.Result("run-1", CreativeRunStatus.COMPLETED, "{\"ok\":1}", null, true, null, null));
+                .thenReturn(new PromptDraftService.Result("run-1", CreativeRunStatus.COMPLETED, "{\"ok\":1}", true, null, null));
         when(promptDrafts.find(10L, 1L, "run-2"))
-                .thenReturn(new PromptDraftService.Result("run-2", CreativeRunStatus.COMPLETED, "{\"ok\":2}", null, false, "已被手工修改", null));
+                .thenReturn(new PromptDraftService.Result("run-2", CreativeRunStatus.COMPLETED, "{\"ok\":2}", false, "已被手工修改", null));
         when(promptDrafts.find(10L, 1L, "run-3"))
-                .thenReturn(new PromptDraftService.Result("run-3", CreativeRunStatus.COMPLETED, "{\"ok\":3}", null, null, null, null));
+                .thenReturn(new PromptDraftService.Result("run-3", CreativeRunStatus.COMPLETED, "{\"ok\":3}", null, null, null));
         when(promptDrafts.find(10L, 1L, "run-4"))
-                .thenReturn(new PromptDraftService.Result("run-4", CreativeRunStatus.COMPLETED, "{\"ok\":4}", null, null, null, null));
+                .thenReturn(new PromptDraftService.Result("run-4", CreativeRunStatus.COMPLETED, "{\"ok\":4}", null, null, null));
 
         AtomicInteger fallbackCalls = new AtomicInteger();
         PromptDraftSyncBatchResult batch = waiter.submitAndAwait(
@@ -151,7 +151,7 @@ class PromptDraftSyncWaiterTests {
         when(promptDrafts.startAutoWorldVisualBible(10L, 1L, 20L, "parent-1"))
                 .thenReturn(new PromptDraftService.Result("run-wb-1", CreativeRunStatus.QUEUED, null, null));
         when(promptDrafts.find(10L, 1L, "run-wb-1"))
-                .thenReturn(new PromptDraftService.Result("run-wb-1", CreativeRunStatus.COMPLETED, "{\"renderingMedium\":\"2D\"}", null, true, null, null));
+                .thenReturn(new PromptDraftService.Result("run-wb-1", CreativeRunStatus.COMPLETED, "{\"renderingMedium\":\"2D\"}", true, null, null));
 
         assertThat(orchestration.refreshAfterChapterExtraction(10L, 20L, 1L, false, Instant.now().plusSeconds(60), "parent-1"))
                 .isTrue();

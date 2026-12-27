@@ -7,13 +7,11 @@ import com.manga.dto.AssetVisualReferenceItem;
 import com.manga.dto.ProjectAssetContracts.SaveVisual;
 import com.manga.dto.ProjectReferenceVisualOption;
 import com.manga.entity.AssetVisual;
+import com.manga.agent.generation.ImageReference;
 import com.manga.entity.AssetVisualReference;
 import com.manga.entity.CreativeArtifact;
-import com.manga.entity.GenerationMediaObject;
 import com.manga.entity.ProjectAsset;
-import com.manga.repository.GenerationMediaObjectRepository;
 import com.manga.repository.ProjectAssetRepository;
-import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -30,7 +28,7 @@ import java.util.stream.Collectors;
 /**
  * 资产图片参考图解析与校验协作者：
  * 负责同资产及跨资产参考图校验、角色语义推导、持久化行构建、项目参考图候选查询、
- * 产物物理文件解析以及提交多图模型前的跨资产角色引导词拼装。
+ * 产物版本与地址解析。
  */
 @Component
 @RequiredArgsConstructor
@@ -40,8 +38,6 @@ public class AssetVisualReferenceResolver {
     private final ProjectAssetRepository repository;
     /** 媒体签名预览地址服务。 */
     private final MediaStorageService storage;
-    /** 物理生成对象仓储。 */
-    private final GenerationMediaObjectRepository mediaObjects;
 
     /**
      * 校验参考图列表（允许引用同项目任意已生图资产），并推导每条引用的有效参考角色。
@@ -174,6 +170,7 @@ public class AssetVisualReferenceResolver {
             }
             options.add(new ProjectReferenceVisualOption(
                     visual.getId(),
+                    artifact.getId(),
                     owner.getId(),
                     owner.getAssetKind(),
                     owner.getDisplayName(),
@@ -182,7 +179,7 @@ public class AssetVisualReferenceResolver {
                     owner.getParentAssetId(),
                     Objects.equals(owner.getPrimaryVisualId(), visual.getId()),
                     Objects.equals(styleAnchorVisualId, visual.getId()),
-                    storage.previewGeneratedMedia(artifact.getUrl())));
+                    storage.previewAsset(artifact)));
         }
         options.sort(Comparator
                 .comparing(ProjectReferenceVisualOption::projectStyleAnchor).reversed()
@@ -193,107 +190,21 @@ public class AssetVisualReferenceResolver {
         return List.copyOf(options);
     }
 
-    /**
-     * 提交生图模型前解析当前图片项所引用参考图的最新物理 PNG 媒体对象，保留用户选择顺序。
-     *
-     * @param projectId 项目主键
-     * @param ownerAsset 所属资产实体
-     * @param visual 目标图片项实体
-     * @return 按参考顺序排列的物理媒体对象列表
-     */
-    public List<GenerationMediaObject> resolveReferenceMedia(
-            long projectId,
-            ProjectAsset ownerAsset,
-            AssetVisual visual) {
-        List<AssetVisualReference> savedRefs = repository.findReferences(List.of(visual.getId()));
-        if (savedRefs.isEmpty()) {
-            return List.of();
-        }
-        List<AssetVisualReferenceItem> items = savedRefs.stream()
-                .map(ref -> new AssetVisualReferenceItem(ref.getReferenceVisualId(), ref.getReferenceRole()))
-                .toList();
-        ValidatedAssetReferences validated = validateReferences(projectId, ownerAsset, visual, items, null);
-        Map<Long, CreativeArtifact> artifacts = repository.findArtifacts(validated.visualsById().values().stream()
+    /** 将选择的图片项解析为不可变产物版本和稳定地址，顺序与提示词中的图片编号保持一致。 */
+    public List<ImageReference> resolveInputs(long projectId, AssetVisual visual, List<AssetVisualReference> savedRefs) {
+        if (savedRefs.isEmpty()) return List.of();
+        var owner = repository.findAsset(projectId, visual.getProjectAssetId()).orElseThrow();
+        var items = savedRefs.stream().map(ref ->
+                new AssetVisualReferenceItem(ref.getReferenceVisualId(), ref.getReferenceRole())).toList();
+        var validated = validateReferences(projectId, owner, visual, items, null);
+        var artifacts = repository.findArtifacts(validated.visualsById().values().stream()
                         .map(AssetVisual::getCurrentArtifactId).distinct().toList()).stream()
                 .collect(Collectors.toMap(CreativeArtifact::getId, Function.identity()));
-        List<Long> mediaIds = artifacts.values().stream()
-                .map(CreativeArtifact::getMediaObjectId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-        Map<Long, GenerationMediaObject> objects = mediaObjects.findAll(mediaIds).stream()
-                .collect(Collectors.toMap(GenerationMediaObject::getId, Function.identity()));
         return validated.items().stream().map(item -> {
-            AssetVisual refVisual = validated.visualsById().get(item.referenceVisualId());
-            CreativeArtifact artifact = refVisual == null ? null : artifacts.get(refVisual.getCurrentArtifactId());
-            if (artifact == null || artifact.getProjectId() != projectId
-                    || !GeneratedMediaFormat.PNG.mimeType().equals(artifact.getMediaType())
-                    || artifact.getMediaObjectId() == null || !objects.containsKey(artifact.getMediaObjectId())) {
-                throw new BusinessException(ProjectAssetError.INVALID_REFERENCE);
-            }
-            return objects.get(artifact.getMediaObjectId());
+            var ref = validated.visualsById().get(item.referenceVisualId());
+            var artifact = artifacts.get(ref.getCurrentArtifactId());
+            if (artifact == null || artifact.getProjectId() != projectId) throw new BusinessException(ProjectAssetError.INVALID_REFERENCE);
+            return new ImageReference(ref.getId(), artifact.getId(), item.role().name(), artifact.getUrl());
         }).toList();
-    }
-
-    /**
-     * 当待提交的生图请求包含跨资产画风锚点或场景联动参考图时，按发送顺序在提示词前部注入清晰的角色指令。
-     *
-     * @param projectId 项目主键
-     * @param savedRefs 已保存的有序参考图关联
-     * @param styledPrompt 已完成画风锁定的正向提示词
-     * @param chinese 是否使用中文提交
-     * @return 注入参考角色引导后的正向提示词
-     */
-    public String prependCrossReferenceRoleGuidance(
-            long projectId,
-            List<AssetVisualReference> savedRefs,
-            String styledPrompt,
-            boolean chinese) {
-        if (savedRefs == null || savedRefs.isEmpty() || !StringUtils.hasText(styledPrompt)) {
-            return styledPrompt;
-        }
-        boolean hasCrossRole = savedRefs.stream().anyMatch(ref -> {
-            AssetReferenceRole role = ref.getReferenceRole();
-            return role == AssetReferenceRole.STYLE_ANCHOR || role == AssetReferenceRole.WORLD_ENV;
-        });
-        if (!hasCrossRole) {
-            return styledPrompt;
-        }
-        List<Long> refVisualIds = savedRefs.stream().map(AssetVisualReference::getReferenceVisualId).toList();
-        Map<Long, AssetVisual> refVisuals = repository.findVisualIds(refVisualIds).stream()
-                .collect(Collectors.toMap(AssetVisual::getId, Function.identity()));
-        Set<Long> refAssetIds = refVisuals.values().stream()
-                .map(AssetVisual::getProjectAssetId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Map<Long, ProjectAsset> refAssets = repository.findProjectAssetsByIds(projectId, refAssetIds).stream()
-                .collect(Collectors.toMap(ProjectAsset::getId, Function.identity()));
-        StringBuilder guide = new StringBuilder(chinese ? "参考图使用规范：" : "Reference image guidance: ");
-        int index = 1;
-        for (AssetVisualReference ref : savedRefs) {
-            AssetVisual refVisual = refVisuals.get(ref.getReferenceVisualId());
-            ProjectAsset refAsset = refVisual == null ? null : refAssets.get(refVisual.getProjectAssetId());
-            AssetReferenceRole role = ref.getReferenceRole() == null ? AssetReferenceRole.SUBJECT : ref.getReferenceRole();
-            String sourceLabel = refAsset == null
-                    ? (refVisual == null ? "" : refVisual.getDisplayName())
-                    : refAsset.getDisplayName();
-            if (chinese) {
-                guide.append("参考图").append(index)
-                        .append("（").append(role.getDisplayName());
-                if (StringUtils.hasText(sourceLabel)) {
-                    guide.append("·").append(sourceLabel);
-                }
-                guide.append("）：").append(role.getPromptInstructionZh());
-            } else {
-                guide.append("Reference Image ").append(index)
-                        .append(" (").append(role.name());
-                if (StringUtils.hasText(sourceLabel)) {
-                    guide.append(" - ").append(sourceLabel);
-                }
-                guide.append("): ").append(role.getPromptInstructionEn()).append(" ");
-            }
-            index++;
-        }
-        return guide.toString().strip() + "\n" + styledPrompt;
     }
 }

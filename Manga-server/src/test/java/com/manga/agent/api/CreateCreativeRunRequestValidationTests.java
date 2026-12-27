@@ -30,23 +30,23 @@ class CreateCreativeRunRequestValidationTests {
     }
 
     @Test
-    void shouldAcceptManualChapterStoryboardRequest() {
+    void shouldAcceptManualChapterAssetsRequest() {
         CreateCreativeRunRequest request = new CreateCreativeRunRequest(
-                "request-storyboard", CreativeRunTriggerSource.MANUAL,
-                CreativeOperationType.GENERATE_CHAPTER_STORYBOARD, null, 101L,
+                "request-assets", CreativeRunTriggerSource.MANUAL,
+                CreativeOperationType.EXTRACT_CHAPTER_ASSETS, null, 101L,
                 new CreativeTargetRequest(CreativeResourceType.CHAPTER, 202L),
-                AgentPermissionPolicy.CONFIRM_SIDE_EFFECTS, "为本章生成分镜");
+                AgentPermissionPolicy.AUTOMATION, "识别本章资产");
 
         assertThat(validator.validate(request)).isEmpty();
     }
 
     @Test
-    void shouldAcceptManualScriptParseRequest() {
+    void shouldAcceptManualAssetImageRequest() {
         CreateCreativeRunRequest request = new CreateCreativeRunRequest(
-                "request-script-parse", CreativeRunTriggerSource.MANUAL,
-                CreativeOperationType.PARSE_SCRIPT, null, 101L,
-                new CreativeTargetRequest(CreativeResourceType.SCRIPT, 303L),
-                AgentPermissionPolicy.READ_ONLY, "解析剧本结构与连续性");
+                "request-asset-image", CreativeRunTriggerSource.MANUAL,
+                CreativeOperationType.GENERATE_ASSET_IMAGE, null, 101L,
+                new CreativeTargetRequest(CreativeResourceType.ASSET_VISUAL, 303L),
+                AgentPermissionPolicy.PROPOSE_CHANGES, "生成资产图片");
 
         assertThat(validator.validate(request)).isEmpty();
     }
@@ -54,9 +54,9 @@ class CreateCreativeRunRequestValidationTests {
     @Test
     void shouldRejectManualRequestWithoutTarget() {
         CreateCreativeRunRequest request = new CreateCreativeRunRequest(
-                "request-storyboard", CreativeRunTriggerSource.MANUAL,
-                CreativeOperationType.GENERATE_CHAPTER_STORYBOARD, null, 101L, null,
-                AgentPermissionPolicy.CONFIRM_SIDE_EFFECTS, "为本章生成分镜");
+                "request-assets", CreativeRunTriggerSource.MANUAL,
+                CreativeOperationType.EXTRACT_CHAPTER_ASSETS, null, 101L, null,
+                AgentPermissionPolicy.AUTOMATION, "识别本章资产");
 
         Set<ConstraintViolation<CreateCreativeRunRequest>> violations = validator.validate(request);
 
@@ -79,10 +79,10 @@ class CreateCreativeRunRequestValidationTests {
     void autoApplyRequiresProjectAndWritePermission() {
         var unbound = new CreateCreativeRunRequest("auto-unbound", CreativeRunTriggerSource.CONVERSATION,
                 CreativeOperationType.ASSISTANT_CHAT, null, null, null, AgentPermissionPolicy.PROPOSE_CHANGES,
-                "生成分镜", null, null, true);
+                "修改章节", null, true, false);
         var readOnly = new CreateCreativeRunRequest("auto-read-only", CreativeRunTriggerSource.CONVERSATION,
                 CreativeOperationType.ASSISTANT_CHAT, null, 101L, null, AgentPermissionPolicy.READ_ONLY,
-                "生成分镜", null, null, true);
+                "修改章节", null, true, false);
         assertThat(validator.validate(unbound)).isNotEmpty();
         assertThat(validator.validate(readOnly)).isNotEmpty();
     }

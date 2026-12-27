@@ -10,7 +10,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.support.RestClientAdapter;
 import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.reactive.function.client.support.WebClientAdapter;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 import reactor.netty.http.client.HttpClient;
 import reactor.netty.transport.ProxyProvider;
@@ -31,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 /**
- * 统一创建外部 HTTP 的同步和流式声明式客户端。
+ * 统一创建外部 HTTP 的同步接口代理和有界 WebClient。
  */
 @Component
 @EnableConfigurationProperties(ExternalHttpProperties.class)
@@ -39,8 +38,6 @@ public class ExternalHttpClientFactory {
 
     /** 同步客户端缓存。 */
     private final ConcurrentMap<ClientCacheKey, Object> restClientCache = new ConcurrentHashMap<>();
-    /** 流式客户端缓存。 */
-    private final ConcurrentMap<ClientCacheKey, Object> webClientCache = new ConcurrentHashMap<>();
     /** 外部 HTTP 基础配置。 */
     private final ExternalHttpProperties properties;
 
@@ -52,17 +49,9 @@ public class ExternalHttpClientFactory {
     /** 创建同步 HTTP 服务接口代理。 */
     public <T> T createRestService(Class<T> serviceType, String baseUrl, ExternalProxySettings proxySettings) {
         String normalizedBaseUrl = normalizeBaseUrl(baseUrl);
-        ClientCacheKey cacheKey = ClientCacheKey.rest(serviceType, normalizedBaseUrl, proxySettings);
+        ClientCacheKey cacheKey = new ClientCacheKey(serviceType, normalizedBaseUrl, proxySettings);
         return serviceType.cast(restClientCache.computeIfAbsent(cacheKey,
                 key -> createRestServiceInternal(serviceType, normalizedBaseUrl, proxySettings)));
-    }
-
-    /** 创建流式 HTTP 服务接口代理。 */
-    public <T> T createWebService(Class<T> serviceType, String baseUrl, ExternalProxySettings proxySettings) {
-        String normalizedBaseUrl = normalizeBaseUrl(baseUrl);
-        ClientCacheKey cacheKey = ClientCacheKey.web(serviceType, normalizedBaseUrl, proxySettings);
-        return serviceType.cast(webClientCache.computeIfAbsent(cacheKey,
-                key -> createWebServiceInternal(serviceType, normalizedBaseUrl, proxySettings)));
     }
 
     /** 图片等大响应使用有界缓冲、独立超时和禁止重定向的客户端，避免凭据转发和无限占用内存。 */
@@ -75,14 +64,6 @@ public class ExternalHttpClientFactory {
                 .build();
     }
 
-    /** 视频等超大媒体下载使用流式传输、独立超时和禁止重定向的客户端，由调用方按块落盘并校验总字节上限。 */
-    public WebClient createStreamingWebClient(String baseUrl, ExternalProxySettings proxySettings, Duration timeout) {
-        return WebClient.builder().baseUrl(normalizeBaseUrl(baseUrl))
-                .clientConnector(new ReactorClientHttpConnector(createReactorClient(proxySettings)
-                        .responseTimeout(timeout).followRedirect(false).disableRetry(true)))
-                .build();
-    }
-
     /** 创建同步服务接口代理。 */
     private <T> T createRestServiceInternal(Class<T> serviceType, String baseUrl, ExternalProxySettings proxySettings) {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(createJdkClient(proxySettings));
@@ -92,17 +73,6 @@ public class ExternalHttpClientFactory {
                 .requestFactory(new BufferingClientHttpRequestFactory(requestFactory))
                 .build();
         HttpServiceProxyFactory factory = HttpServiceProxyFactory.builderFor(RestClientAdapter.create(restClient))
-                .build();
-        return factory.createClient(serviceType);
-    }
-
-    /** 创建流式服务接口代理。 */
-    private <T> T createWebServiceInternal(Class<T> serviceType, String baseUrl, ExternalProxySettings proxySettings) {
-        WebClient webClient = WebClient.builder()
-                .baseUrl(baseUrl)
-                .clientConnector(new ReactorClientHttpConnector(createReactorClient(proxySettings)))
-                .build();
-        HttpServiceProxyFactory factory = HttpServiceProxyFactory.builderFor(WebClientAdapter.create(webClient))
                 .build();
         return factory.createClient(serviceType);
     }
@@ -124,9 +94,7 @@ public class ExternalHttpClientFactory {
     /** 创建 WebClient 使用的 Reactor 客户端。 */
     private HttpClient createReactorClient(ExternalProxySettings proxySettings) {
         HttpClient client = HttpClient.create()
-                .followRedirect(true)
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(normalizeConnectTimeout().toMillis()))
-                .responseTimeout(requestTimeout());
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(normalizeConnectTimeout().toMillis()));
         if (proxySettings != null && proxySettings.enabled()) {
             client = client.proxy(proxy -> {
                 ProxyProvider.Builder proxyBuilder = proxy.type(proxySettings.proxyType() == ExternalProxyType.SOCKS5
@@ -200,25 +168,5 @@ public class ExternalHttpClientFactory {
     }
 
     /** 缓存键。 */
-    private record ClientCacheKey(Class<?> serviceType, String baseUrl, ExternalProxySettings proxySettings,
-                                  Kind kind) {
-
-        /** 创建 RestClient 缓存键。 */
-        private static ClientCacheKey rest(Class<?> serviceType, String baseUrl, ExternalProxySettings proxySettings) {
-            return new ClientCacheKey(serviceType, baseUrl, proxySettings, Kind.REST);
-        }
-
-        /** 创建 WebClient 缓存键。 */
-        private static ClientCacheKey web(Class<?> serviceType, String baseUrl, ExternalProxySettings proxySettings) {
-            return new ClientCacheKey(serviceType, baseUrl, proxySettings, Kind.WEB);
-        }
-    }
-
-    /** 客户端类型。 */
-    private enum Kind {
-        /** 同步客户端。 */
-        REST,
-        /** 流式客户端。 */
-        WEB
-    }
+    private record ClientCacheKey(Class<?> serviceType, String baseUrl, ExternalProxySettings proxySettings) {}
 }

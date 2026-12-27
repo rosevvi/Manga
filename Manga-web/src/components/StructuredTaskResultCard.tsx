@@ -7,12 +7,10 @@ import {
   Code2,
   Compass,
   Copy,
-  Film,
   Mountain,
   Sparkles,
   UserRound,
 } from 'lucide-react'
-import { CREATIVE_OPERATION } from '@/constants/creative'
 import { toast } from '@/stores/toastStore'
 import ConversationMarkdown from './ConversationMarkdown'
 import {
@@ -26,7 +24,6 @@ import {
 import { cn } from '@/lib/utils'
 
 interface StructuredTaskResultCardProps {
-  operationType?: string | null
   value?: string | null
   valueZh?: string | null
   compact?: boolean
@@ -41,7 +38,6 @@ const ASSET_KIND_ICON: Record<ParsedAssetConceptKind, typeof Sparkles> = {
 
 /** Codex / Antigravity 风格的类型化任务结果卡片：把资产概念 JSON 与分模块演出/提示词渲染为精致可读卡片。 */
 export default function StructuredTaskResultCard({
-  operationType,
   value,
   valueZh,
   compact = false,
@@ -54,20 +50,11 @@ export default function StructuredTaskResultCard({
   if (assetConcept) {
     return <AssetConceptResultCard concept={assetConcept} compact={compact} />
   }
-  const hasZh = Boolean(valueZh?.trim())
-  const activeBlocks = useMemo(() => parseModularTextBlocks(value), [value])
-  const zhBlocks = useMemo(() => (hasZh ? parseModularTextBlocks(valueZh) : null), [hasZh, valueZh])
-  if (activeBlocks || zhBlocks) {
-    return (
-      <ModularResultCard
-        operationType={operationType}
-        value={value || ''}
-        valueZh={valueZh || undefined}
-        compact={compact}
-      />
-    )
+  const text = valueZh?.trim() || value?.trim()
+  if (parseModularTextBlocks(text)) {
+    return <ModularResultCard value={text || ''} compact={compact} />
   }
-  return <ConversationMarkdown text={value?.trim() || '此字段留空'} compact={compact} />
+  return <ConversationMarkdown text={text || '此字段留空'} compact={compact} />
 }
 
 function WorldBibleResultCard({
@@ -328,28 +315,18 @@ function AssetConceptResultCard({
 }
 
 function ModularResultCard({
-  operationType,
   value,
-  valueZh,
   compact,
 }: {
-  operationType?: string | null
   value: string
-  valueZh?: string
   compact: boolean
 }) {
-  const hasZh = Boolean(valueZh?.trim())
-  const [lang, setLang] = useState<'zh' | 'en'>(hasZh ? 'zh' : 'en')
   const [copied, setCopied] = useState(false)
-  const displayRaw = hasZh && lang === 'zh' ? valueZh! : value
-  const blocks = useMemo(() => parseModularTextBlocks(displayRaw), [displayRaw])
-  const isStaging = operationType === CREATIVE_OPERATION.GENERATE_SHOT_STAGING
-  const title = isStaging ? '导演演出方案' : '结构化提示词'
-  const Icon = isStaging ? Film : Sparkles
+  const blocks = useMemo(() => parseModularTextBlocks(value), [value])
 
   const copyText = async () => {
     try {
-      await navigator.clipboard.writeText(displayRaw)
+      await navigator.clipboard.writeText(value)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1800)
     } catch {
@@ -365,35 +342,11 @@ function ModularResultCard({
             aria-hidden="true"
             className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-indigo-400/20 bg-indigo-500/10 text-indigo-300"
           >
-            <Icon size={13} />
+            <Sparkles size={13} />
           </span>
-          <h3 className="text-xs font-semibold text-zinc-100">{title}</h3>
+          <h3 className="text-xs font-semibold text-zinc-100">结构化提示词</h3>
         </div>
         <div className="flex items-center gap-1.5">
-          {hasZh && (
-            <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#0b0b0d] p-0.5 text-[10.5px]">
-              <button
-                type="button"
-                onClick={() => setLang('zh')}
-                className={cn(
-                  'cursor-pointer rounded-md px-2 py-0.5 font-medium transition-colors',
-                  lang === 'zh' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
-                )}
-              >
-                中文
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('en')}
-                className={cn(
-                  'cursor-pointer rounded-md px-2 py-0.5 font-medium transition-colors',
-                  lang === 'en' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
-                )}
-              >
-                EN
-              </button>
-            </div>
-          )}
           <button
             type="button"
             onClick={() => { void copyText() }}
@@ -420,7 +373,7 @@ function ModularResultCard({
         </div>
       ) : (
         <div className="p-4">
-          <ConversationMarkdown text={displayRaw} compact={compact} />
+          <ConversationMarkdown text={value} compact={compact} />
         </div>
       )}
     </article>

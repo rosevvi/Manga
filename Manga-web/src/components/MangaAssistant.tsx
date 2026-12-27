@@ -36,7 +36,7 @@ const SELECTION_STORAGE_PREFIX = 'manga.creative.conversation.'
 const APPROVAL_MODE = { ASK: 'ASK', ASSISTED: 'ASSISTED', FULL: 'FULL' } as const
 const DEFAULT_APPROVAL_MODE = APPROVAL_MODE.FULL
 const APPROVAL_OPTIONS = [
-  { value: APPROVAL_MODE.ASK, label: '请求批准', icon: Hand, description: '保存章节、分镜或提交生成前始终询问' },
+  { value: APPROVAL_MODE.ASK, label: '请求批准', icon: Hand, description: '保存章节、编辑资产或提交生成前始终询问' },
   { value: APPROVAL_MODE.ASSISTED, label: '帮我批准', icon: ShieldCheck, description: '新增内容自动应用，覆盖章节或媒体生成时询问' },
   {
     value: APPROVAL_MODE.FULL,
@@ -355,9 +355,6 @@ export default function MangaAssistant({
     .map((message) => message.content)
     .filter(Boolean)
     .join('\n\n')
-  const originalInstruction = messages.find(
-    (message) => message.runId === detailRunId && message.role === CREATIVE_MESSAGE_ROLE.USER,
-  )?.content || (pendingUserTurn?.runId === detailRunId ? pendingUserTurn?.content : undefined)
   const pendingUserVisible = Boolean(
     showConversation
       && pendingUserTurn
@@ -562,7 +559,6 @@ export default function MangaAssistant({
                       accessToken={token}
                       runId={detailRunId}
                       assistantFallback={assistantFallback}
-                      originalInstruction={originalInstruction}
                       conversationView={Boolean(conversationId) && showConversation}
                       taskView={taskView}
                       stopInComposer={showConversation}

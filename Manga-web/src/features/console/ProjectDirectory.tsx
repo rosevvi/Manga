@@ -5,7 +5,6 @@ import {
   ArrowRight,
   CircleCheck,
   Clock3,
-  Film,
   FolderOpen,
   ImageOff,
   Monitor,
@@ -31,16 +30,14 @@ import { cn } from '@/lib/utils'
 
 const ALL_PROJECTS = 'ALL'
 const PROJECT_FILTERS = [ALL_PROJECTS, ...Object.values(PROJECT_STATUS)]
-const PROJECT_SORT = { RECENT: 'recent', NAME: 'name', SHOTS: 'shots' } as const
+const PROJECT_SORT = { RECENT: 'recent', NAME: 'name' } as const
 const PROJECT_SORT_OPTIONS = [
   { value: PROJECT_SORT.RECENT, labelKey: 'projects.sortRecent' },
   { value: PROJECT_SORT.NAME, labelKey: 'projects.sortName' },
-  { value: PROJECT_SORT.SHOTS, labelKey: 'projects.sortShots' },
 ]
 const RECENT_PROJECT_LIMIT = 3
 
 const lastEdited = (project: any) => project.updatedAt || project.createdAt
-const shotCount = (project: any) => project.shotCount ?? 0
 
 export interface ProjectDirectoryProps {
   projects: any[]
@@ -84,18 +81,16 @@ export default function ProjectDirectory({
   const visibleProjects = recentProjects.filter((project) => (
     (status === ALL_PROJECTS || project.status === status)
     && (!keyword || [
-      project.name, project.description, project.genre, project.aspectRatio,
+      project.name, project.description, project.genre, project.visualTheme, project.aspectRatio,
       project.artStyleName, project.artStyleDescription,
     ].some((value) => value?.toLocaleLowerCase(locale).includes(keyword)))
   ))
 
   if (sort === PROJECT_SORT.NAME) visibleProjects.sort((a, b) => a.name.localeCompare(b.name, locale))
-  if (sort === PROJECT_SORT.SHOTS) visibleProjects.sort((a, b) => shotCount(b) - shotCount(a))
 
   const [featured, ...otherProjects] = visibleProjects
   const stats = [
     { icon: FolderOpen, label: 'projects.totalProjects', count: projects.length },
-    { icon: Film, label: 'projects.totalShots', count: projects.reduce((sum, p) => sum + shotCount(p), 0) },
     { icon: Clock3, label: 'projectStatus.IN_PROGRESS', count: projects.filter((p) => p.status === PROJECT_STATUS.IN_PROGRESS).length },
     { icon: CircleCheck, label: 'projectStatus.COMPLETED', count: projects.filter((p) => p.status === PROJECT_STATUS.COMPLETED).length },
   ]
@@ -120,7 +115,7 @@ export default function ProjectDirectory({
 
       <dl
         aria-label={t('projects.stats')}
-        className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-3"
       >
         {stats.map(({ icon: Icon, label, count }) => (
           <div
@@ -419,6 +414,7 @@ function ProjectFacts({ project, t }: { project: any; t: (key: string) => string
     || (project.artStyle === CUSTOM_ART_STYLE ? t('projects.customArtStyle') : null)
   return (
     <ul className="flex flex-wrap gap-1.5 text-[11px] text-zinc-400">
+      {project.visualTheme && <li className="max-w-full truncate rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5">{project.visualTheme}</li>}
       {project.genre && (
         <li className="rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5">
           {project.genre}
@@ -458,10 +454,6 @@ function ProjectActivity({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
-      <span className="inline-flex items-center gap-1">
-        <Film size={12} aria-hidden="true" />
-        {t('projects.shotCount', { count: shotCount(project) })}
-      </span>
       {Number.isFinite(Date.parse(lastEdited(project))) && (
         <span title={t('projects.recent')} className="inline-flex items-center gap-1">
           <Clock3 size={12} aria-hidden="true" />

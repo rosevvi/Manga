@@ -1,0 +1,87 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "action"
+    ],
+    "properties": {
+        "action": {
+            "type": "string",
+            "description": "要提交的项目编辑操作，决定本次需要附带的参数。",
+            "enum": [
+                "UPDATE_PROJECT_METADATA",
+                "SET_WORKFLOW_STAGE",
+                "DELETE_SCRIPT_CHAPTER"
+            ]
+        },
+        "metadata": {
+            "type": "object",
+            "description": "修改项目资料时提供的字段集合，只包含实际改动。",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "项目在工作台中显示的名称。"
+                },
+                "description": {
+                    "type": "string",
+                    "description": "项目简介，用于概述故事或创作背景。"
+                },
+                "genre": {
+                    "type": "string",
+                    "description": "项目题材或内容类型。"
+                },
+                "aspectRatio": {
+                    "type": "string",
+                    "description": "项目画幅的宽高比例，例如 16:9 或 9:16。"
+                },
+                "visibilityScope": {
+                    "type": "string",
+                    "description": "项目可见范围，控制公开、私有或团队可见。",
+                    "enum": [
+                        "PUBLIC",
+                        "PRIVATE",
+                        "TEAM"
+                    ]
+                },
+                "status": {
+                    "type": "string",
+                    "description": "项目状态，例如草稿、制作中或已完成。",
+                    "enum": [
+                        "DRAFT",
+                        "IN_PROGRESS",
+                        "COMPLETED",
+                        "ARCHIVED"
+                    ]
+                },
+                "artStyle": {
+                    "type": "string",
+                    "description": "项目采用的画风名称或标识。"
+                },
+                "artStyleDescription": {
+                    "type": "string",
+                    "description": "项目整体视觉风格的文字说明。"
+                },
+                "artStyleImagePrompt": {
+                    "type": "string",
+                    "description": "生成画面时用作项目统一画风的提示词。"
+                }
+            }
+        },
+        "workflowStage": {
+            "type": "string",
+            "description": "切换项目创作流程时要进入的阶段。",
+            "enum": [
+                "SCRIPT",
+                "ASSETS",
+                "GENERATION"
+            ]
+        },
+        "chapterId": {
+            "type": "integer",
+            "description": "删除剧本章节时使用的目标章节标识。",
+            "minimum": 1
+        }
+    }
+}

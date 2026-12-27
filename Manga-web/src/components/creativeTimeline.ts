@@ -29,12 +29,11 @@ export async function loadTimelineSince<T = any>(
 }
 
 /** 根据服务端事实合并同一工具调用，重放、分页和重连不改变卡片身份及顺序。 */
-export function timelineCards(events: any[], showText: boolean, run?: any): any[] {
+export function timelineCards(events: any[], run?: any): any[] {
   const cards: any[] = []
   const tools = new Map<string, any>()
   for (const event of events) {
     if (['CONTENT_DELTA', 'REASONING_DELTA'].includes(event.type)) {
-      if (!showText && event.type === 'CONTENT_DELTA' && !event.parentStepId) continue
       const last = cards.at(-1)
       if (
         last?.type === event.type &&
@@ -125,24 +124,6 @@ export function createSequenceBuffer<T extends { sequence: number } = any>(after
   }
 }
 
-/** 只把主 Agent 中消息尚未覆盖的正文叠加到当前快照，不混入 Worker 或供应商分析。 */
-export function unprojectedRootText(
-  events: any[],
-  runId: string,
-  throughSequence = 0,
-): string {
-  return events
-    .filter(
-      (event) =>
-        event.type === 'CONTENT_DELTA' &&
-        event.runId === runId &&
-        !event.parentStepId &&
-        event.sequence > throughSequence,
-    )
-    .map((event) => event.resultSummary || '')
-    .join('')
-}
-
 const APPROVAL_EVENTS = new Set(['APPROVAL_REQUIRED', 'APPROVAL_DECIDED'])
 const MEDIA_EVENTS = new Set([
   'APPROVAL_DECIDED',
@@ -152,7 +133,6 @@ const MEDIA_EVENTS = new Set([
   'JOB_FAILED',
   'JOB_CANCELLED',
   'ARTIFACT_CREATED',
-  'ARTIFACT_ADOPTED',
 ])
 
 /** 正文、分析和工具片段继续增量渲染，只有决策和作业事件唤醒对应事实查询。 */
@@ -161,43 +141,6 @@ export function taskActionSequences(events: any[]): { approval: number; media: n
     approval: events.findLast((event) => APPROVAL_EVENTS.has(event.type))?.sequence || 0,
     media: events.findLast((event) => MEDIA_EVENTS.has(event.type))?.sequence || 0,
   }
-}
-
-/** 主 Agent 在派发前后的公开输出分段，协作轮次插入其首次出现的事件位置。 */
-export function orderedExecutionSections(rootNodes: any[], plans: any[], cards: any[]): any[] {
-  const planSections = plans
-    .map((plan) => ({
-      plan,
-      id: `plan:${plan.planId}`,
-      sequence: cards.find((item) => item.planId === plan.planId)?.sequence ?? Infinity,
-    }))
-    .sort(
-      (left, right) =>
-        left.sequence - right.sequence || (left.plan.round || 0) - (right.plan.round || 0),
-    )
-  const sections: any[] = [...planSections]
-  for (const node of rootNodes) {
-    const byBoundary = new Map<string | undefined, any[]>()
-    const items = cards.filter((item) => item.stepId === node.stepId && isAgentActivity(item.type))
-    for (const item of items) {
-      const preceding = planSections.findLast((section) => section.sequence < item.sequence)
-      const boundaryId = preceding?.plan.planId
-      if (!byBoundary.has(boundaryId)) byBoundary.set(boundaryId, [])
-      byBoundary.get(boundaryId)!.push(item)
-    }
-    if (!byBoundary.size) byBoundary.set(undefined, [])
-    const groups = [...byBoundary.entries()]
-    groups.forEach(([boundaryId, segment], index) =>
-      sections.push({
-        node,
-        items: segment,
-        sequence: segment[0]?.sequence ?? 0,
-        current: index === groups.length - 1,
-        id: boundaryId ? `agent:${node.stepId}:after:${boundaryId}` : `agent:${node.stepId}`,
-      }),
-    )
-  }
-  return sections.sort((left, right) => left.sequence - right.sequence)
 }
 
 /** 公开正文、供应商分析和工具调用属于 Agent 的执行内容。 */

@@ -14,7 +14,7 @@ import java.util.Objects;
  */
 public record AgentBlueprint(
         /** 对应共享 Kernel 的稳定缓存键。 */ AgentKernelKey kernelKey,
-        /** 固定执行角色族；动态身份保存于 executionPolicy。 */ AgentProfileKey profileKey,
+        /** 本次执行使用的内置身份。 */ AgentProfileKey profileKey,
         /** Agent Profile 语义版本。 */ long profileVersion,
         /** 不含密钥的模型配置快照。 */ ModelSnapshot model,
         /** 编译后的完整系统提示词。 */ String systemPrompt,

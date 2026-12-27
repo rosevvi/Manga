@@ -6,7 +6,7 @@ public record GenerationSnapshot(
     /** 真实百分比，无数据时为空。 */ Integer progress,
     /** PNG 的 Base64，落库后仅用于平台转存，不对浏览器暴露。 */ String imageBase64,
     /** 脱敏错误分类。 */ GenerationError error,
-    /** 视频转存地址，仅供 worker 使用。 */ String resultUrl,
+    /** 图片转存地址，仅供 worker 使用。 */ String resultUrl,
     /** 脱敏后的供应商失败说明。 */ String errorMessage
 ) {
     /** 保留图片及通用状态构造方式。 */

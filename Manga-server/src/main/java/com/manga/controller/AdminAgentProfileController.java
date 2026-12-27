@@ -66,15 +66,6 @@ public class AdminAgentProfileController {
         return ApiResponse.success(profiles.modelProviders());
     }
 
-    /** 创建后处于未发布状态，不会被普通 Run 选择。 */
-    @PostMapping
-    @Operation(summary = "创建专业 Agent 草稿")
-    public ApiResponse<AgentProfileApi.Detail> create(@Valid @RequestBody AgentProfileApi.Create request) {
-        var result = profiles.create(request, SecurityUtils.requireCurrentUserId());
-        log.info("Admin Agent created profileId={} revision={}", request.profileId(), result.profile().revision());
-        return ApiResponse.success(result);
-    }
-
     /** 获取身份和有界版本摘要。 */
     @GetMapping("/{key}")
     @Operation(summary = "查询 Agent 配置详情")
@@ -104,7 +95,7 @@ public class AdminAgentProfileController {
         return ApiResponse.success(profiles.editDraft(key, version, request, SecurityUtils.requireCurrentUserId()));
     }
 
-    /** 发布时重新校验 schema、能力、权限、模型策略和预算。 */
+    /** 发布时重新校验 schema、能力、权限、模型策略和推理轮数。 */
     @PostMapping("/{key}/versions/{version}/publish")
     @Operation(summary = "发布 Agent 版本", description = "只改变后续运行的选择，已有 Blueprint 快照保持不变。")
     public ApiResponse<AgentProfileApi.Detail> publish(@PathVariable String key, @PathVariable @Positive long version,
@@ -146,7 +137,7 @@ public class AdminAgentProfileController {
 
     /** 显式启动一个只读、有限轮数的真实测试 Run。 */
     @PostMapping("/{key}/versions/{version}/test")
-    @Operation(summary = "启动 Agent 只读测试", description = "使用管理员已配置的模型，限制业务提案、媒体生成和委派。")
+    @Operation(summary = "启动 Agent 只读测试", description = "使用管理员已配置的模型，仅允许查询项目数据。")
     public ApiResponse<CreativeRunResponse> test(@PathVariable String key, @PathVariable @Positive long version,
             @Valid @RequestBody AgentProfileApi.Test request) {
         long userId = SecurityUtils.requireCurrentUserId(); var started = tests.start(key, version, request, userId);

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StudioMapper">
+    <select id="draft" resultType="string">
+        SELECT document FROM manga_studio_draft WHERE project_id = #{projectId} AND draft_key = #{key}
+    </select>
+    <insert id="saveDraft">
+        INSERT INTO manga_studio_draft (project_id, draft_key, document)
+        VALUES (#{projectId}, #{key}, #{document})
+        ON DUPLICATE KEY UPDATE document = #{document}
+    </insert>
+    <insert id="saveUpload">
+        INSERT INTO manga_creative_artifact
+            (uploaded_visual_id, user_id, project_id, url, media_type, byte_size, sha256, created_by, updated_by)
+        VALUES (#{visualId}, #{artifact.userId}, #{artifact.projectId}, #{artifact.url}, #{artifact.mediaType},
+                #{artifact.byteSize}, #{artifact.sha256}, #{artifact.createdBy}, #{artifact.updatedBy})
+    </insert>
+    <select id="candidates" resultType="com.manga.entity.CreativeArtifact">
+        SELECT id, url, user_id, job_id, created_at FROM manga_creative_artifact
+        WHERE project_id = #{projectId}
+          AND (uploaded_visual_id = #{visualId} OR job_id IN (SELECT job_id FROM manga_generation_job
+                         WHERE project_id = #{projectId} AND target_visual_id = #{visualId}))
+        ORDER BY id DESC
+    </select>
+    <select id="visualJobs" resultType="com.manga.entity.GenerationJob">
+        SELECT job_id, request_json
+        FROM manga_generation_job
+        WHERE project_id = #{projectId} AND target_visual_id = #{visualId} AND status = 'SUCCEEDED'
+    </select>
+</mapper>

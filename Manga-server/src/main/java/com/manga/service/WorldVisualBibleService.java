@@ -6,7 +6,6 @@ import com.manga.agent.domain.CreativeActor;
 import com.manga.agent.prompt.CompletedPromptDraftStep;
 import com.manga.agent.prompt.PromptAutoApplyOutcome;
 import com.manga.agent.prompt.PromptDraftContext;
-import com.manga.agent.prompt.PromptDraftMode;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftSnapshot;
 import com.manga.agent.prompt.PromptDraftStepReader;
@@ -50,7 +49,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class WorldVisualBibleService {
 
-    private static final WorldVisualBible EMPTY_BIBLE = new WorldVisualBible(null, null, null, null, null);
+    private static final WorldVisualBible EMPTY_BIBLE = new WorldVisualBible(null, null, null, null, null, null);
 
     private final ProjectService projects;
     private final ProjectRevisionService revisions;
@@ -60,6 +59,15 @@ public class WorldVisualBibleService {
     private final MediaStorageService mediaStorage;
     private final WorldVisualBibleCodec bibleCodec;
     private final ChangeSetCodec codec;
+
+    private void requireReference(long projectId, long visualId) {
+        var visual = assetRepository.findVisual(visualId)
+                .filter(v -> assetRepository.findAsset(projectId, v.getProjectAssetId()).isPresent())
+                .orElseThrow(() -> new BusinessException(ProjectAssetError.NOT_FOUND, HttpStatus.NOT_FOUND));
+        if (visual.getCurrentArtifactId() == null) {
+            throw new BusinessException(ProjectAssetError.NO_ARTIFACT, HttpStatus.BAD_REQUEST);
+        }
+    }
 
     /**
      * 读取项目的《世界美术圣经》、当前项目画风锚点图及全部场景的母子拓扑视图。
@@ -89,6 +97,11 @@ public class WorldVisualBibleService {
             WorldVisualBibleUpdateRequest request) {
         revisions.lock(projectId, userId);
         String actor = CreativeActor.user(userId);
+        if (request.bible().guides() != null) {
+            for (var guide : request.bible().guides().values()) {
+                if (guide.visualId() != null) requireReference(projectId, guide.visualId());
+            }
+        }
         String serialized = bibleCodec.writeOrNull(request.bible());
         projectRepository.updateWorldVisualBible(projectId, userId, serialized, actor);
         log.info("World visual bible updated manually projectId={} userId={} empty={}",
@@ -111,15 +124,7 @@ public class WorldVisualBibleService {
             ProjectStyleAnchorRequest request) {
         revisions.lock(projectId, userId);
         Long visualId = request == null ? null : request.visualId();
-        if (visualId != null) {
-            AssetVisual visual = assetRepository.findVisual(visualId)
-                    .orElseThrow(() -> new BusinessException(ProjectAssetError.NOT_FOUND, HttpStatus.NOT_FOUND));
-            assetRepository.findAsset(projectId, visual.getProjectAssetId())
-                    .orElseThrow(() -> new BusinessException(ProjectAssetError.NOT_FOUND, HttpStatus.NOT_FOUND));
-            if (visual.getCurrentArtifactId() == null) {
-                throw new BusinessException(ProjectAssetError.NO_ARTIFACT, HttpStatus.BAD_REQUEST);
-            }
-        }
+        if (visualId != null) requireReference(projectId, visualId);
         String actor = CreativeActor.user(userId);
         projectRepository.updateStyleAnchorVisual(projectId, userId, visualId, actor);
         log.info("Project style anchor updated projectId={} userId={} styleAnchorVisualId={}",
@@ -139,17 +144,6 @@ public class WorldVisualBibleService {
                 .map(MangaProject::getWorldVisualBibleJson)
                 .map(bibleCodec::parseOrNull)
                 .isPresent();
-    }
-
-    /**
-     * 当资产图片项被删除时，条件清空指向该图片项的项目画风锚点指针，避免产生悬空引用。
-     *
-     * @param projectId 项目主键
-     * @param deletedVisualId 被删除的图片项主键
-     * @param actor 操作者标识
-     */
-    public void clearStyleAnchorIfDeleted(long projectId, long deletedVisualId, String actor) {
-        projectRepository.clearStyleAnchorVisualIfMatches(projectId, deletedVisualId, actor);
     }
 
     /**
@@ -193,9 +187,6 @@ public class WorldVisualBibleService {
             log.warn("Auto-apply world visual bible skipped due to invalid snapshot JSON projectId={} reason={}",
                     projectId, exception.getMessage());
             return PromptAutoApplyOutcome.notPersisted("世界美术圣经任务上下文格式异常，未自动保存。");
-        }
-        if (PromptDraftMode.resolve(snapshot.mode()) != PromptDraftMode.GENERATE) {
-            return PromptAutoApplyOutcome.notPersisted("当前任务不是世界美术圣经生成模式，未自动保存。");
         }
         PromptDraftContext context = snapshot.context();
         if (context == null
@@ -250,7 +241,13 @@ public class WorldVisualBibleService {
             long userId,
             WorldBibleDraftPayload payload,
             WorldVisualBible nextBible) {
-        revisions.lock(projectId, userId);
+        var project = revisions.lock(projectId, userId);
+        var current = bibleCodec.parseOrNull(project.getWorldVisualBibleJson());
+        // 分类画法和参考图由用户选择，AI 更新公共规范时保留最新选择。
+        if (current != null && current.guides() != null) {
+            nextBible = new WorldVisualBible(nextBible.renderingMedium(), nextBible.colorScript(),
+                    nextBible.architectureMaterials(), nextBible.natureLandscape(), nextBible.avoidRules(), current.guides());
+        }
         String actor = CreativeActor.user(userId);
         String serialized = bibleCodec.writeOrNull(nextBible);
         projectRepository.updateWorldVisualBible(projectId, userId, serialized, actor);
@@ -332,7 +329,8 @@ public class WorldVisualBibleService {
                 anchorAssetId = anchorAsset.getId();
                 anchorAssetName = anchorAsset.getDisplayName();
                 anchorVisualName = anchorVisual.getDisplayName();
-                anchorPreviewUrl = mediaStorage.previewGeneratedMedia(anchorArtifact.getUrl());
+                anchorPreviewUrl = anchorArtifact.getJobId() == null && anchorArtifact.getUserId() != null
+                        ? mediaStorage.previewAsset(anchorArtifact) : mediaStorage.previewGeneratedMedia(anchorArtifact.getUrl());
             } else {
                 anchorVisualId = null;
             }

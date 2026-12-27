@@ -1,5 +1,5 @@
 import type { ChangeEvent, ReactNode } from 'react'
-import { BookOpen, FileText, LayoutGrid, LoaderCircle, Pencil, Save, Trash2, X } from 'lucide-react'
+import { BookOpen, FileText, LoaderCircle, Pencil, Save, Trash2, X } from 'lucide-react'
 import { PROJECT_LIMITS } from '@/constants/project'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,7 +14,6 @@ interface ScriptChapterSourceProps {
   editing: boolean
   busy: boolean
   dirty: boolean
-  onOverview: () => void
   onImport: (event: ChangeEvent<HTMLInputElement>) => void
   onToggleEditing: () => void
   onDelete: () => void
@@ -33,7 +32,6 @@ export default function ScriptChapterSource({
   editing,
   busy,
   dirty,
-  onOverview,
   onImport,
   onToggleEditing,
   onDelete,
@@ -48,7 +46,7 @@ export default function ScriptChapterSource({
   return (
     <section
       aria-label="剧本原文"
-      className="flex min-w-0 flex-1 flex-col gap-3.5 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain"
+      className="flex min-w-0 flex-1 flex-col gap-3.5"
     >
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] pb-3.5">
         <div className="min-w-0 flex-1 space-y-1.5">
@@ -64,28 +62,21 @@ export default function ScriptChapterSource({
               </Badge>
             )}
           </div>
-          <h2 className="text-lg font-semibold text-zinc-50">
-            {editing ? (
-              <Input
-                aria-label="章节标题"
-                placeholder="章节标题"
-                autoFocus
-                maxLength={PROJECT_LIMITS.chapterTitle}
-                value={title}
-                disabled={busy}
-                onChange={(event) => onTitleChange(event.target.value)}
-                className="text-base font-semibold"
-              />
-            ) : (
-              chapter.title
-            )}
-          </h2>
+          {editing && (
+            <Input
+              aria-label="章节标题"
+              placeholder="章节标题"
+              autoFocus
+              maxLength={PROJECT_LIMITS.chapterTitle}
+              value={title}
+              disabled={busy}
+              onChange={(event) => onTitleChange(event.target.value)}
+              className="text-base font-semibold"
+            />
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
-          <Button variant="ghost" size="icon" aria-label="查看概览" title="查看概览" disabled={busy} onClick={onOverview}>
-            <LayoutGrid size={15} />
-          </Button>
           <label
             title="导入剧本"
             className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"

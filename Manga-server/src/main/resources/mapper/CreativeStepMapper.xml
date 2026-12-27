@@ -5,7 +5,6 @@
         <id property="id" column="id"/>
         <result property="stepId" column="step_id"/>
         <result property="runId" column="run_id"/>
-        <result property="parentStepId" column="parent_step_id"/>
         <result property="stepType" column="step_type" javaType="com.manga.agent.domain.CreativeStepType"/>
         <result property="status" column="status" javaType="com.manga.agent.domain.CreativeStepStatus"/>
         <result property="scheduleVersion" column="schedule_version"/>
@@ -21,14 +20,7 @@
         <result property="blueprintSnapshotJson" column="blueprint_snapshot_json"/>
         <result property="blueprintFingerprint" column="blueprint_fingerprint"/>
         <result property="stateSessionId" column="state_session_id"/>
-        <result property="delegationPlanId" column="delegation_plan_id"/>
-        <result property="nodeKey" column="node_key"/>
-        <result property="delegationDepth" column="delegation_depth"/>
-        <result property="delegationRound" column="delegation_round"/>
         <result property="resultJson" column="result_json"/>
-        <result property="readResultStepIdsJson" column="read_result_step_ids_json"/>
-        <result property="continuationJson" column="continuation_json"/>
-        <result property="reservedEpoch" column="reserved_epoch"/>
         <result property="outputJson" column="output_json"/>
         <result property="errorCode" column="error_code"/>
         <result property="errorMessage" column="error_message"/>
@@ -47,10 +39,10 @@
     </update>
 
     <select id="findByStepId" resultMap="creativeStepResultMap">
-        SELECT id, step_id, run_id, parent_step_id, step_type, status, schedule_version,
+        SELECT id, step_id, run_id, step_type, status, schedule_version,
                owner_instance_id, owner_epoch, lease_until, attempt_no, max_attempts,
                input_json, base_project_revision, approval_result_json, generation_result_json, blueprint_snapshot_json, blueprint_fingerprint, state_session_id,
-               delegation_plan_id, node_key, delegation_depth, delegation_round, result_json, read_result_step_ids_json, continuation_json, reserved_epoch,
+               result_json,
                output_json, error_code, error_message, started_at, finished_at,
                created_at, updated_at, created_by, updated_by
         FROM manga_creative_step
@@ -58,10 +50,10 @@
     </select>
 
     <select id="findByRunId" resultMap="creativeStepResultMap">
-        SELECT id, step_id, run_id, parent_step_id, step_type, status, schedule_version,
+        SELECT id, step_id, run_id, step_type, status, schedule_version,
                owner_instance_id, owner_epoch, lease_until, attempt_no, max_attempts,
                input_json, base_project_revision, approval_result_json, generation_result_json, blueprint_snapshot_json, blueprint_fingerprint, state_session_id,
-               delegation_plan_id, node_key, delegation_depth, delegation_round, result_json, read_result_step_ids_json, continuation_json, reserved_epoch,
+               result_json,
                output_json, error_code, error_message, started_at, finished_at,
                created_at, updated_at, created_by, updated_by
         FROM manga_creative_step
@@ -70,10 +62,10 @@
     </select>
 
     <select id="findReady" resultMap="creativeStepResultMap">
-        SELECT id, step_id, run_id, parent_step_id, step_type, status, schedule_version,
+        SELECT id, step_id, run_id, step_type, status, schedule_version,
                owner_instance_id, owner_epoch, lease_until, attempt_no, max_attempts,
                input_json, base_project_revision, approval_result_json, generation_result_json, blueprint_snapshot_json, blueprint_fingerprint, state_session_id,
-               delegation_plan_id, node_key, delegation_depth, delegation_round, result_json, read_result_step_ids_json, continuation_json, reserved_epoch,
+               result_json,
                output_json, error_code, error_message, started_at, finished_at,
                created_at, updated_at, created_by, updated_by
         FROM manga_creative_step
@@ -83,10 +75,10 @@
     </select>
 
     <select id="findExpired" resultMap="creativeStepResultMap">
-        SELECT id, step_id, run_id, parent_step_id, step_type, status, schedule_version,
+        SELECT id, step_id, run_id, step_type, status, schedule_version,
                owner_instance_id, owner_epoch, lease_until, attempt_no, max_attempts,
                input_json, base_project_revision, approval_result_json, generation_result_json, blueprint_snapshot_json, blueprint_fingerprint, state_session_id,
-               delegation_plan_id, node_key, delegation_depth, delegation_round, result_json, read_result_step_ids_json, continuation_json, reserved_epoch,
+               result_json,
                output_json, error_code, error_message, started_at, finished_at,
                created_at, updated_at, created_by, updated_by
         FROM manga_creative_step
@@ -156,7 +148,7 @@
         UPDATE manga_creative_step
         SET status = 'CANCELLED', lease_until = NULL, finished_at = #{finishedAt}, updated_by = #{updatedBy}
         WHERE run_id = #{runId}
-          AND status IN ('PENDING', 'READY', 'WAITING_APPROVAL', 'WAITING_REPAIR_CONFIRMATION', 'WAITING_JOB', 'WAITING_CHILDREN', 'WAITING_RETRY')
+          AND status IN ('PENDING', 'READY', 'WAITING_APPROVAL', 'WAITING_JOB', 'WAITING_CHILDREN', 'WAITING_RETRY')
     </update>
 
     <update id="requestCancelRunningByRunId">
@@ -186,8 +178,6 @@
                       WHERE c.step_id = #{stepId} AND c.owner_epoch = #{ownerEpoch})
           AND NOT EXISTS (SELECT 1 FROM manga_creative_change_set s
                           WHERE s.step_id = #{stepId} AND s.status = 'DRAFT')
-          AND NOT EXISTS (SELECT 1 FROM manga_creative_delegation d
-                          WHERE d.parent_step_id = #{stepId} AND d.status = 'DRAFT')
     </update>
 
     <update id="cancelExpired">
@@ -252,5 +242,14 @@
             updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP
         WHERE step_id = #{stepId} AND status = 'WAITING_JOB' AND generation_result_json IS NULL
           AND owner_instance_id IS NULL AND lease_until IS NULL
+    </update>
+    <update id="saveResult">
+        UPDATE manga_creative_step SET result_json = #{result}, updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP
+        WHERE step_id = #{stepId} AND status = 'RUNNING' AND owner_instance_id = #{owner} AND owner_epoch = #{epoch}
+          AND lease_until &gt; CURRENT_TIMESTAMP AND result_json IS NULL
+    </update>
+    <update id="replaceSession">
+        UPDATE manga_creative_step SET state_session_id = #{sessionId}, updated_at = CURRENT_TIMESTAMP, updated_by = #{actor}
+        WHERE step_id = #{stepId} AND status = 'READY'
     </update>
 </mapper>

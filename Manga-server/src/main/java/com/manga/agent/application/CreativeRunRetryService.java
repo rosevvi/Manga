@@ -9,10 +9,7 @@ import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.agent.domain.CreativeStepInput;
-import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.event.RunAcceptedEventPayload;
-import com.manga.agent.generation.ImageGenerationChange;
-import com.manga.agent.generation.ShotImageGenerationInput;
 import com.manga.common.enums.CommonResponseCode;
 import com.manga.common.exception.BusinessException;
 import com.manga.entity.CreativeEvent;
@@ -66,7 +63,7 @@ public class CreativeRunRetryService {
         String acceptedInstruction = readAcceptedInstruction(runId);
 
         StartCreativeRunCommand command = buildRetryCommand(
-                original, userId, effectiveRequestId, rootStep, stepInput, acceptedInstruction);
+                original, userId, effectiveRequestId, stepInput, acceptedInstruction);
         CreativeRunStartResult started = creativeRuntime.start(command);
         log.info("Creative Run retried userId={} sourceRunId={} newRunId={} operationType={}",
                 userId, runId, started.runId(), original.getOperationType());
@@ -77,7 +74,6 @@ public class CreativeRunRetryService {
             CreativeRun original,
             long userId,
             String requestId,
-            CreativeStep rootStep,
             CreativeStepInput stepInput,
             String acceptedInstruction) {
         if (original.getTriggerSource() == CreativeRunTriggerSource.CONVERSATION) {
@@ -112,41 +108,6 @@ public class CreativeRunRetryService {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
         }
 
-        if (original.getOperationType() == CreativeOperationType.GENERATE_SHOT_IMAGE
-                && Objects.nonNull(rootStep)
-                && rootStep.getStepType() == CreativeStepType.SHOT_IMAGE_PROPOSAL) {
-            ShotImageGenerationInput shotImage = readShotImageInput(stepInput);
-            String instruction = firstNonBlank(acceptedInstruction, "生成镜头图片");
-            return StartCreativeRunCommand.manual(
-                    userId,
-                    requestId,
-                    null,
-                    original.getProjectId(),
-                    CreativeOperationType.GENERATE_SHOT_IMAGE,
-                    target,
-                    original.getPermissionPolicy(),
-                    instruction,
-                    shotImage);
-        }
-
-        if (original.getOperationType() == CreativeOperationType.GENERATE_SHOT_VIDEO
-                || original.getOperationType() == CreativeOperationType.AUTO_DIRECT_CHAPTER) {
-            String structuredPayload = firstNonBlank(stepInput == null ? null : stepInput.instruction(), acceptedInstruction);
-            if (!StringUtils.hasText(structuredPayload)) {
-                throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-            }
-            return StartCreativeRunCommand.manual(
-                    userId,
-                    requestId,
-                    null,
-                    original.getProjectId(),
-                    original.getOperationType(),
-                    target,
-                    original.getPermissionPolicy(),
-                    structuredPayload,
-                    null).withParentAndLabel(original.getParentRunId(), original.getTargetLabel());
-        }
-
         String instruction = firstNonBlank(
                 acceptedInstruction,
                 stepInput == null ? null : stepInput.instruction(),
@@ -154,18 +115,15 @@ public class CreativeRunRetryService {
         return StartCreativeRunCommand.manual(
                 userId,
                 requestId,
-                null,
                 original.getProjectId(),
                 original.getOperationType(),
                 target,
                 original.getPermissionPolicy(),
-                instruction,
-                null);
+                instruction).withParentAndLabel(original.getParentRunId(), original.getTargetLabel());
     }
 
     private CreativeStep findRootStep(String runId) {
         return stepRepository.findByRunId(runId).stream()
-                .filter(step -> Objects.isNull(step.getParentStepId()))
                 .findFirst()
                 .orElse(null);
     }
@@ -200,38 +158,10 @@ public class CreativeRunRetryService {
         }
     }
 
-    private ShotImageGenerationInput readShotImageInput(CreativeStepInput stepInput) {
-        if (Objects.isNull(stepInput) || !StringUtils.hasText(stepInput.instruction())) {
-            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-        }
-        try {
-            ImageGenerationChange image = codec.read(stepInput.instruction(), ImageGenerationChange.class);
-            if (Objects.isNull(image)) {
-                throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-            }
-            return new ShotImageGenerationInput(
-                    image.provider(),
-                    image.configId(),
-                    image.model(),
-                    image.prompt(),
-                    image.width(),
-                    image.height());
-        } catch (BusinessException exception) {
-            throw exception;
-        } catch (RuntimeException exception) {
-            throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID, HttpStatus.BAD_REQUEST);
-        }
-    }
-
     private static String defaultManualInstruction(CreativeOperationType operationType) {
         return switch (operationType) {
             case EXTRACT_CHAPTER_ASSETS -> "重新识别当前章节资产并登记。";
             case GENERATE_ASSET_IMAGE -> "生成资产图片";
-            case GENERATE_CHAPTER_STORYBOARD -> "重新为当前章节生成分镜并自动保存。";
-            case AUTO_DIRECT_CHAPTER -> "重新为当前章节执行 AI 自动拆场 (V2)。";
-            case PARSE_SCRIPT -> "解析项目剧本";
-            case GENERATE_SCRIPT_CHAPTER -> "生成项目章节";
-            case GENERATE_SHOT_IMAGE -> "生成镜头图片";
             default -> "重新执行当前创作任务";
         };
     }

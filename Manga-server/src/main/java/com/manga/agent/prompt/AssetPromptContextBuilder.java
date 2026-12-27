@@ -62,7 +62,7 @@ public class AssetPromptContextBuilder {
             boolean autoApply) {
         ProjectAsset asset = assets.findAsset(projectId, request.assetId())
                 .orElseThrow(PromptContextSupport::invalidTarget);
-        ProjectScriptChapter chapter = request.chapterId() == null ? null : revisions.chapter(projectId, request.chapterId());
+        ProjectScriptChapter chapter = request.chapterId() == null ? null : revisions.creationChapter(projectId, request.chapterId());
         List<ProjectAsset> projectAssets = assets.findProject(projectId);
         List<PromptAssetContext> siblingAssets = projectAssets == null
                 ? List.of()
@@ -76,7 +76,7 @@ public class AssetPromptContextBuilder {
                         .toList();
         return PromptDraftContext.builder()
                 .field(request.field())
-                .project(projectContext)
+                .project(projectContext.forAsset(asset.getAssetKind()))
                 .chapter(PromptContextSupport.chapterContext(chapter, asset.getDisplayName()))
                 .asset(PromptContextSupport.toAssetContext(asset))
                 .targetAssetId(autoApply ? asset.getId() : null)
@@ -84,7 +84,6 @@ public class AssetPromptContextBuilder {
                 .siblingAssets(siblingAssets)
                 .references(List.of())
                 .anchorVisuals(List.of())
-                .shotAssets(List.of())
                 .userInstruction(PromptContextSupport.normalizeOptional(request.userInstruction()))
                 .build();
     }
@@ -113,7 +112,7 @@ public class AssetPromptContextBuilder {
             throw PromptContextSupport.invalidTarget();
         }
         PromptAssetContext assetContext = PromptContextSupport.toAssetContext(asset);
-        ProjectScriptChapter chapter = request.chapterId() == null ? null : revisions.chapter(projectId, request.chapterId());
+        ProjectScriptChapter chapter = request.chapterId() == null ? null : revisions.creationChapter(projectId, request.chapterId());
         List<PromptReferenceContext> selectedReferences = resolveSelectedReferences(
                 projectId, project, asset, request.visualId(), image);
         List<PromptReferenceContext> anchorVisuals = selectedReferences.isEmpty()
@@ -122,14 +121,13 @@ public class AssetPromptContextBuilder {
         List<PromptRelatedSceneContext> relatedScenes = resolveRelatedScenes(projectId, asset, image.visualKind());
         return PromptDraftContext.builder()
                 .field(request.field())
-                .project(projectContext)
+                .project(projectContext.forAsset(asset.getAssetKind()))
                 .chapter(PromptContextSupport.chapterContext(chapter, asset.getDisplayName()))
                 .asset(assetContext)
                 .relatedScenes(relatedScenes)
                 .references(selectedReferences)
                 .anchorVisuals(anchorVisuals)
                 .image(image)
-                .shotAssets(List.of())
                 .userInstruction(PromptContextSupport.normalizeOptional(request.userInstruction()))
                 .build();
     }

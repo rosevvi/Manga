@@ -3,14 +3,12 @@ package com.manga.agent.application;
 import com.manga.agent.api.CreativeRuntimeResponseCode;
 import com.manga.agent.capability.AgentRuntimeContext;
 import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.agent.collaboration.CollaborationGuard;
-import com.manga.agent.collaboration.CreativeStepResult;
+import com.manga.agent.execution.CreativeStepGuard;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.execution.AgentStepResult;
-import com.manga.agent.generation.VideoGenerationChange;
 import com.manga.agent.prompt.PromptDraftConstants;
 import com.manga.agent.prompt.PromptDraftRequest;
 import com.manga.agent.prompt.PromptDraftRequest.ImageDraft;
@@ -26,7 +24,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -59,30 +56,13 @@ public class DirectorProjectTaskService {
         if (task.operationType().requiresLaunchApproval()) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID);
         }
-        boolean allowPropose = task.operationType().getPermission().allows(AgentPermissionPolicy.PROPOSE_CHANGES);
-        boolean autoApply = allowPropose && Boolean.TRUE.equals(run.getAutoApplyChanges());
-        boolean autoRisky = autoApply && Boolean.TRUE.equals(run.getAutoApproveRiskyChanges());
-        boolean childAutoApply = task.operationType().runtimeType().isMediaGeneration()
-                ? autoRisky
-                : autoApply;
-        boolean childAutoRisky = childAutoApply && autoRisky;
-        return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task,
-                childAutoApply, childAutoRisky);
-    }
-
-    /** 恢复首版工具调用时保留已受理子任务的原幂等标识。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public PromptDraftService.Result startPromptDraft(PromptDraftRequest.Field field, Long chapterId, Long assetId,
-            Long visualId, Long shotId, AgentRuntimeContext context) {
-        var run = requireDirector(context);
-        String source = "%s:prompt:%s:%s:%s:%s:%s".formatted(run.getRunId(), field, chapterId, assetId, visualId, shotId);
-        String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes(source.getBytes(StandardCharsets.UTF_8));
-        return promptDrafts.start(run.getProjectId(), run.getUserId(),
-                new PromptDraftRequest(requestId, field, chapterId, assetId, visualId, shotId, null, null));
+        boolean autoApproved = Boolean.TRUE.equals(run.getAutoApplyChanges())
+                && Boolean.TRUE.equals(run.getAutoApproveRiskyChanges());
+        return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task, autoApproved, autoApproved);
     }
 
     /**
-     * 在根助手当前项目中为已有或新建的资产图片项/镜头受理单字段提示词草稿。
+     * 在根助手当前项目中为已有或新建的资产图片项受理单字段提示词草稿。
      *
      * @param command 主助手传入的结构化起草指令（支持新建设定图直接传 {@code visualKind} 及即时微调说明）
      * @param context 当前主助手运行上下文
@@ -92,7 +72,7 @@ public class DirectorProjectTaskService {
     public PromptDraftService.Result startPromptDraft(DirectorPromptDraftCommand command, AgentRuntimeContext context) {
         var run = requireDirector(context);
         ImageDraft imageDraft = buildImageDraft(command);
-        String source = "%s:prompt:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s".formatted(
+        String source = "%s:prompt:%s:%s:%s:%s:%s:%s:%s:%s:%s".formatted(
                 run.getRunId(),
                 command.field(),
                 command.chapterId(),
@@ -102,7 +82,6 @@ public class DirectorProjectTaskService {
                 command.referenceVisualIds(),
                 command.width(),
                 command.height(),
-                command.shotId(),
                 command.userInstruction());
         String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes(source.getBytes(StandardCharsets.UTF_8));
         return promptDrafts.start(run.getProjectId(), run.getUserId(), new PromptDraftRequest(
@@ -111,14 +90,12 @@ public class DirectorProjectTaskService {
                 command.chapterId(),
                 command.assetId(),
                 command.visualId(),
-                command.shotId(),
                 imageDraft,
-                null,
-                command.userInstruction()));
+                command.userInstruction(), false));
     }
 
     /**
-     * 在外层事务提交后有界同步等待提示词草稿完成，使主助手在同一轮工具调用中直接获得英文提示词。
+     * 在外层事务提交后有界同步等待提示词草稿完成，使主助手在同一轮工具调用中直接获得中文提示词。
      *
      * @param accepted 已受理的提示词草稿结果
      * @param context 主助手当前运行上下文
@@ -157,7 +134,7 @@ public class DirectorProjectTaskService {
                 command.visualKind(),
                 null,
                 null,
-                command.referenceVisualIds(),
+                command.referenceVisualIds(), null,
                 command.width(),
                 command.height());
     }
@@ -200,8 +177,8 @@ public class DirectorProjectTaskService {
     private CreativeRun requireDirector(AgentRuntimeContext context) {
         var run = runs.lockByRunId(context.runId());
         var step = steps.findByStepId(context.stepId()).orElse(null);
-        CollaborationGuard.requireRun(run, step, context);
-        if (!isDirectorChat(run, step.getParentStepId())) {
+        CreativeStepGuard.requireRun(run, step, context);
+        if (!isDirectorChat(run)) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID);
         }
         return run;
@@ -211,9 +188,8 @@ public class DirectorProjectTaskService {
     public TaskStatus describe(CreativeRun run) {
         String summary = null;
         if (run.getStatus() == CreativeRunStatus.COMPLETED && (run.getOperationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS
-                || run.getOperationType() == CreativeOperationType.PARSE_SCRIPT
                 || run.getOperationType().isFieldDraft())) {
-            summary = steps.findByRunId(run.getRunId()).stream().filter(step -> step.getParentStepId() == null).findFirst()
+            summary = steps.findByRunId(run.getRunId()).stream().findFirst()
                     .map(step -> completedSummary(run.getOperationType(), step)).orElse(null);
         }
         if (summary != null && summary.length() > MAX_REPORT_CHARS) {
@@ -224,7 +200,7 @@ public class DirectorProjectTaskService {
 
     private String completedSummary(CreativeOperationType operation, CreativeStep step) {
         if (operation == CreativeOperationType.EXTRACT_CHAPTER_ASSETS) {
-            return step.getResultJson() == null ? null : codec.read(step.getResultJson(), CreativeStepResult.class).content();
+            return step.getResultJson() == null ? null : codec.read(step.getResultJson(), AgentStepResult.class).content();
         }
         return step.getOutputJson() == null ? null : codec.read(step.getOutputJson(), AgentStepResult.class).content();
     }
@@ -234,9 +210,9 @@ public class DirectorProjectTaskService {
                              Long resourceId, String resultSummary, String errorMessage) { }
 
     /** 会话调度只能来源于项目提案权限的根助手。 */
-    public static boolean isDirectorChat(CreativeRun run, String parentStepId) {
+    public static boolean isDirectorChat(CreativeRun run) {
         return run.getOperationType() == CreativeOperationType.ASSISTANT_CHAT && run.getProjectId() != null
-                && parentStepId == null && run.getPermissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES);
+                && run.getPermissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES);
     }
 
     private CreativeRunStartResult admit(long userId, long projectId, String source, DirectorProjectTask task,
@@ -244,16 +220,8 @@ public class DirectorProjectTaskService {
         var operation = task.operationType();
         String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes((source + ":" + operation.name() + ":" + task.resourceId())
                 .getBytes(StandardCharsets.UTF_8));
-        String instruction = switch (operation) {
-            case GENERATE_SHOT_VIDEO -> codec.write(new VideoGenerationChange(task.resourceId(), task.video().configId(),
-                    task.video().prompt(), task.video().seconds(), task.video().aspectRatio(), null, null,
-                    task.video().mode(), task.video().firstFrameImage(), task.video().lastFrameImage(),
-                    task.video().referenceImages(), task.video().referenceAudios()));
-            case EXTRACT_CHAPTER_ASSETS, GENERATE_ASSET_IMAGE -> operation.getLabel();
-            default -> StringUtils.hasText(task.instruction()) ? task.instruction().strip() : operation.getLabel();
-        };
         return admission.getObject().admit(StartCreativeRunCommand.manual(userId, requestId, projectId, operation.runtimeType(),
-                new CreativeResourceReference(operation.getTargetType(), task.resourceId()), operation.getPermission(), instruction,
+                new CreativeResourceReference(operation.getTargetType(), task.resourceId()), operation.getPermission(), operation.getLabel(),
                 autoApplyChanges, autoApproveRiskyChanges));
     }
 }

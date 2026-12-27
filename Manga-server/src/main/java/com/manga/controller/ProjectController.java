@@ -1,7 +1,5 @@
 package com.manga.controller;
 
-import com.manga.agent.api.ProjectScriptAnalysis;
-import com.manga.agent.application.ProjectScriptAnalysisQueryService;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.security.SecurityUtils;
 import com.manga.dto.ArtStylePresetResponse;
@@ -40,21 +38,18 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
-
 /** 提供当前用户项目的 REST 接口。 */
 @RestController
 @RequestMapping("/api/v1/projects")
 @Slf4j
 @RequiredArgsConstructor
 public class ProjectController {
-    private static final String SCRIPT_ANALYSIS_PATH = "/{projectId}/script/analysis";
 
     private final ProjectService projectService;
     private final ProjectOverviewService projectOverviewService;
     private final ProjectScriptService scriptService;
     private final ProjectWorkflowService workflowService;
     private final ScriptTaskService scriptTaskService;
-    private final ProjectScriptAnalysisQueryService scriptAnalysis;
 
     /** 查询当前用户可访问的项目列表。 */
     @GetMapping
@@ -67,9 +62,9 @@ public class ProjectController {
 
     /** 查询项目可选画风预设。 */
     @GetMapping("/presets/art-styles")
-    public ApiResponse<List<ArtStylePresetResponse>> findArtStylePresets() {
+    public ApiResponse<List<ArtStylePresetResponse>> findArtStylePresets(@RequestParam(required = false) Long projectId) {
         log.info("[ProjectController#findArtStylePresets] request subject={}", SecurityUtils.getCurrentUsername());
-        List<ArtStylePresetResponse> result = projectService.findArtStylePresets();
+        List<ArtStylePresetResponse> result = projectService.findArtStylePresets(projectId);
         log.info("[ProjectController#findArtStylePresets] response count={}", result.size());
         return ApiResponse.success(result);
     }
@@ -80,8 +75,8 @@ public class ProjectController {
         log.info("[ProjectController#findById] request projectId={} subject={}",
                 projectId, SecurityUtils.getCurrentUsername());
         ProjectResponse result = projectService.findById(projectId);
-        log.info("[ProjectController#findById] response projectId={} shotCount={} status={}",
-                result.id(), result.shotCount(), result.status());
+        log.info("[ProjectController#findById] response projectId={} status={}",
+                result.id(), result.status());
         return ApiResponse.success(result);
     }
 
@@ -96,11 +91,11 @@ public class ProjectController {
         ProjectWorkflow workflow = workflowService.getOrCreate(projectId, SecurityUtils.requireCurrentUsername());
         ProjectWorkspaceResponse result = new ProjectWorkspaceResponse(
                 project, workflow.getCurrentStage(), workflow.getStageRevision() == null ? 0 : workflow.getStageRevision(),
-                script, script == null ? 0 : script.chapterCount(), sceneCount, project.shotCount(),
+                script, script == null ? 0 : script.chapterCount(), sceneCount,
                 scriptTaskService.list(SecurityUtils.requireCurrentUserId(), false).stream()
                         .filter(task -> task.projectId().equals(projectId)).limit(20).toList());
-        log.info("[ProjectController#findWorkspace] response projectId={} stage={} scriptPresent={} shotCount={}",
-                projectId, result.workflowStage(), result.script() != null, result.storyboardShotCount());
+        log.info("[ProjectController#findWorkspace] response projectId={} stage={} scriptPresent={}",
+                projectId, result.workflowStage(), result.script() != null);
         return ApiResponse.success(result);
     }
 
@@ -110,8 +105,8 @@ public class ProjectController {
         long userId = SecurityUtils.requireCurrentUserId();
         log.info("[ProjectController#findOverview] request projectId={} userId={}", projectId, userId);
         ProjectOverviewResponse result = projectOverviewService.getOverview(projectId);
-        log.info("[ProjectController#findOverview] response projectId={} chapters={} assets={} shots={}",
-                projectId, result.pipeline().chapterCount(), result.pipeline().totalAssetCount(), result.pipeline().shotCount());
+        log.info("[ProjectController#findOverview] response projectId={} chapters={} assets={}",
+                projectId, result.pipeline().chapterCount(), result.pipeline().totalAssetCount());
         return ApiResponse.success(result);
     }
 
@@ -135,16 +130,6 @@ public class ProjectController {
                 projectId, SecurityUtils.getCurrentUsername());
         ProjectScriptResponse result = scriptService.find(projectId);
         log.info("[ProjectController#findScript] response projectId={} present={}", projectId, result != null);
-        return ApiResponse.success(result);
-    }
-
-    /** 查询用户最近一次解析状态与已完成报告。 */
-    @GetMapping(SCRIPT_ANALYSIS_PATH)
-    public ApiResponse<ProjectScriptAnalysis> findScriptAnalysis(@PathVariable @Positive long projectId) {
-        long userId = SecurityUtils.requireCurrentUserId();
-        log.debug("Script analysis requested userId={} projectId={}", userId, projectId);
-        ProjectScriptAnalysis result = scriptAnalysis.find(projectId, userId);
-        log.debug("Script analysis returned userId={} projectId={} hasReport={}", userId, projectId, result.report() != null);
         return ApiResponse.success(result);
     }
 
@@ -245,8 +230,8 @@ public class ProjectController {
         log.info("[ProjectController#update] request projectId={} subject={} name={} status={}",
                 projectId, SecurityUtils.getCurrentUsername(), request.name(), request.status());
         ProjectResponse result = projectService.update(projectId, request);
-        log.info("[ProjectController#update] response projectId={} shotCount={} status={}",
-                result.id(), result.shotCount(), result.status());
+        log.info("[ProjectController#update] response projectId={} status={}",
+                result.id(), result.status());
         return ApiResponse.success(result);
     }
 

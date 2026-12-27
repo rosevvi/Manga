@@ -24,21 +24,12 @@ public class AssetVisual {
     private AssetVisualKind visualKind;
     /** 图片名称。 */
     private String displayName;
-    /** 角色或道具的多态衣橱/状态变体标签（如 DEFAULT / MASKED / BATTLE_DAMAGED / SPIRIT）。 */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String variantTag;
     /** 当前图片产物，生成成功后替换。 */
     private Long currentArtifactId;
-    /** 图片提示词（英文主源）。 */
+    /** 图片提示词。 */
     private String prompt;
-    /** 图片提示词中文译文，用于页面双语预览与编辑。 */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String promptZh;
-    /** 负面提示词（英文主源）。 */
+    /** 负面提示词。 */
     private String negativePrompt;
-    /** 负面提示词中文译文，用于页面双语预览与编辑。 */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String negativePromptZh;
     /** 输出宽度像素。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer imageWidth;

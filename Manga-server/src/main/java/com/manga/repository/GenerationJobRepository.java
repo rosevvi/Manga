@@ -1,15 +1,12 @@
 package com.manga.repository;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.manga.agent.generation.GenerationError;
-import com.manga.agent.generation.GenerationJobStatus;
 import com.manga.agent.generation.SubmissionStatus;
 import com.manga.agent.generation.GenerationProviderKey;
-import com.manga.dto.StoryboardVideoArtifact;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.GenerationJob;
 import com.manga.mapper.CreativeArtifactMapper;
 import com.manga.mapper.GenerationJobMapper;
-import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 import java.time.LocalDateTime;
@@ -69,21 +66,7 @@ public class GenerationJobRepository {
     public List<String> byRun(String runId) { return mapper.findByRun(runId); }
     /** 查询权限范围内有界历史。 */
     public List<GenerationJob> visible(long userId, long projectId, String runId, String conversationId, Long beforeId, int limit) {
-        return visible(userId, projectId, runId, conversationId, beforeId, limit, null, null);
-    }
-    /** 镜头与媒体类型筛选在分页前完成，避免客户端过滤丢失历史。 */
-    public List<GenerationJob> visible(long userId, long projectId, String runId, String conversationId,
-            Long beforeId, int limit, Long shotId, String mediaKind) {
-        return mapper.findVisible(userId, projectId, runId, conversationId, beforeId, limit, shotId, mediaKind, false);
-    }
-    /** 查询已发布产物的作业，按作业创建顺序倒序取最近一批。 */
-    public List<GenerationJob> findRecentOutputs(long userId, long projectId, int limit) {
-        return mapper.findVisible(userId, projectId, null, null, null, limit, null, null, true);
-    }
-    /** 仅返回用户拥有的成功视频，跳过失败作业、待转存结果和图片。 */
-    public List<StoryboardVideoArtifact> latestStoryboardVideos(long userId, long projectId, Long chapterId) {
-        return mapper.findLatestStoryboardVideos(userId, projectId, chapterId, GenerationJobStatus.SUCCEEDED,
-                GeneratedMediaFormat.MP4.mimeType());
+        return mapper.findVisible(userId, projectId, runId, conversationId, beforeId, limit);
     }
     /** 暴露窄接口以执行跨实例容量判断。 */
     public boolean capacity(GenerationJob job, int providerLimit, int userLimit) {
@@ -108,11 +91,4 @@ public class GenerationJobRepository {
     }
     /** 首次发布转存产物，唯一键防止重复。 */
     public void createArtifact(CreativeArtifact value) { artifacts.insert(value); }
-    /** 原子采用事务只修改审计字段，重复请求不推进项目版本。 */
-    public void recordAdoption(CreativeArtifact value, long requestRevision, long appliedRevision, LocalDateTime at, long userId, String actor) {
-        if (artifacts.recordAdoption(value.getId(), requestRevision, appliedRevision, at, userId, actor) != 1) {
-            throw new IllegalStateException(GenerationError.STATE.message());
-        }
-    }
 }
-

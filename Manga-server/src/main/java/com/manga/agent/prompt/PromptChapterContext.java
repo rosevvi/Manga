@@ -8,7 +8,7 @@ public record PromptChapterContext(
         String title,
         /** 章节摘要。 */
         String synopsis,
-        /** 围绕当前资产或镜头场景截取的原文片段。 */
+        /** 围绕当前资产截取的原文片段。 */
         String excerpt
 ) {
 }

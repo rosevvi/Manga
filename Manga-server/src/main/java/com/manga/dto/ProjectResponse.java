@@ -6,7 +6,7 @@ import com.manga.common.enums.ProjectWorkflowStage;
 
 import java.time.LocalDateTime;
 
-/** 返回项目详情及其分镜数量摘要。 */
+/** 返回项目详情。 */
 public record ProjectResponse(
         /** 项目主键。 */
         Long id,
@@ -18,6 +18,7 @@ public record ProjectResponse(
         String coverUrl,
         /** 项目作品类型。 */
         String genre,
+        String visualTheme,
         /** 默认画面比例。 */
         String aspectRatio,
         /** 项目可见范围。 */
@@ -36,8 +37,6 @@ public record ProjectResponse(
         String artStyleImagePrompt,
         /** 画风参考图片地址。 */
         String artStyleImageUrl,
-        /** 项目分镜镜头数量。 */
-        int shotCount,
         /** 创建时间。 */
         LocalDateTime createdAt,
         /** 最后更新时间。 */
@@ -49,15 +48,4 @@ public record ProjectResponse(
         /** 项目级画风锚点图片项主键（未设置时为空）。 */
         Long styleAnchorVisualId
 ) {
-    /** 兼容未携带项目画风锚点字段的旧构造调用。 */
-    public ProjectResponse(
-            Long id, String name, String description, String coverUrl, String genre, String aspectRatio,
-            ProjectVisibilityScope visibilityScope, ProjectStatus status, ProjectWorkflowStage workflowStage,
-            String artStyle, String artStyleName, String artStyleDescription, String artStyleImagePrompt,
-            String artStyleImageUrl, int shotCount, LocalDateTime createdAt, LocalDateTime updatedAt,
-            String coverPreviewUrl, String artStyleImagePreviewUrl) {
-        this(id, name, description, coverUrl, genre, aspectRatio, visibilityScope, status, workflowStage,
-                artStyle, artStyleName, artStyleDescription, artStyleImagePrompt, artStyleImageUrl,
-                shotCount, createdAt, updatedAt, coverPreviewUrl, artStyleImagePreviewUrl, null);
-    }
 }

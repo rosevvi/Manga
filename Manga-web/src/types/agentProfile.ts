@@ -88,7 +88,6 @@ export interface AgentVersionPreview {
   capabilities: string[]
   model: string
   maxTurns: number
-  budget?: AgentDefinitionDraft['budget']
 }
 
 /** Agent 只读沙箱测试启动回执。 */

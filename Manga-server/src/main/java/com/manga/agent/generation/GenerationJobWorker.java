@@ -7,7 +7,6 @@ import com.manga.repository.GenerationJobRepository;
 import com.manga.repository.GenerationCallbackRepository;
 import com.manga.service.MediaStorageService;
 import com.manga.service.storage.GeneratedMediaReference;
-import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -15,9 +14,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
@@ -110,8 +106,7 @@ public class GenerationJobWorker {
             else if (job.getStatus() == GenerationJobStatus.MATERIALIZING) {
                 materialize(job, provider);
             } else {
-                GenerationSnapshot snapshot = Boolean.TRUE.equals(job.getCancelRequested())
-                        ? provider.cancel(job) : provider.query(job);
+                GenerationSnapshot snapshot = provider.query(job);
                 lifecycle.accept(job, new GenerationSubmission(job.getProviderJobId(), snapshot));
             }
         } catch (GenerationException exception) {
@@ -133,20 +128,16 @@ public class GenerationJobWorker {
         }
     }
 
-    /** 执行转存阶段：支持流式落盘的供应商按临时文件流式转存，图片等小对象维持内存校验流程。 */
+    /** 下载或解码图片并写入登记的存储位置。 */
     private void materialize(GenerationJob job, GenerationProvider provider) {
         if (Boolean.TRUE.equals(job.getCancelRequested())) {
             lifecycle.accept(job, new GenerationSubmission(job.getProviderJobId(),
                     new GenerationSnapshot(GenerationJobStatus.CANCELLED, null, null, null)));
             return;
         }
-        if (Objects.nonNull(job.getResultUrl()) && provider.supportsStreamingDownload()) {
-            materializeStreaming(job, provider);
-            return;
-        }
         byte[] data = Objects.nonNull(job.getResultUrl())
                 ? provider.download(job) : decode(jobs.materializationBase64(job));
-        GeneratedMediaReference reference = prepareGeneratedReference(job, provider.format());
+        GeneratedMediaReference reference = prepareGeneratedReference(job);
         var object = lifecycle.prepareMedia(job, reference);
         try {
             storage.storeGeneratedBytes(data, reference);
@@ -156,42 +147,12 @@ public class GenerationJobWorker {
         lifecycle.materialized(job, object.getId(), data.length, digest(data));
     }
 
-    /** 流式下载并转存大视频产物，无论存储成功或失败均在结束时清理临时文件。 */
-    private void materializeStreaming(GenerationJob job, GenerationProvider provider) {
-        DownloadedMediaFile downloaded = provider.downloadToFile(job);
-        try {
-            GeneratedMediaReference reference = prepareGeneratedReference(job, provider.format());
-            var object = lifecycle.prepareMedia(job, reference);
-            try {
-                storage.storeGeneratedFile(downloaded.path(), downloaded.byteSize(), reference);
-            } catch (RuntimeException exception) {
-                throw new GenerationException(GenerationError.STORAGE);
-            }
-            lifecycle.materialized(job, object.getId(), downloaded.byteSize(), downloaded.sha256());
-        } finally {
-            deleteTempFileQuietly(downloaded.path(), job.getJobId());
-        }
-    }
-
     /** 构造物理转存位置并统一将存储准备故障归类为可退避重试的 STORAGE 错误。 */
-    private GeneratedMediaReference prepareGeneratedReference(GenerationJob job, GeneratedMediaFormat format) {
+    private GeneratedMediaReference prepareGeneratedReference(GenerationJob job) {
         try {
-            return storage.prepareGenerated(job.getJobId(), job.getOwnerEpoch(), format);
+            return storage.prepareGenerated(job.getJobId(), job.getOwnerEpoch());
         } catch (RuntimeException exception) {
             throw new GenerationException(GenerationError.STORAGE);
-        }
-    }
-
-    /** 静默清理转存后残留的下载临时文件。 */
-    private void deleteTempFileQuietly(Path path, String jobId) {
-        if (Objects.isNull(path)) {
-            return;
-        }
-        try {
-            Files.deleteIfExists(path);
-        } catch (IOException exception) {
-            log.warn("Generation temporary file cleanup deferred jobId={} exceptionType={}",
-                    jobId, exception.getClass().getSimpleName());
         }
     }
 

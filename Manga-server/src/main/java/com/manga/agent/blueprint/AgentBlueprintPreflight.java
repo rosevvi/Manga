@@ -15,7 +15,6 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Comparator;
 import java.util.Set;
-import java.util.EnumSet;
 import java.util.Objects;
 
 /**
@@ -68,14 +67,10 @@ public class AgentBlueprintPreflight {
     private Set<CapabilityName> allowedCapabilities(AgentBlueprint blueprint) {
         if (blueprint.profileKey().isSingleTurnDraft()) return Set.of();
         if (Objects.nonNull(blueprint.executionPolicy()) && blueprint.executionPolicy().sandbox()) {
-            return CapabilityName.phaseTwoReadOnlyCapabilities();
+            return CapabilityName.projectReadCapabilities();
         }
         if (blueprint.profileKey() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR) return CapabilityName.chapterAssetCapabilities();
-        if (blueprint.profileKey() == AgentProfileKey.MANGA_DIRECTOR) return CapabilityName.directorCapabilities();
-        var allowed = EnumSet.copyOf(CapabilityName.phaseTwoReadOnlyCapabilities());
-        allowed.add(CapabilityName.READ_DELEGATED_RESULT);
-        allowed.add(CapabilityName.SUBMIT_CREATIVE_STEP_RESULT);
-        return allowed;
+        return CapabilityName.directorCapabilities();
     }
 
     /** 创建不暴露内部契约细节的预检失败。 */

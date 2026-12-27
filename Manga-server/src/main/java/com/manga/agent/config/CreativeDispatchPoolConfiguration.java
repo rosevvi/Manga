@@ -32,7 +32,7 @@ public class CreativeDispatchPoolConfiguration {
                 AsyncConstants.CREATIVE_THREAD_PREFIX);
     }
 
-    /** 创建提示词草稿与互译任务使用的隔离有界线程池，与主助手对话线程完全解耦。 */
+    /** 创建提示词草稿与资产深化任务使用的隔离有界线程池，与主助手对话线程完全解耦。 */
     @Bean(name = AsyncConstants.MANGA_PROMPT_DRAFT_TASK_EXECUTOR)
     public ThreadPoolTaskExecutor promptDraftTaskExecutor() {
         return buildExecutor(

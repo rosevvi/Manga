@@ -21,7 +21,7 @@ import com.manga.dto.AiProviderConfigUpdateRequest;
 import com.manga.dto.AiProviderModelOptionResponse;
 import com.manga.dto.AiProviderOptionResponse;
 import com.manga.dto.ResolvedAiProviderConfig;
-import com.manga.dto.VideoCapabilityOverride;
+import com.manga.dto.ModelCapabilityOverride;
 import com.manga.entity.AiProviderConfig;
 import com.manga.integration.ai.AiProviderHttpClient;
 import com.manga.integration.ai.AiProviderProxySettings;
@@ -92,7 +92,7 @@ public class AiProviderConfigService {
     public List<AiProviderConfigResponse> findAll() {
         long ownerUserId = SecurityUtils.requireCurrentUserId();
         return configRepository.findAllOwnedBy(ownerUserId).stream()
-                .filter(this::implemented).map(this::toResponse).toList();
+                .map(this::toResponse).toList();
     }
 
     /** 创建并加密保存 AI 服务配置。 */
@@ -104,7 +104,6 @@ public class AiProviderConfigService {
         requireUniqueName(ownerUserId, name, null);
         AiModelType modelType = modelType(request.providerType(), request.modelType());
         boolean firstConfig = configRepository.findAllOwnedBy(ownerUserId).stream()
-                .filter(this::implemented)
                 .noneMatch(item -> item.getModelType() == modelType);
         boolean defaultConfig = firstConfig || Boolean.TRUE.equals(request.defaultConfig());
         String apiKey = normalize(request.apiKey());
@@ -183,9 +182,7 @@ public class AiProviderConfigService {
                 .modelType(modelType)
                 .callTimeout(ModelCallTimeout.resolve(request.callTimeout() == null ? current.getCallTimeout() : request.callTimeout()))
                 .webSearchMode(resolveWebSearchMode(modelType, request.webSearchMode(), current.getWebSearchMode()))
-                .capabilityOverrideJson(request.capabilityOverride() != null
-                        ? serializeCapabilityOverride(modelType, request.capabilityOverride())
-                        : current.getCapabilityOverrideJson())
+                .capabilityOverrideJson(serializeCapabilityOverride(modelType, request.capabilityOverride()))
                 .apiKeyCiphertext(newApiKey == null ? current.getApiKeyCiphertext() : secretCipher.encrypt(newApiKey))
                 .apiKeyHint(newApiKey == null ? current.getApiKeyHint() : maskSecret(newApiKey))
                 .proxyType(proxyFields.proxyType())
@@ -236,7 +233,7 @@ public class AiProviderConfigService {
 
     /** 为未来 AI 调用解析指定用户当前启用的默认配置。 */
     public Optional<ResolvedAiProviderConfig> resolveDefault(long ownerUserId) {
-        return configRepository.findDefaultOwnedBy(ownerUserId).filter(this::implemented).map(config -> new ResolvedAiProviderConfig(
+        return configRepository.findDefaultOwnedBy(ownerUserId).map(config -> new ResolvedAiProviderConfig(
                 config.getId(),
                 config.getProviderType(),
                 config.getBaseUrl(),
@@ -398,16 +395,10 @@ public class AiProviderConfigService {
     /** 选择首个启用配置作为默认项。 */
     private void promoteFirstEnabled(long ownerUserId, AiModelType modelType, String actor, long excludedConfigId) {
         configRepository.findAllOwnedBy(ownerUserId).stream()
-                .filter(this::implemented)
                 .filter(config -> config.getId() != excludedConfigId && config.getModelType() == modelType)
                 .filter(config -> Boolean.TRUE.equals(config.getEnabled()))
                 .findFirst()
                 .ifPresent(config -> configRepository.setDefault(config.getId(), ownerUserId, actor));
-    }
-
-    /** 校验所选用途是供应商声明支持的能力。 */
-    private boolean implemented(AiProviderConfig config) {
-        return config.getProviderType().capabilities().contains(config.getModelType().name());
     }
 
     private AiModelType modelType(AiProviderType provider, AiModelType requested) {
@@ -514,7 +505,7 @@ public class AiProviderConfigService {
     }
 
     private boolean usesVersionedGateway(AiProviderType provider) {
-        return provider == AiProviderType.MINIMAX || provider == AiProviderType.VECTRON_MINIMAX;
+        return provider == AiProviderType.MINIMAX;
     }
 
     private String providerBaseUrl(AiProviderType provider, String raw) {
@@ -558,9 +549,9 @@ public class AiProviderConfigService {
                 parseCapabilityOverride(config.getCapabilityOverrideJson()));
     }
 
-    /** 仅视频/多模态配置保存用户显式声明的自定义能力覆盖 JSON。 */
-    private String serializeCapabilityOverride(AiModelType modelType, VideoCapabilityOverride override) {
-        if (override == null || modelType != AiModelType.VIDEO) {
+    /** 仅图片配置保存用户显式声明的自定义能力覆盖 JSON。 */
+    private String serializeCapabilityOverride(AiModelType modelType, ModelCapabilityOverride override) {
+        if (override == null || modelType == AiModelType.TEXT) {
             return null;
         }
         try {
@@ -570,13 +561,17 @@ public class AiProviderConfigService {
         }
     }
 
+    public ModelCapabilityOverride capabilityOverride(long configId, long userId) {
+        return parseCapabilityOverride(requireOwned(configId, userId).getCapabilityOverrideJson());
+    }
+
     /** 解析用户声明的自定义模型能力覆盖 JSON，异常时安全返回 null 回退内置目录。 */
-    public VideoCapabilityOverride parseCapabilityOverride(String json) {
+    public ModelCapabilityOverride parseCapabilityOverride(String json) {
         if (json == null || json.isBlank()) {
             return null;
         }
         try {
-            return objectMapper.readValue(json, VideoCapabilityOverride.class);
+            return objectMapper.readValue(json, ModelCapabilityOverride.class);
         } catch (Exception exception) {
             return null;
         }
@@ -603,7 +598,7 @@ public class AiProviderConfigService {
             return false;
         }
         return switch (config.getProviderType()) {
-            case VECTRON_MINIMAX, CUSTOM, COMFYUI, NEWAPI -> false;
+            case CUSTOM, COMFYUI, NEWAPI -> false;
             case MINIMAX -> config.getModelType() == AiModelType.TEXT;
             default -> true;
         };
@@ -801,7 +796,7 @@ public class AiProviderConfigService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    /** 仅文本模型启用联网搜索设置，图片或视频模型统一回退为关闭。 */
+    /** 仅文本模型启用联网搜索设置，图片模型统一回退为关闭。 */
     private ModelWebSearchMode resolveWebSearchMode(
             AiModelType modelType,
             ModelWebSearchMode requested,

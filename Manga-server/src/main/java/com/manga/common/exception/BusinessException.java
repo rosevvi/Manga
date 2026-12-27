@@ -1,6 +1,7 @@
 package com.manga.common.exception;
 
 import com.manga.common.api.ResponseCode;
+import com.manga.common.enums.ProjectResponseCode;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -28,6 +29,10 @@ public class BusinessException extends RuntimeException {
         super(message);
         this.responseCode = responseCode;
         this.status = status;
+    }
+
+    public static BusinessException conflict(String message) {
+        return new BusinessException(ProjectResponseCode.PROJECT_CONFLICT, message, HttpStatus.CONFLICT);
     }
 
     /** 返回业务响应码。 */

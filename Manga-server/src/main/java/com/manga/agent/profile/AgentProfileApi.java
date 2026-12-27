@@ -15,11 +15,6 @@ import java.util.Set;
 
 /** Agent 配置管理、发布与沙箱测试的 HTTP 契约。 */
 public final class AgentProfileApi {
-    /** 创建新的专业 Agent，不立即开放给普通运行。 */
-    public record Create(
-            /** 稳定配置标识。 */ @NotBlank @Pattern(regexp = AgentProfileContracts.KEY_PATTERN) String profileId,
-            /** 由严格 Codec 校验的定义。 */ @NotNull JsonNode definition
-    ) { }
     /** 新建或修改草稿需要携带聚合版本。 */
     public record Draft(
             /** 页面读取的聚合版本。 */ @Min(0) long expectedRevision,
@@ -59,11 +54,6 @@ public final class AgentProfileApi {
             /** 最近变更时间。 */ LocalDateTime updatedAt,
             /** 最近操作者。 */ String updatedBy
     ) {
-        /** 兼容仅携带基础元数据的构造。 */
-        public Summary(String profileId, boolean builtIn, boolean enabled, Long activeVersion,
-                long lastVersion, long revision, LocalDateTime updatedAt, String updatedBy) {
-            this(profileId, null, null, null, Set.of(), builtIn, enabled, activeVersion, lastVersion, revision, updatedAt, updatedBy);
-        }
     }
     /** 已读取的配置版本和校验指纹。 */
     public record Version(
@@ -89,16 +79,6 @@ public final class AgentProfileApi {
             /** 首次发布时间。 */ LocalDateTime publishedAt,
             /** 最近操作者。 */ String updatedBy
     ) { }
-    /** 普通用户与 Director 可见目录，不包含 Prompt 和模型凭据。 */
-    public record CatalogItem(
-            /** 数据库稳定身份。 */ String profileId,
-            /** 执行角色族。 */ AgentProfileKey role,
-            /** 当前发布版本。 */ long version,
-            /** 可见名称。 */ String displayName,
-            /** 职责说明。 */ String description,
-            /** 业务权限上限。 */ AgentPermissionPolicy permissionPolicy,
-            /** 是否支持会话根调用。 */ boolean rootSelectable
-    ) { }
     /** 管理页面可选择的能力说明。 */
     public record CapabilityOption(
             /** 稳定工具名。 */ CapabilityName name,
@@ -109,12 +89,6 @@ public final class AgentProfileApi {
             /** 是否支持并发调用。 */ boolean concurrencySafe,
             /** 实现语义版本。 */ long implementationVersion
     ) {
-        /** 兼容仅含基础四字段的构造。 */
-        public CapabilityOption(CapabilityName name, String description,
-                AgentPermissionPolicy requiredPermission, String schemaFingerprint) {
-            this(name, description, requiredPermission, schemaFingerprint,
-                    requiredPermission == AgentPermissionPolicy.READ_ONLY, true, 1L);
-        }
     }
     /** 审计页面游标条目。 */
     public record Audit(
@@ -135,8 +109,7 @@ public final class AgentProfileApi {
             /** 冻结 Blueprint / Kernel 指纹。 */ String fingerprint,
             /** 沙箱实际工具子集。 */ Set<CapabilityName> capabilities,
             /** 实际模型名称。 */ String model,
-            /** 实际最大推理轮数。 */ int maxTurns,
-            /** 固定只读测试预算。 */ AgentBudgetLimits budget
+            /** 实际最大推理轮数。 */ int maxTurns
     ) { }
     private AgentProfileApi() { }
 }

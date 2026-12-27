@@ -3,9 +3,7 @@ import type { ProjectOverviewSnapshot } from '@/types/project'
 import {
   assetCategoryQueryValue,
   buildAssetProfileFields,
-  formatDuration,
   formatWordCount,
-  outputKindLabel,
   resolveNextBestAction,
 } from './projectOverviewHelpers'
 
@@ -20,19 +18,11 @@ function baseOverview(): ProjectOverviewSnapshot {
       chapterCount: 1,
       totalWordCount: 1768,
       sceneCount: 0,
-      scriptAnalyzed: false,
       totalAssetCount: 0,
       characterCount: 0,
       sceneAssetCount: 0,
       propCount: 0,
       assetReadyCount: 0,
-      shotCount: 0,
-      unassignedShotCount: 0,
-      totalDurationSeconds: 0,
-      shotWithImageCount: 0,
-      shotReadyCount: 0,
-      shotCompletedCount: 0,
-      shotWithVideoCount: 0,
     },
     assets: {
       totalCount: 0,
@@ -51,10 +41,6 @@ function baseOverview(): ProjectOverviewSnapshot {
         sceneCount: 0,
         assetCount: 0,
         assetReadyCount: 0,
-        shotCount: 0,
-        shotWithImageCount: 0,
-        shotWithVideoCount: 0,
-        durationSeconds: 0,
       },
     ],
     attention: {
@@ -65,21 +51,16 @@ function baseOverview(): ProjectOverviewSnapshot {
       runs: [],
       scriptTasks: [],
     },
-    scriptAnalysis: null,
-    recentOutputs: [],
   }
 }
 
 describe('projectOverviewHelpers', () => {
-  it('formats word counts and durations cleanly', () => {
+  it('formats word counts cleanly', () => {
     expect(formatWordCount(0)).toBe('0 字')
     expect(formatWordCount(1768)).toBe('1,768 字')
     expect(formatWordCount(12500)).toBe('1.3 万字')
     expect(formatWordCount(20000)).toBe('2 万字')
 
-    expect(formatDuration(0)).toBe('0 秒')
-    expect(formatDuration(45)).toBe('45 秒')
-    expect(formatDuration(135)).toBe('02:15')
   })
 
   it('prioritizes pending approvals over other pipeline stages', () => {
@@ -88,7 +69,7 @@ describe('projectOverviewHelpers', () => {
     overview.attention.runs = [
       {
         runId: 'run-wait',
-        operationType: 'GENERATE_CHAPTER_STORYBOARD',
+        operationType: 'ASSISTANT_CHAT',
         status: 'WAITING',
         hasPendingApproval: true,
       },
@@ -100,18 +81,16 @@ describe('projectOverviewHelpers', () => {
     expect(next.targetRunId).toBe('run-wait')
   })
 
-  it('guides empty script -> script analysis -> asset completion -> storyboard -> video -> done', () => {
+  it('guides chapter import, editing and asset completion', () => {
     const empty = baseOverview()
     empty.pipeline.hasScript = false
     empty.pipeline.chapterCount = 0
     empty.chapters = []
     expect(resolveNextBestAction(empty).primaryAction).toBe('new-chapter')
 
-    const unanalyzed = baseOverview()
-    expect(resolveNextBestAction(unanalyzed).primaryAction).toBe('parse-script')
+    expect(resolveNextBestAction(baseOverview()).primaryAction).toBe('open-first-chapter')
 
     const missingAssets = baseOverview()
-    missingAssets.pipeline.scriptAnalyzed = true
     missingAssets.pipeline.totalAssetCount = 2
     missingAssets.pipeline.assetReadyCount = 1
     missingAssets.assets.items = [
@@ -131,34 +110,13 @@ describe('projectOverviewHelpers', () => {
     const assetStep = resolveNextBestAction(missingAssets)
     expect(assetStep.primaryAction).toBe('complete-assets')
     expect(assetStep.targetAsset?.id).toBe(201)
-
-    const readyForStoryboard = baseOverview()
-    readyForStoryboard.pipeline.scriptAnalyzed = true
-    expect(resolveNextBestAction(readyForStoryboard).primaryAction).toBe('generate-first-storyboard')
-
-    const readyForVideo = baseOverview()
-    readyForVideo.pipeline.scriptAnalyzed = true
-    readyForVideo.pipeline.shotCount = 4
-    readyForVideo.pipeline.shotWithVideoCount = 1
-    readyForVideo.pipeline.totalDurationSeconds = 24
-    expect(resolveNextBestAction(readyForVideo).primaryAction).toBe('open-video')
-
-    const done = baseOverview()
-    done.pipeline.scriptAnalyzed = true
-    done.pipeline.shotCount = 4
-    done.pipeline.shotWithVideoCount = 4
-    expect(resolveNextBestAction(done).tone).toBe('success')
   })
 
-  it('maps asset kinds, output kinds, and profile fields accurately', () => {
+  it('maps asset kinds and profile fields accurately', () => {
     expect(assetCategoryQueryValue('CHARACTER')).toBe('characters')
     expect(assetCategoryQueryValue('SCENE')).toBe('scenes')
     expect(assetCategoryQueryValue('PROP')).toBe('props')
 
-    expect(outputKindLabel('SHOT_VIDEO', null)).toBe('镜头视频')
-    expect(outputKindLabel('SHOT_IMAGE', null)).toBe('分镜图')
-    expect(outputKindLabel('ASSET_IMAGE', 'CHARACTER')).toBe('角色定妆')
-    expect(outputKindLabel('ASSET_IMAGE', 'SCENE')).toBe('场景设定')
 
     const fields = buildAssetProfileFields({
       id: 1,

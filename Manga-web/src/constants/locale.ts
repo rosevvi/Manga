@@ -4,8 +4,6 @@ export const APP_LOCALE = Object.freeze({
   SIMPLIFIED_CHINESE: 'zh-CN',
 } as const)
 
-export type AppLocale = (typeof APP_LOCALE)[keyof typeof APP_LOCALE]
-
 /** 默认语言与本地存储配置。 */
 export const LOCALE_CONFIG = Object.freeze({
   defaultLocale: APP_LOCALE.ENGLISH,

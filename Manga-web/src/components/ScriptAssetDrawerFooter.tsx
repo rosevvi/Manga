@@ -1,18 +1,15 @@
 import { useTranslation } from 'react-i18next'
 import { Compass, Copy, LoaderCircle, RotateCw, Star, Trash2 } from 'lucide-react'
-import { PROMPT_LANGUAGE, type PromptLanguage } from '@/api/promptDraftApi'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 interface ScriptAssetDrawerFooterProps {
   creating: boolean
   waiting: boolean
-  translating: boolean
   hasPreview: boolean
   hasDeleteHandler: boolean
   canGenerate: boolean
   activePromptText: string
-  promptLanguage: PromptLanguage
   isCurrentStyleAnchor: boolean
   isCurrentPrimary: boolean
   status: string
@@ -29,12 +26,10 @@ interface ScriptAssetDrawerFooterProps {
 export default function ScriptAssetDrawerFooter({
   creating,
   waiting,
-  translating,
   hasPreview,
   hasDeleteHandler,
   canGenerate,
   activePromptText,
-  promptLanguage,
   isCurrentStyleAnchor,
   isCurrentPrimary,
   status,
@@ -70,17 +65,6 @@ export default function ScriptAssetDrawerFooter({
             <span>{t('assetDrawer.footer.deleteBtn')}</span>
           </Button>
         )}
-        <span
-          className={
-            promptLanguage === PROMPT_LANGUAGE.ZH
-              ? 'rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-300'
-              : 'rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-[10px] text-zinc-400'
-          }
-        >
-          {promptLanguage === PROMPT_LANGUAGE.ZH
-            ? t('assetDrawer.footer.langZh')
-            : t('assetDrawer.footer.langEn')}
-        </span>
         <Button variant="outline" size="sm" disabled={!activePromptText} onClick={onCopyPrompt}>
           <Copy size={13} />
           <span>{t('assetDrawer.footer.copyPrompt')}</span>
@@ -88,7 +72,7 @@ export default function ScriptAssetDrawerFooter({
         <Button
           variant="secondary"
           size="sm"
-          disabled={waiting || translating || !canGenerate || !activePromptText}
+          disabled={waiting || !canGenerate || !activePromptText}
           onClick={onGenerate}
         >
           {waiting ? <LoaderCircle size={13} className="animate-spin" /> : <RotateCw size={13} />}

@@ -64,8 +64,8 @@ public record AiProviderConfigUpdateRequest(
         /** 配置备注。 */
         @Size(max = AI_REMARK_MAX_LENGTH, message = AI_REMARK_TOO_LONG)
         String remark,
-        /** 可选：自定义视频模型能力显式声明（支持首尾帧、原生音频、参考图上限与合法时长区间）。 */
-        VideoCapabilityOverride capabilityOverride
+        /** 覆盖图片模型支持的原生尺寸及参考图上限。 */
+        ModelCapabilityOverride capabilityOverride
 ) {
     /** 兼容未指定自定义能力声明的调用方构造。 */
     public AiProviderConfigUpdateRequest(

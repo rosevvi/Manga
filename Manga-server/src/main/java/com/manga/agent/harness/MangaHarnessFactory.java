@@ -5,14 +5,12 @@ import com.manga.agent.blueprint.AgentBlueprintPreflight;
 import com.manga.agent.model.AgentModelFactory;
 import com.manga.agent.model.OwnedChatModel;
 import com.manga.agent.operations.MeteredModelFactory;
-import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.capability.AgentRuntimeContext;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-
 
 /**
  * 按已预检 Blueprint 创建只含读取及提案白名单能力的受控 Kernel。
@@ -87,7 +85,7 @@ public class MangaHarnessFactory {
                 .disableDefaultWorkspaceSkills()
                 .disableToolsConfig();
         if (blueprint.profileKey().isSingleTurnDraft()) {
-            // 字段草稿与导演演出设计携带本次表单素材，不需要会话历史或额外的压缩调用。
+            // 提示词草稿与资产设定携带本次表单素材，不需要会话历史或额外的压缩调用。
             builder.disableCompaction().disableSessionPersistence().enableAgentTracingLog(false);
         }
         return builder.build();

@@ -2,7 +2,6 @@ package com.manga.agent.capability;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.agent.domain.AgentPermissionPolicy;
 import com.manga.agent.generation.GenerationError;
 import com.manga.agent.generation.GenerationJobQueryService;
@@ -37,7 +36,7 @@ class ProjectBusinessReadCapabilitiesTests {
     private static final long OTHER_PROJECT_ID = 9;
     private static final long CHAPTER_ID = 5;
     private static final long ARTIFACT_ID = 63;
-    private static final String JOB_ID = "video-job";
+    private static final String JOB_ID = "image-job";
     private static final String PREVIEW_URL = "https://assets.example.test/temporary?signature=sample";
 
     private final ObjectMapper mapper = new ObjectMapper();
@@ -50,7 +49,7 @@ class ProjectBusinessReadCapabilitiesTests {
         when(assets.chapter(PROJECT_ID, CHAPTER_ID, USER_ID)).thenReturn(List.of(new Asset(11, ProjectAssetKind.CHARACTER,
                 new Fields("青岚", null, null, null, null, null, null, null, null, null, null), 12L,
                 List.of(new Visual(12, AssetVisualKind.FRONT, "正面设定", "古装人物", null,
-                        1024, 1024, GenerationProviderKey.OPENAI, 2L, "gpt-image-2", List.of(), ARTIFACT_ID,
+                        1024, 1024, GenerationProviderKey.OPENAI, 2L, "gpt-image-2", List.of(), List.of(), ARTIFACT_ID,
                         PREVIEW_URL, null, false)))));
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var tool = new ListProjectAssetsCapability(projects(), mapper, assets, new ChangeSetCodec(mapper, factory.getValidator()));
@@ -86,8 +85,8 @@ class ProjectBusinessReadCapabilitiesTests {
     }
 
     private GenerationJobView job(long projectId) {
-        return new GenerationJobView(80L, JOB_ID, "run", "step", "approval", projectId, 62L, GenerationProviderKey.AGNES,
-                ChangeSetKind.VIDEO_GENERATION, GenerationJobStatus.SUCCEEDED, 100, false, null, null, ARTIFACT_ID,
-                PREVIEW_URL, null, null, null, null, "核对记录", null, null);
+        return new GenerationJobView(80L, JOB_ID, "run", "step", "approval", projectId, GenerationProviderKey.AGNES,
+                GenerationJobStatus.SUCCEEDED, 100, false, null, null, ARTIFACT_ID,
+                PREVIEW_URL, null, null, null, null, "核对记录");
     }
 }

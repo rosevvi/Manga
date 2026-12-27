@@ -32,4 +32,8 @@ public class AgentStateSessionRepository {
     public void delete(String sessionId) {
         mapper.deleteSession(sessionId);
     }
+
+    public void retireSession(String sessionId, String actor) {
+        mapper.retireSession(sessionId, actor);
+    }
 }

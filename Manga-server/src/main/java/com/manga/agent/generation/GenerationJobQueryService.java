@@ -1,8 +1,6 @@
 package com.manga.agent.generation;
 
 import com.manga.common.exception.BusinessException;
-import com.manga.common.enums.AiModelType;
-import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.GenerationJob;
 import com.manga.repository.GenerationJobRepository;
@@ -38,17 +36,8 @@ public class GenerationJobQueryService {
     /** 批量查询产物，禁止大图片进入列表响应。 */
     @Transactional(readOnly = true)
     public List<GenerationJobView> list(long userId, long projectId, String runId, String conversationId, Long beforeId) {
-        return list(userId, projectId, runId, conversationId, beforeId, null, null);
-    }
-    /** 按许可范围分页，并随作业一次读取已发布产物。 */
-    @Transactional(readOnly = true)
-    public List<GenerationJobView> list(long userId, long projectId, String runId, String conversationId,
-            Long beforeId, Long shotId, AiModelType mediaType) {
         projects.requireAccessibleProject(projectId, userId);
-        if (mediaType == AiModelType.TEXT) throw new BusinessException(GenerationError.PROTOCOL);
-        String kind = Objects.isNull(mediaType) ? null : mediaType == AiModelType.VIDEO
-                ? ChangeSetKind.VIDEO_GENERATION.name() : ChangeSetKind.IMAGE_GENERATION.name();
-        List<GenerationJob> page = jobs.visible(userId, projectId, runId, conversationId, beforeId, GenerationConstants.PAGE_SIZE, shotId, kind);
+        List<GenerationJob> page = jobs.visible(userId, projectId, runId, conversationId, beforeId, GenerationConstants.PAGE_SIZE);
         return page.stream().map(job -> view(job, job.getListingArtifact())).toList();
     }
     /** 读取一个认证用户拥有的作业及平台产物。 */
@@ -61,12 +50,11 @@ public class GenerationJobQueryService {
     /** 统一裁剪安全卡片字段。 */
     private GenerationJobView view(GenerationJob job, CreativeArtifact artifact) {
         return new GenerationJobView(job.getId(), job.getJobId(), job.getRunId(), job.getStepId(), job.getChangeSetId(),
-                job.getProjectId(), job.getShotId(), job.getProvider(), job.getMediaKind(), job.getStatus(), job.getProgress(),
+                job.getProjectId(), job.getProvider(), job.getStatus(), job.getProgress(),
                 Boolean.TRUE.equals(job.getCancelRequested()),
                 job.getErrorCode(), job.getErrorMessage(), Objects.isNull(artifact) ? null : artifact.getId(),
                 Objects.isNull(artifact) ? null : mediaStorageService.previewGeneratedMedia(artifact.getUrl()),
                 job.getCreatedAt(), job.getSubmittedAt(), job.getFinishedAt(),
-                job.getUpdatedAt(), job.getReconciliationNote(), Objects.isNull(artifact) ? null : artifact.getAdoptedAt(),
-                Objects.isNull(artifact) ? null : artifact.getAdoptedBy());
+                job.getUpdatedAt(), job.getReconciliationNote());
     }
 }

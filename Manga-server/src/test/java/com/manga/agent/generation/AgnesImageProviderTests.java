@@ -4,9 +4,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiProxyType;
@@ -19,7 +17,6 @@ import com.manga.integration.http.ExternalHttpClientFactory;
 import com.manga.repository.AiProviderConfigRepository;
 import com.manga.service.AiProviderConfigService;
 import com.manga.service.MediaStorageService;
-import com.manga.service.ProjectAssetService;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -48,7 +45,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 覆盖 Agnes 图片配置冻结、历史提案和同步提交协议。 */
+/** 覆盖 Agnes 图片配置冻结和同步提交协议。 */
 class AgnesImageProviderTests {
     private static final long USER_ID = 8L;
     private static final long CONFIG_ID = 12L;
@@ -114,25 +111,7 @@ class AgnesImageProviderTests {
     }
 
     @Test
-    void restoresStoredMediaProposalWithoutExposingLegacyPricing() {
-        try (var factory = Validation.buildDefaultValidatorFactory()) {
-            var codec = new ChangeSetCodec(new ObjectMapper(), factory.getValidator());
-            var input = input(MODEL, 1248, 832);
-            var payload = (ObjectNode) codec.tree(codec.write(input));
-            payload.put("estimatedCost", 0.01);
-            payload.put("currency", "USD");
-
-            var restored = codec.read(payload.toString(), ImageGenerationChange.class);
-            assertThat(restored).isEqualTo(input);
-            var preview = codec.tree(codec.write(restored));
-            assertThat(preview.has("estimatedCost") || preview.has("currency")).isFalse();
-            assertThatThrownBy(() -> codec.validate(payload, ImageGenerationChange.class))
-                    .isInstanceOf(BusinessException.class);
-        }
-    }
-
-    @Test
-    void submitsDocumentedBase64RequestAndKeepsVideoRoutingSeparate() throws Exception {
+    void submitsDocumentedBase64Request() throws Exception {
         var imageConfigs = mock(ImageGenerationConfigService.class);
         var clients = mock(ExternalHttpClientFactory.class);
         var resolved = config(AgnesEndpoint.BASE_URL, MODEL);
@@ -148,12 +127,11 @@ class AgnesImageProviderTests {
             var mapper = new ObjectMapper();
             var codec = new ChangeSetCodec(mapper, factory.getValidator());
             var image = new AgnesImageProvider(imageConfigs, clients, properties(), codec, mapper,
-                    mock(ProjectAssetService.class), mock(MediaStorageService.class));
-            var video = new AgnesVideoProvider(null, clients, properties(), codec, mock(MediaStorageService.class));
-            var registry = new GenerationProviderRegistry(List.of(image, video));
+                    mock(MediaStorageService.class));
+            var registry = new GenerationProviderRegistry(List.of(image));
             var input = input(MODEL, 1248, 832);
             var job = GenerationJob.builder().jobId("image-job").provider(GenerationProviderKey.AGNES)
-                    .mediaKind(ChangeSetKind.IMAGE_GENERATION).configId(CONFIG_ID).userId(USER_ID)
+                    .configId(CONFIG_ID).userId(USER_ID)
                     .requestJson(codec.write(input)).configSnapshotJson(codec.write(GenerationConfigSnapshot.from(resolved))).build();
             var request = mapper.valueToTree(image.requestBody(input));
             assertThat(request).isEqualTo(mapper.readTree("""
@@ -165,8 +143,6 @@ class AgnesImageProviderTests {
             assertThat(response.providerJobId()).isNull();
             assertThat(response.snapshot().status()).isEqualTo(GenerationJobStatus.MATERIALIZING);
             assertThat(response.snapshot().imageBase64()).isEqualTo("aW1hZ2U=");
-            job.setMediaKind(ChangeSetKind.VIDEO_GENERATION);
-            assertThat(registry.require(job)).isSameAs(video);
         }
     }
 
@@ -185,7 +161,7 @@ class AgnesImageProviderTests {
             var mapper = new ObjectMapper();
             var codec = new ChangeSetCodec(mapper, factory.getValidator());
             var provider = new AgnesImageProvider(imageConfigs, clients, properties(), codec, mapper,
-                    mock(ProjectAssetService.class), mock(MediaStorageService.class));
+                    mock(MediaStorageService.class));
             String signedUrl = "https://storage.googleapis.com/agnes-aigc/xxx.png?X-Goog-Signature=secret-sig-123";
             var job = GenerationJob.builder()
                     .jobId("job-diag-1")
@@ -266,7 +242,7 @@ class AgnesImageProviderTests {
             var mapper = new ObjectMapper();
             var codec = new ChangeSetCodec(mapper, factory.getValidator());
             var provider = new AgnesImageProvider(imageConfigs, clients, properties(), codec, mapper,
-                    mock(ProjectAssetService.class), mock(MediaStorageService.class));
+                    mock(MediaStorageService.class));
             var job = GenerationJob.builder()
                     .jobId("job-img-norm")
                     .provider(GenerationProviderKey.AGNES)
@@ -300,6 +276,28 @@ class AgnesImageProviderTests {
         }
     }
 
+    @Test
+    void sendsFrozenImagesInOrderAndPreservesManualPrompt() {
+        var storage = mock(MediaStorageService.class);
+        when(storage.readImageInput(eq("/uploads/a.png"), eq(USER_ID), anyInt())).thenReturn(new byte[]{1});
+        when(storage.readImageInput(eq("/uploads/b.jpg"), eq(USER_ID), anyInt())).thenReturn(new byte[]{2});
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var mapper = new ObjectMapper();
+            var codec = new ChangeSetCodec(mapper, factory.getValidator());
+            var provider = new AgnesImageProvider(new ImageGenerationConfigService(null, null),
+                    mock(ExternalHttpClientFactory.class), properties(), codec, mapper, storage);
+            var input = new ImageGenerationChange(GenerationProviderKey.AGNES, CONFIG_ID, MODEL,
+                    "水下的镜缘", 1248, 832, GenerationConfigSnapshot.from(config(AgnesEndpoint.BASE_URL, MODEL)),
+                    List.of(new ImageReference(1L, 2L, "主体", "/uploads/a.png"),
+                            new ImageReference(3L, 4L, "构图", "/uploads/b.jpg")));
+            var request = provider.prepareRequest(GenerationJob.builder().userId(USER_ID).build(), input);
+            var body = codec.tree(codec.write(request.body()));
+            assertThat(body.get("prompt").asText()).isEqualTo(input.prompt());
+            assertThat(body.at("/extra_body/image/0").asText()).isEqualTo("data:image/png;base64,AQ==");
+            assertThat(body.at("/extra_body/image/1").asText()).isEqualTo("data:image/jpeg;base64,Ag==");
+        }
+    }
+
     private GenerationProperties properties() {
         return new GenerationProperties(4, 40, 20, 4, 2, Duration.ofMinutes(20), Duration.ofSeconds(10),
                 Duration.ofMinutes(5), Duration.ofHours(24), Duration.ofSeconds(15), 1024 * 1024,
@@ -312,6 +310,6 @@ class AgnesImageProviderTests {
     }
 
     private ImageGenerationChange input(String model, int width, int height) {
-        return new ImageGenerationChange(2L, GenerationProviderKey.AGNES, CONFIG_ID, model, "A coastal town", width, height, null);
+        return new ImageGenerationChange(GenerationProviderKey.AGNES, CONFIG_ID, model, "A coastal town", width, height, null);
     }
 }

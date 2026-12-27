@@ -32,18 +32,22 @@ describe('aiProviderHelpers webSearchMode', () => {
     })
     expect(imagePayload.webSearchMode).toBe(DEFAULT_MODEL_WEB_SEARCH_MODE)
     expect(imagePayload.callTimeout).toBe('MINUTES_60')
+})
 
-    const videoPayload = buildConfigPayload({
-      ...EMPTY_AI_FORM,
-      name: 'Video Gen',
-      providerType: 'AGNES',
-      modelType: 'VIDEO',
-      callTimeout: 'HOURS_2',
-      baseUrl: 'https://apihub.agnes-ai.com',
-      defaultModel: 'agnes-video-2.5-flash',
+describe('图像配置能力', () => {
+  it('按生成模式分别回填尺寸，并保留零参考图限制', () => {
+    const form = { ...EMPTY_AI_FORM, modelType: 'IMAGE' as const, enableCapabilityOverride: true,
+      imageSizes: '1248 × 832，1024X1024', referenceSizes: '1248x832', imageReferenceLimit: '0' }
+    const payload = buildConfigPayload(form)
+    expect(payload.capabilityOverride).toEqual({
+      resolutions: ['1248x832', '1024x1024'], referenceSizes: ['1248x832'], maxReferenceImages: 0,
     })
-    expect(videoPayload.callTimeout).toBe('HOURS_2')
+    const restored = formFromConfig({ ...payload, id: 2 } as AiProviderConfig)
+    expect(restored.imageReferenceLimit).toBe('0')
+    expect(restored.referenceSizes).toBe('1248x832')
+    expect(buildConfigPayload({ ...restored, enableCapabilityOverride: false }).capabilityOverride).toBeNull()
   })
+})
 
   it('maps webSearchMode cleanly in formFromConfig with DISABLED default', () => {
     const config: AiProviderConfig = {
@@ -59,55 +63,5 @@ describe('aiProviderHelpers webSearchMode', () => {
     }
     expect(formFromConfig(config).webSearchMode).toBe('ENABLE_SEARCH_FLAG')
     expect(formFromConfig({ ...config, webSearchMode: undefined }).webSearchMode).toBe('DISABLED')
-  })
-
-  it('serializes and restores custom VIDEO capability overrides cleanly', () => {
-    const payload = buildConfigPayload({
-      ...EMPTY_AI_FORM,
-      name: 'Custom Video Gateway',
-      providerType: 'CUSTOM',
-      modelType: 'VIDEO',
-      baseUrl: 'https://video.example.com',
-      defaultModel: 'my-flf2v-motion-v3',
-      enableCapabilityOverride: true,
-      capResolutions: '720P,1080P',
-      capMinSeconds: '4',
-      capMaxSeconds: '10',
-      capMaxRefImages: '4',
-      capSupportsSeed: true,
-      capSupportsAudio: true,
-      capSupportsLastFrame: true,
-      capSupportsMotionRef: true,
-      capPreferredLanguage: 'zh',
-    })
-    expect(payload.capabilityOverride).toEqual({
-      resolutions: ['720P', '1080P'],
-      minSeconds: 4,
-      maxSeconds: 10,
-      maxReferenceImages: 4,
-      supportsSeed: true,
-      supportsAudio: true,
-      supportsLastFrame: true,
-      supportsMotionRef: true,
-      preferredLanguage: 'zh',
-    })
-
-    const roundTripped = formFromConfig({
-      id: 9,
-      name: 'Custom Video Gateway',
-      providerType: 'CUSTOM',
-      baseUrl: 'https://video.example.com',
-      defaultModel: 'my-flf2v-motion-v3',
-      modelType: 'VIDEO',
-      enabled: true,
-      defaultConfig: false,
-      capabilityOverride: payload.capabilityOverride,
-    })
-    expect(roundTripped.enableCapabilityOverride).toBe(true)
-    expect(roundTripped.capSupportsLastFrame).toBe(true)
-    expect(roundTripped.capSupportsMotionRef).toBe(true)
-    expect(roundTripped.capResolutions).toBe('720P,1080P')
-    expect(roundTripped.capMaxSeconds).toBe('10')
-    expect(roundTripped.capMaxRefImages).toBe('4')
   })
 })

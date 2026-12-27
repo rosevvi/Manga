@@ -11,7 +11,7 @@ import type {
   AiProviderOption,
   AiProxyType,
   AiWebSearchMode,
-  VideoCapabilityOverride,
+  ModelCapabilityOverride,
 } from '@/types/aiProvider'
 
 export const DEFAULT_PROVIDER = AI_PROVIDER_OPTIONS[0] as unknown as AiProviderOption
@@ -19,7 +19,6 @@ export const DEFAULT_PROVIDER = AI_PROVIDER_OPTIONS[0] as unknown as AiProviderO
 export const MODEL_TYPE_LABEL: Record<AiCapability, string> = {
   TEXT: '文本模型',
   IMAGE: '图片模型',
-  VIDEO: '视频模型',
 }
 
 export const MODEL_CALL_TIMEOUTS: Array<[AiCallTimeout, string]> = [
@@ -61,15 +60,9 @@ export interface AiProviderFormState {
   defaultConfig: boolean
   remark: string
   enableCapabilityOverride: boolean
-  capResolutions: string
-  capMinSeconds: string
-  capMaxSeconds: string
-  capMaxRefImages: string
-  capSupportsSeed: boolean
-  capSupportsAudio: boolean
-  capSupportsLastFrame: boolean
-  capSupportsMotionRef: boolean
-  capPreferredLanguage: string
+  imageSizes: string
+  referenceSizes: string
+  imageReferenceLimit: string
 }
 
 export const EMPTY_AI_FORM: AiProviderFormState = {
@@ -91,15 +84,9 @@ export const EMPTY_AI_FORM: AiProviderFormState = {
   defaultConfig: false,
   remark: '',
   enableCapabilityOverride: false,
-  capResolutions: '720P,1080P',
-  capMinSeconds: '4',
-  capMaxSeconds: '12',
-  capMaxRefImages: '4',
-  capSupportsSeed: true,
-  capSupportsAudio: true,
-  capSupportsLastFrame: true,
-  capSupportsMotionRef: false,
-  capPreferredLanguage: 'zh',
+  imageSizes: '',
+  referenceSizes: '',
+  imageReferenceLimit: '',
 }
 
 export function normalizeProviderOption(
@@ -148,28 +135,16 @@ export function isProxyInvalid(form: AiProviderFormState): boolean {
   )
 }
 
-function parseVideoCapabilityOverride(form: AiProviderFormState): VideoCapabilityOverride | null {
-  if (form.modelType !== 'VIDEO' || !form.enableCapabilityOverride) {
-    return null
+function parseModelCapabilityOverride(form: AiProviderFormState): ModelCapabilityOverride | null {
+  if (form.modelType === 'IMAGE' && form.enableCapabilityOverride) {
+    const sizes = (value: string) => value.toLowerCase().replace(/\s*[×x]\s*/g, 'x').split(/[,，\s]+/).filter(Boolean)
+    return {
+      resolutions: sizes(form.imageSizes),
+      referenceSizes: sizes(form.referenceSizes),
+      maxReferenceImages: form.imageReferenceLimit.trim() ? Number(form.imageReferenceLimit) : null,
+    }
   }
-  const resolutions = form.capResolutions
-    .split(/[,，\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  const minSec = Number(form.capMinSeconds)
-  const maxSec = Number(form.capMaxSeconds)
-  const maxRef = Number(form.capMaxRefImages)
-  return {
-    resolutions: resolutions.length > 0 ? resolutions : null,
-    minSeconds: Number.isInteger(minSec) && minSec >= 1 ? minSec : null,
-    maxSeconds: Number.isInteger(maxSec) && maxSec >= 1 ? maxSec : null,
-    maxReferenceImages: Number.isInteger(maxRef) && maxRef >= 0 ? maxRef : null,
-    supportsSeed: form.capSupportsSeed,
-    supportsAudio: form.capSupportsAudio,
-    supportsLastFrame: form.capSupportsLastFrame,
-    supportsMotionRef: form.capSupportsMotionRef,
-    preferredLanguage: form.capPreferredLanguage.trim() || null,
-  }
+  return null
 }
 
 export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigPayload {
@@ -192,7 +167,7 @@ export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigP
     enabled: form.enabled,
     defaultConfig: form.defaultConfig,
     remark: form.remark,
-    capabilityOverride: parseVideoCapabilityOverride(form),
+    capabilityOverride: parseModelCapabilityOverride(form),
   }
 }
 
@@ -217,26 +192,15 @@ export function formFromConfig(config: AiProviderConfig): AiProviderFormState {
     defaultConfig: config.defaultConfig,
     remark: config.remark ?? '',
     enableCapabilityOverride: Boolean(cap),
-    capResolutions: cap?.resolutions?.length ? cap.resolutions.join(',') : '720P,1080P',
-    capMinSeconds: cap?.minSeconds != null ? String(cap.minSeconds) : '4',
-    capMaxSeconds: cap?.maxSeconds != null ? String(cap.maxSeconds) : '12',
-    capMaxRefImages: cap?.maxReferenceImages != null ? String(cap.maxReferenceImages) : '4',
-    capSupportsSeed: cap?.supportsSeed ?? true,
-    capSupportsAudio: cap?.supportsAudio ?? true,
-    capSupportsLastFrame: cap?.supportsLastFrame ?? true,
-    capSupportsMotionRef: cap?.supportsMotionRef ?? false,
-    capPreferredLanguage: cap?.preferredLanguage ?? 'zh',
+    imageSizes: config.modelType === 'IMAGE' ? cap?.resolutions?.join(',') ?? '' : '',
+    referenceSizes: cap?.referenceSizes?.join(',') ?? '',
+    imageReferenceLimit: config.modelType === 'IMAGE' ? String(cap?.maxReferenceImages ?? '') : '',
   }
 }
 
 export function proxyLabel(proxyType: AiProxyType | undefined, t: (key: string) => string): string {
   const option = AI_PROXY_OPTIONS.find((item) => item.value === (proxyType ?? 'NONE'))
   return t(option?.labelKey ?? 'aiConfig.proxy.none')
-}
-
-export function webSearchLabel(mode: AiWebSearchMode | null | undefined, t: (key: string) => string): string {
-  const option = MODEL_WEB_SEARCH_MODES.find(([value]) => value === (mode ?? DEFAULT_MODEL_WEB_SEARCH_MODE))
-  return t(option?.[1] ?? 'aiConfig.webSearch.disabled')
 }
 
 export function capabilityLabel(capability: string): string {

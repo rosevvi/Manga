@@ -6,14 +6,11 @@ import {
   ArrowRight,
   Bell,
   ChevronDown,
-  CirclePlay,
-  Clapperboard,
   FolderOpen,
   Grid2X2,
   HelpCircle,
   Home,
   Image as ImageIcon,
-  LayoutPanelTop,
   Menu,
   MoreVertical,
   PanelLeftClose,
@@ -22,9 +19,9 @@ import {
   Plus,
   Search,
   Settings2,
+  SlidersHorizontal,
   Sparkles,
   UserRoundCheck,
-  Video,
   WandSparkles,
   X,
 } from 'lucide-react'
@@ -32,10 +29,10 @@ import LanguageSelector from '@/components/LanguageSelector'
 import UserAccountMenu from '@/features/auth/UserAccountMenu'
 import ProjectModule from '@/features/console/ProjectModule'
 import AiProviderSettings from '@/features/settings/AiProviderSettings'
+import AdminSystemConfig from '@/features/admin/AdminSystemConfig'
 import AdminAgentProfiles from '@/features/admin/AdminAgentProfiles'
 import RuntimeOperations from '@/features/admin/RuntimeOperations'
 import MediaImage from '@/components/MediaImage'
-import StoryboardModule from '@/components/StoryboardModule'
 import ProjectWorkspace from '@/components/ProjectWorkspace'
 import MangaAssistant from '@/components/MangaAssistant'
 import { useConfirmCreativeNavigation } from '@/components/useUnsavedChanges'
@@ -57,14 +54,12 @@ const SIDEBAR_NAV_ITEMS = [
   { id: 'ai-tools', labelKey: 'dashboard.nav.aiTools', icon: WandSparkles, adminOnly: false },
   { id: 'ai-settings', labelKey: 'dashboard.nav.aiSettings', icon: Settings2, adminOnly: false },
   { id: AGENT_PROFILE_NAV, labelKey: 'dashboard.nav.agentProfiles', icon: Sparkles, adminOnly: true },
+  { id: 'system-config', labelKey: 'dashboard.nav.systemConfig', icon: SlidersHorizontal, adminOnly: true },
   { id: OPERATIONS_NAV, labelKey: 'dashboard.nav.runtimeOperations', icon: Grid2X2, adminOnly: true },
 ] as const
 
 const AI_TOOL_ITEMS = [
-  { titleKey: 'dashboard.tool.video.title', descriptionKey: 'dashboard.tool.video.description', icon: Clapperboard },
-  { titleKey: 'dashboard.tool.storyboard.title', descriptionKey: 'dashboard.tool.storyboard.description', icon: LayoutPanelTop },
   { titleKey: 'dashboard.tool.character.title', descriptionKey: 'dashboard.tool.character.description', icon: UserRoundCheck },
-  { titleKey: 'dashboard.tool.extend.title', descriptionKey: 'dashboard.tool.extend.description', icon: CirclePlay },
 ] as const
 
 const CREATIONS = [
@@ -76,8 +71,6 @@ const CREATIONS = [
 
 const CREATION_FILTERS = [
   { id: 'all', labelKey: 'dashboard.filter.all' },
-  { id: 'videos', labelKey: 'dashboard.filter.videos' },
-  { id: 'storyboards', labelKey: 'dashboard.filter.storyboards' },
   { id: 'drafts', labelKey: 'dashboard.filter.drafts' },
 ] as const
 
@@ -87,16 +80,15 @@ const IDLE_TASK_POLL_MS = 30000
 const PROJECT_ROUTE_STAGES: Record<string, string> = {
   script: 'SCRIPT',
   storyboards: 'STORYBOARD',
-  generation: 'GENERATION',
 }
 
 const VALID_CONSOLE_SECTIONS = new Set([
-  'home', 'projects', 'assets', 'ai-tools', 'ai-settings', AGENT_PROFILE_NAV, OPERATIONS_NAV,
+  'home', 'projects', 'assets', 'ai-tools', 'ai-settings', AGENT_PROFILE_NAV, 'system-config', OPERATIONS_NAV,
 ])
 
 function parseConsoleRoute(pathname: string) {
   const projectMatch = pathname.match(
-    /^\/console\/projects\/(\d+)(?:\/(script\/chapters\/(\d+)|storyboards|script|assets|generation|export))?$/,
+    /^\/console\/projects\/(\d+)(?:\/(script\/chapters\/(\d+)|storyboards|script))?$/,
   )
   if (projectMatch) {
     return {
@@ -153,9 +145,8 @@ export default function ConsoleLayout({
   const isGuest = Boolean(authSession?.user?.guest)
   const isAdmin = Boolean(authSession?.user?.roles?.includes(AGENT_ADMIN_ROLE))
   const [assistantProjectsEnabled, setAssistantProjectsEnabled] = useState(false)
-  const needsProjectList = activeNav !== 'project' && activeNav !== 'ai-settings' && activeNav !== OPERATIONS_NAV
+  const needsProjectList = activeNav !== 'project' && activeNav !== 'ai-settings' && activeNav !== OPERATIONS_NAV && activeNav !== 'system-config'
   const loadProjectList = needsProjectList || assistantProjectsEnabled
-  const storyboardOpen = activeNav === 'project' && ['STORYBOARD', 'GENERATION'].includes(projectStage)
   const highlightedNav = activeNav === 'project' ? 'projects' : activeNav
 
   const projectsQuery = useQuery<any[]>({
@@ -204,8 +195,7 @@ export default function ConsoleLayout({
 
   const navigateProject = async (project: { id: number }, stage = 'OVERVIEW', search = '') => {
     if (!(await confirmCreativeNavigation())) return false
-    const keepSelection = !search && storyboardOpen && ['STORYBOARD', 'GENERATION'].includes(stage) && project.id === selectedProjectId
-    navigate(consoleProjectPath(project.id, stage, search || (keepSelection ? location.search : '')))
+    navigate(consoleProjectPath(project.id, stage, search))
     setSidebarOpen(false)
     return true
   }
@@ -433,16 +423,7 @@ export default function ConsoleLayout({
             isStudioFullBleed ? 'flex flex-col p-2.5 sm:p-3 lg:min-h-0 lg:overflow-hidden' : 'p-4 sm:p-6',
           )}
         >
-          {storyboardOpen && selectedProjectId != null ? (
-            <StoryboardModule
-              key={`${authSession?.user?.id}.${selectedProjectId}`}
-              accessToken={accessToken}
-              projectId={selectedProjectId}
-              stage={projectStage}
-              onBackToProjects={() => { void selectNavigation('projects') }}
-              onNavigateStage={navigateProjectStage}
-            />
-          ) : activeNav === 'project' && selectedProjectId != null ? (
+          {activeNav === 'project' && selectedProjectId != null ? (
             <ProjectWorkspace
               key={`${authSession?.user?.id}.${selectedProjectId}`}
               accessToken={accessToken}
@@ -464,6 +445,8 @@ export default function ConsoleLayout({
             />
           ) : activeNav === 'ai-settings' ? (
             <AiProviderSettings accessToken={accessToken} isGuest={isGuest} />
+          ) : activeNav === 'system-config' && isAdmin ? (
+            <AdminSystemConfig accessToken={accessToken} />
           ) : activeNav === OPERATIONS_NAV && isAdmin ? (
             <RuntimeOperations accessToken={accessToken} />
           ) : activeNav === AGENT_PROFILE_NAV && isAdmin ? (
@@ -574,9 +557,6 @@ export default function ConsoleLayout({
                             {new Date(project.updatedAt).toLocaleDateString()}
                           </p>
                         </div>
-                        <span className="shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300">
-                          {t('projects.shotCount', { count: project.shotCount })}
-                        </span>
                       </div>
                     </button>
                   ))}
@@ -644,7 +624,7 @@ export default function ConsoleLayout({
                           <Play size={10} fill="currentColor" /> {creation.duration}
                         </span>
                         <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 text-[11px] text-zinc-300 backdrop-blur-sm">
-                          <Video size={11} /> HD
+                          <ImageIcon size={11} /> HD
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 p-3.5">

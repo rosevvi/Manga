@@ -8,7 +8,6 @@ import com.manga.common.enums.ProjectVisibilityScope;
 import com.manga.common.enums.ProjectWorkflowStage;
 import com.manga.common.exception.BusinessException;
 import com.manga.common.security.SecurityUtils;
-import com.manga.config.ArtStylePresets;
 import com.manga.dto.ArtStylePresetResponse;
 import com.manga.dto.ProjectCreateRequest;
 import com.manga.dto.ProjectMemberResponse;
@@ -18,6 +17,7 @@ import com.manga.entity.MangaProject;
 import com.manga.entity.ProjectMember;
 import com.manga.repository.ProjectMemberRepository;
 import com.manga.repository.ProjectRepository;
+import com.manga.service.art.StyleHistory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -38,11 +38,15 @@ public class ProjectService {
     private final ProjectWorkflowService workflowService;
     private final ProjectRevisionService revisionService;
     private final MediaStorageService mediaStorageService;
+    private final ArtStylePresetService presets;
+    private final StyleHistory styles;
 
     /** 查询当前用户可访问的项目列表。 */
     public List<ProjectResponse> findAll() {
         long userId = SecurityUtils.requireCurrentUserId();
-        return projectRepository.findAllAccessibleBy(userId).stream().map(this::toResponse).toList();
+        var names = presets.names();
+        return projectRepository.findAllAccessibleBy(userId).stream()
+                .map(project -> toResponse(project, names.get(project.getArtStyle()))).toList();
     }
 
     /** 查询当前用户可访问的项目详情。 */
@@ -63,8 +67,9 @@ public class ProjectService {
     }
 
     /** 返回项目可选画风预设。 */
-    public List<ArtStylePresetResponse> findArtStylePresets() {
-        return ArtStylePresets.getAll();
+    public List<ArtStylePresetResponse> findArtStylePresets(Long projectId) {
+        String current = projectId == null ? null : requireAccessibleProject(projectId, SecurityUtils.requireCurrentUserId()).getArtStyle();
+        return presets.choices(current);
     }
 
     /** 创建项目并建立所有者成员关系。 */
@@ -78,12 +83,13 @@ public class ProjectService {
                 .description(normalize(request.description()))
                 .coverUrl(normalize(request.coverUrl()))
                 .genre(normalize(request.genre()))
+                .visualTheme(normalize(request.visualTheme()))
                 .aspectRatio(resolveAspectRatio(request.aspectRatio()))
                 .visibilityScope(request.visibilityScope() == null
                         ? ProjectVisibilityScope.PRIVATE
                         : request.visibilityScope())
                 .status(request.status() == null ? ProjectStatus.DRAFT : request.status())
-                .artStyle(resolveArtStyle(request.artStyle()))
+                .artStyle(resolveArtStyle(request.artStyle(), null))
                 .artStyleDescription(normalize(request.artStyleDescription()))
                 .artStyleImagePrompt(normalize(request.artStyleImagePrompt()))
                 .artStyleImageUrl(normalize(request.artStyleImageUrl()))
@@ -91,6 +97,7 @@ public class ProjectService {
                 .updatedBy(actor)
                 .build();
         projectRepository.create(project);
+        styles.recordSettings(project);
         projectMemberRepository.create(ProjectMember.builder()
                 .projectId(project.getId())
                 .userId(ownerUserId)
@@ -115,33 +122,35 @@ public class ProjectService {
     @Transactional
     public void updateForUser(long projectId, long ownerUserId, String actor, ProjectUpdateRequest request) {
         revisionService.edit(projectId, ownerUserId, null, actor);
-        requireOwnedProject(projectId, ownerUserId);
+        var current = requireOwnedProject(projectId, ownerUserId);
         MangaProject project = MangaProject.builder()
                 .id(projectId)
                 .name(request.name().trim())
                 .description(normalize(request.description()))
                 .coverUrl(normalize(request.coverUrl()))
                 .genre(normalize(request.genre()))
+                .visualTheme(normalize(request.visualTheme()))
                 .aspectRatio(resolveAspectRatio(request.aspectRatio()))
                 .visibilityScope(request.visibilityScope() == null
                         ? ProjectVisibilityScope.PRIVATE
                         : request.visibilityScope())
                 .status(request.status() == null ? ProjectStatus.DRAFT : request.status())
-                .artStyle(resolveArtStyle(request.artStyle()))
+                .artStyle(resolveArtStyle(request.artStyle(), current.getArtStyle()))
                 .artStyleDescription(normalize(request.artStyleDescription()))
                 .artStyleImagePrompt(normalize(request.artStyleImagePrompt()))
                 .artStyleImageUrl(normalize(request.artStyleImageUrl()))
                 .updatedBy(actor)
                 .build();
         projectRepository.update(project, ownerUserId);
+        styles.recordSettings(project);
         log.info("Project updated projectId={} ownerUserId={} status={}",
                 projectId, ownerUserId, project.getStatus());
     }
 
     /** 验证项目设置中的领域选项，供审批草稿使用。 */
-    public void validateSettings(ProjectUpdateRequest request) {
+    public void validateSettings(ProjectUpdateRequest request, String currentStyle) {
         resolveAspectRatio(request.aspectRatio());
-        resolveArtStyle(request.artStyle());
+        resolveArtStyle(request.artStyle(), currentStyle);
     }
 
     /** 删除当前用户拥有的项目。 */
@@ -168,14 +177,17 @@ public class ProjectService {
 
     /** 将项目转换为详情响应。 */
     private ProjectResponse toResponse(MangaProject project) {
-        ArtStylePresetResponse preset = ArtStylePresets.getByKey(project.getArtStyle());
+        var preset = presets.find(project.getArtStyle());
+        return toResponse(project, preset == null ? null : preset.getName());
+    }
+
+    private ProjectResponse toResponse(MangaProject project, String styleName) {
         return new ProjectResponse(
-                project.getId(), project.getName(), project.getDescription(), project.getCoverUrl(), project.getGenre(),
+                project.getId(), project.getName(), project.getDescription(), project.getCoverUrl(), project.getGenre(), project.getVisualTheme(),
                 project.getAspectRatio(), project.getVisibilityScope(), project.getStatus(),
                 project.getWorkflowStage() == null ? ProjectWorkflowStage.SCRIPT : project.getWorkflowStage(),
-                project.getArtStyle(), preset == null ? null : preset.name(), project.getArtStyleDescription(),
+                project.getArtStyle(), styleName, project.getArtStyleDescription(),
                 project.getArtStyleImagePrompt(), project.getArtStyleImageUrl(),
-                project.getShotCount() == null ? 0 : project.getShotCount(),
                 project.getCreatedAt(), project.getUpdatedAt(),
                 mediaStorageService.previewUserImage(project.getCoverUrl(), project.getOwnerUserId()),
                 mediaStorageService.previewUserImage(project.getArtStyleImageUrl(), project.getOwnerUserId()),
@@ -204,19 +216,20 @@ public class ProjectService {
         return aspectRatio;
     }
 
-    /** 解析项目画风并提供默认值。 */
-    private String resolveArtStyle(String value) {
+    /** 已使用停用媒介的项目允许保留原选择。 */
+    private String resolveArtStyle(String value, String current) {
         String artStyle = normalize(value);
         if (artStyle == null || ProjectConstants.CUSTOM_ART_STYLE_KEY.equals(artStyle)) {
             return artStyle;
         }
-        if (ArtStylePresets.getByKey(artStyle) == null) {
+        var preset = presets.find(artStyle);
+        if (preset == null || (!preset.isEnabled() && !artStyle.equals(current))) {
             throw new BusinessException(
                     ProjectResponseCode.PROJECT_ART_STYLE_INVALID,
                     ProjectConstants.PROJECT_ART_STYLE_INVALID,
                     HttpStatus.BAD_REQUEST);
         }
-        return artStyle;
+        return preset.getStyleKey();
     }
 
     /** 去除字符串首尾空白并处理空值。 */

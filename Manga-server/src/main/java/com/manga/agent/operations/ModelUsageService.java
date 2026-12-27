@@ -2,7 +2,7 @@ package com.manga.agent.operations;
 
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.capability.AgentRuntimeContext;
-import com.manga.agent.collaboration.CollaborationGuard;
+import com.manga.agent.execution.CreativeStepGuard;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.SystemActor;
 import com.manga.agent.harness.AgentRuntimeException;
@@ -44,7 +44,7 @@ public class ModelUsageService {
         if (!context.deadline().isAfter(Instant.now()))
             throw new AgentRuntimeException(CreativeErrorCode.DEADLINE_EXCEEDED, RuntimeOperationsConstants.CALL_EXPIRED);
         var run = runs.lockByRunId(context.runId());
-        CollaborationGuard.requireRun(run, steps.findByStepId(context.stepId()).orElse(null), context);
+        CreativeStepGuard.requireRun(run, steps.findByStepId(context.stepId()).orElse(null), context);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         String actor = SystemActor.CREATIVE_RUNTIME.code();
         var gate = repository.lockGate(blueprint.model().configId(), actor);

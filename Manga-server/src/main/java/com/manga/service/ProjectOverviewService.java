@@ -1,17 +1,11 @@
 package com.manga.service;
 
-import com.manga.agent.api.ProjectScriptAnalysis;
-import com.manga.agent.application.ProjectScriptAnalysisQueryService;
-import com.manga.agent.changeset.ChangeSetKind;
 import com.manga.common.constant.ProjectConstants;
 import com.manga.common.security.SecurityUtils;
-import com.manga.config.ArtStylePresets;
-import com.manga.dto.ArtStylePresetResponse;
 import com.manga.dto.ProjectOverviewAssetResponse;
 import com.manga.dto.ProjectOverviewAssetsResponse;
 import com.manga.dto.ProjectOverviewAttentionResponse;
 import com.manga.dto.ProjectOverviewChapterResponse;
-import com.manga.dto.ProjectOverviewOutputResponse;
 import com.manga.dto.ProjectOverviewPipelineResponse;
 import com.manga.dto.ProjectOverviewResponse;
 import com.manga.dto.ProjectOverviewRunCounts;
@@ -20,19 +14,14 @@ import com.manga.dto.ProjectOverviewStyleResponse;
 import com.manga.dto.ProjectResponse;
 import com.manga.dto.ProjectScriptChapterSummaryResponse;
 import com.manga.dto.ProjectScriptResponse;
-import com.manga.dto.StoryboardVideoArtifact;
 import com.manga.dto.TaskResponse;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.CreativeArtifact;
-import com.manga.entity.GenerationJob;
 import com.manga.entity.ProjectAsset;
 import com.manga.entity.ScriptChapterAssetRef;
-import com.manga.entity.StoryboardShot;
 import com.manga.repository.CreativeChangeSetRepository;
 import com.manga.repository.CreativeRunRepository;
-import com.manga.repository.GenerationJobRepository;
 import com.manga.repository.ProjectAssetRepository;
-import com.manga.repository.StoryboardShotRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -56,23 +45,16 @@ public class ProjectOverviewService {
 
     private static final int ATTENTION_RUN_LIMIT = 8;
     private static final int ATTENTION_SCRIPT_TASK_LIMIT = 5;
-    private static final int RECENT_OUTPUT_LIMIT = 8;
     private static final long FAILED_RUN_LOOKBACK_HOURS = 24L;
-    private static final String SHOT_TITLE_FALLBACK = "镜头 #%d";
-    private static final String SHOT_VIDEO = "SHOT_VIDEO";
-    private static final String SHOT_IMAGE = "SHOT_IMAGE";
-    private static final String ASSET_IMAGE = "ASSET_IMAGE";
 
     private final ProjectService projectService;
     private final ProjectScriptService scriptService;
     private final ProjectAssetRepository assetRepository;
-    private final StoryboardShotRepository shotRepository;
-    private final GenerationJobRepository generationJobRepository;
     private final CreativeRunRepository creativeRunRepository;
     private final CreativeChangeSetRepository changeSetRepository;
-    private final ProjectScriptAnalysisQueryService scriptAnalysisQueryService;
     private final ScriptTaskService scriptTaskService;
     private final MediaStorageService mediaStorageService;
+    private final ArtStylePresetService presets;
 
     /** 校验项目访问权限后，按当前用户范围读取任务和产物。 */
     public ProjectOverviewResponse getOverview(long projectId) {
@@ -83,19 +65,15 @@ public class ProjectOverviewService {
         Map<Long, ProjectScriptChapterSummaryResponse> chaptersById = chapters.stream()
                 .collect(Collectors.toMap(ProjectScriptChapterSummaryResponse::id, Function.identity()));
         ProjectOverviewAssetData assets = loadAssets(projectId, chapters, chaptersById);
-        ProjectOverviewShotData shots = loadShots(projectId, userId, chaptersById.keySet());
-        ProjectScriptAnalysis analysis = scriptAnalysisQueryService.find(projectId, userId);
 
         return ProjectOverviewResponse.builder()
                 .project(project)
                 .workflowStage(project.workflowStage())
                 .artStyle(resolveStyle(project))
-                .pipeline(buildPipeline(script, chapters, analysis, assets.summary(), shots))
+                .pipeline(buildPipeline(script, chapters, assets.summary()))
                 .assets(assets.summary())
-                .chapters(buildChapterProgress(chapters, assets, shots))
+                .chapters(buildChapterProgress(chapters, assets))
                 .attention(buildAttention(projectId, userId))
-                .scriptAnalysis(analysis)
-                .recentOutputs(buildRecentOutputs(projectId, userId, chaptersById, assets, shots.byId()))
                 .build();
     }
 
@@ -116,9 +94,6 @@ public class ProjectOverviewService {
                 .collect(Collectors.toMap(CreativeArtifact::getId, Function.identity()));
         Map<Long, List<AssetVisual>> visualsByAsset = allVisuals.stream()
                 .collect(Collectors.groupingBy(AssetVisual::getProjectAssetId));
-        Map<Long, AssetVisual> visualById = allVisuals.stream()
-                .collect(Collectors.toMap(AssetVisual::getId, Function.identity()));
-
         List<ScriptChapterAssetRef> chapterLinks = assetRepository.findChapterLinks(
                 chapters.stream().map(ProjectScriptChapterSummaryResponse::id).toList());
         Map<Long, Set<Long>> chaptersByAsset = new HashMap<>();
@@ -174,7 +149,7 @@ public class ProjectOverviewService {
                 .build();
         Map<Long, ProjectOverviewAssetResponse> itemsById = assetItems.stream()
                 .collect(Collectors.toMap(ProjectOverviewAssetResponse::id, Function.identity()));
-        return new ProjectOverviewAssetData(summary, itemsById, visualById, assetsByChapter);
+        return new ProjectOverviewAssetData(summary, itemsById, assetsByChapter);
     }
 
     /** 优先使用资产的主视觉，按仓库顺序回退到其他已生成的视觉。 */
@@ -226,38 +201,12 @@ public class ProjectOverviewService {
                 .build();
     }
 
-    /** 同一批分镜同时汇总项目及章节进度。 */
-    private ProjectOverviewShotData loadShots(long projectId, long userId, Set<Long> chapterIds) {
-        List<StoryboardShot> shots = shotRepository.findAllByProjectId(projectId, null);
-        Set<Long> videoShotIds = generationJobRepository.latestStoryboardVideos(userId, projectId, null).stream()
-                .map(StoryboardVideoArtifact::shotId)
-                .collect(Collectors.toSet());
-        Map<Long, StoryboardShot> shotById = new HashMap<>();
-        Map<Long, ProjectOverviewShotProgress> byChapter = new HashMap<>();
-        ProjectOverviewShotProgress total = new ProjectOverviewShotProgress();
-        int unassignedCount = 0;
-
-        for (StoryboardShot shot : shots) {
-            shotById.put(shot.getId(), shot);
-            boolean hasVideo = videoShotIds.contains(shot.getId());
-            total.add(shot, hasVideo);
-            Long chapterId = shot.getChapterId();
-            if (chapterId != null && chapterIds.contains(chapterId)) {
-                byChapter.computeIfAbsent(chapterId, ignored -> new ProjectOverviewShotProgress()).add(shot, hasVideo);
-            } else {
-                unassignedCount++;
-            }
-        }
-        return new ProjectOverviewShotData(shotById, byChapter, total, unassignedCount);
-    }
-
     /** 组装项目级制片指标。 */
     private ProjectOverviewPipelineResponse buildPipeline(ProjectScriptResponse script,
-            List<ProjectScriptChapterSummaryResponse> chapters, ProjectScriptAnalysis analysis,
-            ProjectOverviewAssetsResponse assets, ProjectOverviewShotData shots) {
+            List<ProjectScriptChapterSummaryResponse> chapters,
+            ProjectOverviewAssetsResponse assets) {
         long totalWordCount = chapters.stream().mapToLong(chapter -> Math.max(0, chapter.rawContentLength())).sum();
         int sceneCount = chapters.stream().mapToInt(chapter -> Math.max(0, chapter.sceneCount())).sum();
-        ProjectOverviewShotProgress total = shots.total();
         return ProjectOverviewPipelineResponse.builder()
                 .hasScript(script != null)
                 .scriptId(script == null ? null : script.id())
@@ -267,31 +216,21 @@ public class ProjectOverviewService {
                 .chapterCount(chapters.size())
                 .totalWordCount(totalWordCount)
                 .sceneCount(sceneCount)
-                .scriptAnalyzed(analysis != null && analysis.report() != null)
                 .totalAssetCount(assets.totalCount())
                 .characterCount(assets.characterCount())
                 .sceneAssetCount(assets.sceneCount())
                 .propCount(assets.propCount())
                 .assetReadyCount(assets.readyCount())
-                .shotCount(total.getCount())
-                .unassignedShotCount(shots.unassignedCount())
-                .totalDurationSeconds(total.getDurationSeconds())
-                .shotWithImageCount(total.getImageCount())
-                .shotReadyCount(total.getReadyCount())
-                .shotCompletedCount(total.getCompletedCount())
-                .shotWithVideoCount(total.getVideoCount())
                 .build();
     }
 
     /** 按剧本顺序返回每个章节的独立进度。 */
     private List<ProjectOverviewChapterResponse> buildChapterProgress(List<ProjectScriptChapterSummaryResponse> chapters,
-            ProjectOverviewAssetData assets, ProjectOverviewShotData shots) {
-        ProjectOverviewShotProgress empty = new ProjectOverviewShotProgress();
+            ProjectOverviewAssetData assets) {
         return chapters.stream().map(chapter -> {
             Set<Long> assetIds = assets.assetsByChapter().getOrDefault(chapter.id(), Set.of());
             int readyCount = (int) assetIds.stream().map(assets.itemsById()::get)
                     .filter(asset -> asset.previewUrl() != null).count();
-            ProjectOverviewShotProgress progress = shots.byChapter().getOrDefault(chapter.id(), empty);
             return ProjectOverviewChapterResponse.builder()
                     .id(chapter.id())
                     .chapterNumber(chapter.chapterNumber())
@@ -302,33 +241,29 @@ public class ProjectOverviewService {
                     .sceneCount(chapter.sceneCount())
                     .assetCount(assetIds.size())
                     .assetReadyCount(readyCount)
-                    .shotCount(progress.getCount())
-                    .shotWithImageCount(progress.getImageCount())
-                    .shotWithVideoCount(progress.getVideoCount())
-                    .durationSeconds(progress.getDurationSeconds())
                     .updatedAt(chapter.updatedAt())
                     .build();
         }).toList();
     }
 
-    /** 解析内置画风和项目自定义画风。 */
+    /** 解析系统媒介和项目自定义画风。 */
     private ProjectOverviewStyleResponse resolveStyle(ProjectResponse project) {
         if (!StringUtils.hasText(project.artStyle())) {
             return null;
         }
         boolean custom = ProjectConstants.CUSTOM_ART_STYLE_KEY.equals(project.artStyle());
-        ArtStylePresetResponse preset = custom ? null : ArtStylePresets.getByKey(project.artStyle());
+        var preset = presets.find(project.artStyle());
         if (preset != null) {
             return ProjectOverviewStyleResponse.builder()
-                    .key(preset.key())
-                    .name(preset.name())
+                    .key(preset.getStyleKey())
+                    .name(preset.getName())
                     .description(blankToNull(project.artStyleDescription()) != null
                             ? blankToNull(project.artStyleDescription())
-                            : preset.description())
+                            : preset.getDescription())
                     .imagePrompt(blankToNull(project.artStyleImagePrompt()) != null
                             ? blankToNull(project.artStyleImagePrompt())
-                            : preset.imagePrompt())
-                    .referenceImageUrl(preset.referenceImagePath())
+                            : preset.getImagePromptZh())
+                    .referenceImageUrl(presets.preview(preset))
                     .build();
         }
         return ProjectOverviewStyleResponse.builder()
@@ -371,81 +306,6 @@ public class ProjectOverviewService {
                 .runs(runItems)
                 .scriptTasks(scriptTasks)
                 .build();
-    }
-
-    /** 用已加载的分镜和资产补全画廊条目的名称及跳转坐标。 */
-    private List<ProjectOverviewOutputResponse> buildRecentOutputs(
-            long projectId,
-            long userId,
-            Map<Long, ProjectScriptChapterSummaryResponse> chapterById,
-            ProjectOverviewAssetData assets,
-            Map<Long, StoryboardShot> shotById
-    ) {
-        List<GenerationJob> recentJobs = generationJobRepository.findRecentOutputs(userId, projectId, RECENT_OUTPUT_LIMIT);
-        List<ProjectOverviewOutputResponse> outputs = new ArrayList<>(recentJobs.size());
-        for (GenerationJob job : recentJobs) {
-            CreativeArtifact artifact = job.getListingArtifact();
-            if (artifact == null || !StringUtils.hasText(artifact.getUrl())) {
-                continue;
-            }
-            boolean video = job.getMediaKind() == ChangeSetKind.VIDEO_GENERATION;
-            var output = ProjectOverviewOutputResponse.builder()
-                    .jobId(job.getJobId())
-                    .runId(job.getRunId())
-                    .previewUrl(mediaStorageService.previewGeneratedMedia(artifact.getUrl()))
-                    .video(video)
-                    .adopted(artifact.getAdoptedAt() != null)
-                    .createdAt(job.getFinishedAt() != null ? job.getFinishedAt() : job.getCreatedAt());
-
-            if (job.getShotId() != null) {
-                StoryboardShot shot = shotById.get(job.getShotId());
-                output.outputKind(video ? SHOT_VIDEO : SHOT_IMAGE)
-                        .shotId(job.getShotId());
-                if (shot == null) {
-                    output.title(SHOT_TITLE_FALLBACK.formatted(job.getShotId()));
-                } else {
-                    output.title(formatShotTitle(shot))
-                            .subtitle(resolveShotSubtitle(shot, chapterById))
-                            .chapterId(shot.getChapterId());
-                }
-            } else {
-                Long visualId = job.getTargetVisualId();
-                AssetVisual visual = visualId == null ? null : assets.visualsById().get(visualId);
-                ProjectOverviewAssetResponse asset = visual == null ? null : assets.itemsById().get(visual.getProjectAssetId());
-                output.outputKind(ASSET_IMAGE)
-                        .title(asset == null ? "资产图片" : asset.displayName())
-                        .subtitle(visual == null ? null : blankToNull(visual.getDisplayName()));
-                if (asset != null) {
-                    output.chapterId(asset.firstChapterId())
-                            .assetId(asset.id())
-                            .assetKind(asset.assetKind());
-                }
-            }
-            outputs.add(output.build());
-        }
-        return List.copyOf(outputs);
-    }
-
-    private String formatShotTitle(StoryboardShot shot) {
-        String number = blankToNull(shot.getShotNumber());
-        String title = blankToNull(shot.getTitle());
-        if (number != null && title != null) {
-            return number + " · " + title;
-        }
-        if (title != null) {
-            return title;
-        }
-        return number != null ? number : SHOT_TITLE_FALLBACK.formatted(shot.getId());
-    }
-
-    private String resolveShotSubtitle(
-            StoryboardShot shot, Map<Long, ProjectScriptChapterSummaryResponse> chapterById) {
-        String scene = blankToNull(shot.getSceneName());
-        if (scene != null) {
-            return scene;
-        }
-        ProjectScriptChapterSummaryResponse chapter = shot.getChapterId() == null ? null : chapterById.get(shot.getChapterId());
-        return chapter == null ? null : chapter.title();
     }
 
     private static String blankToNull(String value) {

@@ -20,12 +20,8 @@ public class DatabaseAgentProfileSource implements AgentProfileSource {
     /** 内置操作也使用数据库发布版本，资源定义只用于初次初始化。 */
     @Override
     @Transactional
-    public AgentProfile require(AgentProfileKey key) { return require(key.code()); }
-
-    /** 与发布、禁用共用身份行锁，保证新调用使用一个确定且启用的版本。 */
-    @Override
-    @Transactional
-    public AgentProfile require(String profileId) {
+    public AgentProfile require(AgentProfileKey key) {
+        String profileId = key.code();
         var profile = profiles.lock(profileId);
         if (Objects.isNull(profile) || !profile.getEnabled() || Objects.isNull(profile.getActiveVersion())) unavailable();
         var version = profiles.lockVersion(profileId, profile.getActiveVersion());

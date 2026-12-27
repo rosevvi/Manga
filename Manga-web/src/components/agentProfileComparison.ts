@@ -24,7 +24,6 @@ export function compareAgentDefinitions(
     ['permissionPolicy', '权限上限'],
     ['maxTurns', '推理轮数'],
     ['model', '模型策略'],
-    ['budget', '预算上限'],
   ]
   const render = (key: ComparableAgentField, value: unknown): string => {
     if (typeof value === 'string') return value

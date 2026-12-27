@@ -1,8 +1,11 @@
+import ScreenplayPanel from './ScreenplayPanel'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { studioApi } from '@/api/studioApi'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Compass, FileText, LoaderCircle, Plus, Sparkles } from 'lucide-react'
-import { createManualRun } from '@/api/creativeRunApi'
-import { generatePromptDraft, PROMPT_DRAFT_FIELD, PROMPT_LANGUAGE, type PromptLanguage } from '@/api/promptDraftApi'
+import { BookOpen, Compass, LoaderCircle, Plus, Sparkles } from 'lucide-react'
+import { generateAssetImage } from '@/api/creativeRunApi'
+import { generatePromptDraft, PROMPT_DRAFT_FIELD } from '@/api/promptDraftApi'
 import { getWorldVisualBible } from '@/api/worldVisualBibleApi'
 import { getErrorMessage, isAbortError } from '@/lib/errors'
 import { toast } from '@/stores/toastStore'
@@ -22,7 +25,6 @@ import {
   updateProjectAsset,
 } from '@/api/projectAssetApi'
 import { listImageGenerationOptions } from '@/api/generationApi'
-import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import ChapterAssetCatalog, {
   CHAPTER_ASSET_CATEGORIES,
   useChapterAssetCatalog,
@@ -31,7 +33,7 @@ import ChapterAssetCatalog, {
 import ChapterAssetImage from './ChapterAssetImage'
 import ChapterAssetExtractionStatus from './ChapterAssetExtractionStatus'
 import ChapterAssetEditor from './ChapterAssetEditor'
-import { openCreativeTask } from './creativeTaskEvents'
+import { buildPromptDraftPayload } from './promptDraftInstruction'
 import type { PendingPromptDraftEntry } from './pendingPromptDraftStore'
 import ScriptAssetDrawer from './ScriptAssetDrawer'
 import WorldVisualBibleDrawer from './WorldVisualBibleDrawer'
@@ -45,13 +47,22 @@ import {
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
+const chapterTabs = [
+  ['overview', '概览'],
+  ['source', '原文'],
+  ['rendered', '模型渲染'],
+] as const
+export type ScriptView = typeof chapterTabs[number][0]
+
 interface ScriptChapterWorkspaceProps {
   chapter: ScriptWorkspaceChapter
   project?: ProjectSummary | null
   projectId: number | string
   accessToken: string
   sourcePanel?: ReactNode
-  onOpenSource: () => void
+  view: ScriptView
+  onViewChange: (view: ScriptView) => void
+  editingSource: boolean
   onShowAssets: () => void
   mobileView?: string
 }
@@ -63,7 +74,9 @@ export default function ScriptChapterWorkspace({
   projectId,
   accessToken,
   sourcePanel,
-  onOpenSource,
+  view,
+  onViewChange,
+  editingSource,
   onShowAssets,
   mobileView = 'content',
 }: ScriptChapterWorkspaceProps) {
@@ -90,6 +103,7 @@ export default function ScriptChapterWorkspace({
 
   const catalog = useChapterAssetCatalog(accessToken, projectId, chapter.id)
   const { category, assets, items, asset, select, refresh, setError } = catalog
+  const editingAsset = editor?.asset && (assets[editor.category.value].find(item => item.id === editor.asset?.id) ?? editor.asset)
 
   const loadWorldBible = useCallback(async () => {
     try {
@@ -135,7 +149,26 @@ export default function ScriptChapterWorkspace({
   const detailImage = detailGroup?.images.find((item) => item.id === detail?.imageId)
 
   const coverUrl = project?.coverPreviewUrl || project?.coverUrl
-  const synopsis = chapter.synopsis?.trim()
+  const client = useQueryClient()
+  const api = studioApi(accessToken, projectId)
+  const screenplayKey = ['screenplay', projectId, chapter.id]
+  const screenplay = useQuery({
+    queryKey: screenplayKey,
+    queryFn: () => api.screenplay(chapter.id),
+    refetchOnMount: 'always',
+  })
+  const render = useMutation({
+    mutationFn: () => api.render(chapter.id),
+    onSuccess: data => {
+      client.setQueryData(screenplayKey, data)
+      if (!editingSource) onViewChange('rendered')
+    },
+    onError: error => toast.error(getErrorMessage(error)),
+  })
+  const parts = screenplay.data?.filter(part => part.rendered) ?? []
+  const synopsis = parts.length
+    ? parts[0].synopsis?.trim() || parts.map(part => part.action).join('\n')
+    : chapter.synopsis?.trim()
   const updated = chapter.updatedAt ? Date.parse(chapter.updatedAt) : Number.NaN
   const detailOpen = Boolean(detail)
 
@@ -146,8 +179,8 @@ export default function ScriptChapterWorkspace({
     enhanceControllersRef.current.clear()
   }, [])
 
-  const quickEnhanceAsset = async (targetAsset: ChapterAssetView) => {
-    if (enhancingAssetIds.has(targetAsset.id)) return
+  const enhanceAsset = async (targetAsset: ChapterAssetView, guidance = '') => {
+    if (enhanceControllersRef.current.has(targetAsset.id)) return false
     const controller = new AbortController()
     enhanceControllersRef.current.set(targetAsset.id, controller)
     setEnhancingAssetIds((prev) => new Set(prev).add(targetAsset.id))
@@ -155,15 +188,15 @@ export default function ScriptChapterWorkspace({
       const result = await generatePromptDraft(
         accessToken,
         projectId,
-        {
+        buildPromptDraftPayload({
           field: PROMPT_DRAFT_FIELD.ASSET_PROFILE,
           chapterId: chapter.id,
           assetId: targetAsset.id,
           autoApply: true,
-        },
+        }, guidance),
         controller.signal,
       )
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted) return false
       if (result.status !== 'COMPLETED' || !result.value) {
         throw new Error(result.errorMessage || '美术概念设计师未能生成有效设定，请重试。')
       }
@@ -173,12 +206,13 @@ export default function ScriptChapterWorkspace({
           result.persistError || `「${targetAsset.name}」设定已生成但未能自动覆盖保存，请刷新后核对。`,
           '美术概念设计师',
         )
-        return
+        return false
       }
       toast.success(`「${targetAsset.name}」美术设定已优化并自动保存`, '美术概念设计师')
+      return true
     } catch (failure: unknown) {
-      if (isAbortError(failure, controller.signal)) return
-      toast.error(getErrorMessage(failure), 'AI 优化设定失败')
+      if (!isAbortError(failure, controller.signal)) toast.error(getErrorMessage(failure), 'AI 优化设定失败')
+      return false
     } finally {
       if (enhanceControllersRef.current.get(targetAsset.id) === controller) {
         enhanceControllersRef.current.delete(targetAsset.id)
@@ -266,16 +300,6 @@ export default function ScriptChapterWorkspace({
       .map((item) => ({ value: item.id, label: item.displayName }))
   }
 
-  const startGeneration = (visualId: number, promptLanguage: PromptLanguage = PROMPT_LANGUAGE.EN) =>
-    createManualRun(accessToken, {
-      requestId: globalThis.crypto.randomUUID(),
-      projectId,
-      operationType: CREATIVE_OPERATION.GENERATE_ASSET_IMAGE,
-      target: { resourceType: CREATIVE_RESOURCE.ASSET_VISUAL, resourceId: visualId },
-      permissionPolicy: CREATIVE_PERMISSION.PROPOSE_CHANGES,
-      instruction: promptLanguage === PROMPT_LANGUAGE.ZH ? '生成资产图片（中文提示词）' : '生成资产图片',
-    })
-
   const updatePrimary = async (assetId: number, visualId: number) => {
     await setAssetPrimaryVisual(accessToken, projectId, assetId, visualId)
     await refresh()
@@ -290,91 +314,109 @@ export default function ScriptChapterWorkspace({
   return (
     <>
       <div className={`${hideContentOnMobile} min-w-0 flex-col lg:h-full lg:min-h-0 lg:overflow-hidden`}>
-        {sourcePanel || (
-          <section
-            aria-label="章节概览"
-            className="flex min-w-0 flex-1 flex-col gap-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain"
-          >
-            <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] pb-3">
-              <div className="min-w-0 space-y-0.5">
-                <h2 className="truncate text-lg font-semibold text-zinc-50">{chapter.title}</h2>
-                {Number.isFinite(updated) && chapter.updatedAt && (
-                  <time dateTime={chapter.updatedAt} className="block text-[11px] text-zinc-500">
-                    更新于 {new Date(updated).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
-                  </time>
+        <section
+          aria-label="章节剧本"
+          className="flex min-w-0 flex-1 flex-col gap-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-4 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain"
+        >
+          <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] pb-3">
+            <div className="min-w-0 space-y-0.5">
+              <h2 className="truncate text-lg font-semibold text-zinc-50">{chapter.title}</h2>
+              {Number.isFinite(updated) && chapter.updatedAt && (
+                <time dateTime={chapter.updatedAt} className="block text-[11px] text-zinc-500">
+                  更新于 {new Date(updated).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
+                </time>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setWorldBibleOpen(true)}
+                className={cn(
+                  'border-white/[0.1] text-zinc-200 hover:border-amber-400/35 hover:text-amber-100',
+                  bibleFilledCount > 0 && 'border-amber-400/25 bg-amber-500/[0.06]',
                 )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setWorldBibleOpen(true)}
-                  className={cn(
-                    'border-white/[0.1] text-zinc-200 hover:border-amber-400/35 hover:text-amber-100',
-                    bibleFilledCount > 0 && 'border-amber-400/25 bg-amber-500/[0.06]',
-                  )}
-                >
-                  <Compass size={14} aria-hidden="true" className={bibleFilledCount > 0 ? 'text-amber-300' : 'text-zinc-400'} />
-                  <span>世界美术圣经</span>
-                  {bibleFilledCount > 0 && (
-                    <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-medium text-amber-200">
-                      {bibleFilledCount}/5
-                    </span>
-                  )}
-                </Button>
-                <Button variant="secondary" size="sm" onClick={onOpenSource}>
-                  <FileText size={14} aria-hidden="true" />
-                  <span>查看原文</span>
-                </Button>
-              </div>
-            </header>
+              >
+                <Compass size={14} aria-hidden="true" className={bibleFilledCount > 0 ? 'text-amber-300' : 'text-zinc-400'} />
+                <span>世界美术圣经</span>
+                {bibleFilledCount > 0 && (
+                  <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-medium text-amber-200">
+                    {bibleFilledCount}/5
+                  </span>
+                )}
+              </Button>
+              <ChapterAssetExtractionStatus accessToken={accessToken} projectId={projectId}
+                chapterId={chapter.id} onComplete={refresh} />
+            </div>
+          </header>
 
-            <ChapterAssetExtractionStatus
-              accessToken={accessToken}
-              projectId={projectId}
-              chapterId={chapter.id}
-              onComplete={refresh}
-            />
-
-            <section className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#151519] p-3.5">
-              <h3 className="flex items-center gap-1.5 border-b border-white/[0.07] pb-2 text-[13px] font-semibold text-zinc-100">
-                <BookOpen size={14} aria-hidden="true" className="text-zinc-400" />
-                <span>章节概要</span>
-              </h3>
-              <div className="grid grid-cols-[clamp(90px,22%,150px)_minmax(0,1fr)] items-start gap-3">
-                <div className="relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#0b0b0d]">
-                  <ChapterAssetImage preview={coverUrl ? { src: coverUrl } : null} alt="项目封面" />
-                </div>
-                <dl className="min-w-0 space-y-1.5 text-xs leading-relaxed">
-                  <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5">
-                    <dt className="text-zinc-500">章节名称</dt>
-                    <dd className="min-w-0 break-words font-medium text-zinc-100">{chapter.title}</dd>
-                  </div>
-                  <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5">
-                    <dt className="text-zinc-500">章节摘要</dt>
-                    <dd className="min-w-0 whitespace-pre-wrap break-words text-zinc-300">
-                      {synopsis || '暂无章节摘要'}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            </section>
-
-            {/* 还原原版 2 列卡片网格：主要角色 / 场景并排，道具在下 */}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {CHAPTER_ASSET_CATEGORIES.map((item) => (
-                <OverviewAssetList
-                  key={item.value}
-                  category={item}
-                  items={assets[item.value]}
-                  sceneNameById={sceneNameById}
-                  onSelect={chooseAsset}
-                  onAdd={() => setEditor({ category: item })}
-                />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="tablist" aria-label="剧本视图" className="flex rounded-lg bg-black/30 p-1">
+              {chapterTabs.map(([key, label]) => (
+                <button type="button" key={key} role="tab" aria-selected={view === key}
+                  onClick={() => onViewChange(key)}
+                  className={cn('cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                    view === key ? 'bg-white/10 text-zinc-50' : 'text-zinc-400 hover:text-zinc-200')}>
+                  {label}
+                </button>
               ))}
             </div>
-          </section>
-        )}
+            <Button size="sm" variant="secondary" disabled={editingSource || render.isPending}
+              title={editingSource ? '请先保存原文' : undefined}
+              onClick={() => render.mutate()}>
+              {render.isPending ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
+              {render.isPending ? '渲染中' : 'AI 渲染剧本'}
+            </Button>
+          </div>
+          {view === 'source' ? sourcePanel : view === 'rendered' ? (
+            parts.length ? <ScreenplayPanel parts={parts} /> : (
+              <div role="status" className="rounded-xl border border-dashed border-white/10 px-4 py-12 text-center text-xs text-zinc-400">
+                {screenplay.isError ? <button onClick={() => void screenplay.refetch()}>读取失败，点击重试</button>
+                  : screenplay.isFetching || render.isPending ? '正在准备渲染剧本…' : '暂无渲染结果，可点击「AI 渲染剧本」。'}
+              </div>
+            )
+          ) : (
+            <>
+              <section className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#151519] p-3.5">
+                <h3 className="flex items-center gap-1.5 border-b border-white/[0.07] pb-2 text-[13px] font-semibold text-zinc-100">
+                  <BookOpen size={14} aria-hidden="true" className="text-zinc-400" />
+                  <span>章节概要</span>
+                  {parts.length > 0 && <span className="ml-auto text-[11px] font-normal text-zinc-400">来自模型渲染</span>}
+                </h3>
+                <div className="grid grid-cols-[clamp(90px,22%,150px)_minmax(0,1fr)] items-start gap-3">
+                  <div className="relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#0b0b0d]">
+                    <ChapterAssetImage preview={coverUrl ? { src: coverUrl } : null} alt="项目封面" />
+                  </div>
+                  <dl className="min-w-0 space-y-1.5 text-xs leading-relaxed">
+                    <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5">
+                      <dt className="text-zinc-500">章节名称</dt>
+                      <dd className="min-w-0 break-words font-medium text-zinc-100">{chapter.title}</dd>
+                    </div>
+                    <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5">
+                      <dt className="text-zinc-500">章节摘要</dt>
+                      <dd className="min-w-0 whitespace-pre-wrap break-words text-zinc-300">
+                        {synopsis || '暂无章节摘要'}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              </section>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {CHAPTER_ASSET_CATEGORIES.map((item) => (
+                  <OverviewAssetList
+                    key={item.value}
+                    category={item}
+                    items={assets[item.value]}
+                    sceneNameById={sceneNameById}
+                    onSelect={chooseAsset}
+                    onAdd={() => setEditor({ category: item })}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </section>
       </div>
 
       <aside
@@ -395,7 +437,7 @@ export default function ScriptChapterWorkspace({
               <span>添加{category.label}</span>
             </Button>
             {asset && (
-              <Button variant="outline" size="sm" onClick={() => setEditor({ category, asset })}>
+              <Button variant="outline" size="sm" disabled={enhancingAssetIds.has(asset.id)} onClick={() => setEditor({ category, asset })}>
                 编辑资料
               </Button>
             )}
@@ -406,7 +448,7 @@ export default function ScriptChapterWorkspace({
                 disabled={enhancingAssetIds.has(asset.id)}
                 title="一键调用美术概念设计师深化该资产视觉设定并自动保存；如需输入引导词可点「编辑资料」"
                 className="border-indigo-400/25 bg-indigo-500/12 text-indigo-200 hover:bg-indigo-500/22 hover:text-white disabled:opacity-70"
-                onClick={() => { void quickEnhanceAsset(asset) }}
+                onClick={() => { void enhanceAsset(asset) }}
               >
                 {enhancingAssetIds.has(asset.id) ? (
                   <LoaderCircle size={13} className="animate-spin text-indigo-300" aria-hidden="true" />
@@ -452,14 +494,14 @@ export default function ScriptChapterWorkspace({
           onBaseline={updatePrimary}
           onStyleAnchorChanged={setWorldBible}
           onDelete={removeVisual}
-          onGenerate={startGeneration}
+          onGenerate={id => generateAssetImage(accessToken, projectId, id)}
           onClose={(savedAssetId, run) => {
             setDetail(null)
             if (savedAssetId) {
               chooseAsset(category.value, savedAssetId)
               void refresh()
             }
-            if (run) openCreativeTask(run.runId, projectId)
+            if (run) toast.success('图片生成任务已提交，完成后可在图片版本中采纳')
           }}
         />
       )}
@@ -467,10 +509,9 @@ export default function ScriptChapterWorkspace({
       {editor && (
         <ChapterAssetEditor
           category={editor.category}
-          asset={editor.asset}
-          accessToken={accessToken}
-          projectId={projectId}
-          chapterId={chapter.id}
+          asset={editingAsset}
+          onEnhance={enhanceAsset}
+          enhancing={!!editingAsset && enhancingAssetIds.has(editingAsset.id)}
           parentSceneOptions={parentSceneOptions}
           loadAvailable={availableAssets}
           onSave={saveAsset}

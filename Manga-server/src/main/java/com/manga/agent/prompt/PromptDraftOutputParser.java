@@ -53,24 +53,23 @@ public final class PromptDraftOutputParser {
             ChangeSetCodec codec,
             String stepId) {
         PromptDraftSnapshot snapshot = codec.read(storedJson, PromptDraftSnapshot.class);
-        Field field = resolveField(snapshot);
-        PromptDraftMode mode = PromptDraftMode.resolve(snapshot.mode());
+        Field field = snapshot.context().field();
         int responseChars = modelOutput == null ? 0 : modelOutput.length();
         if (!StringUtils.hasText(modelOutput)) {
-            throw invalidOutput(stepId, field, mode, "EMPTY_RESPONSE", responseChars, null, null);
+            throw invalidOutput(stepId, field, "EMPTY_RESPONSE", responseChars, null);
         }
         String candidate = PromptDraftJsonExtractor.stripCodeFence(modelOutput.strip());
-        JsonNode json = parseStructuredJsonObject(candidate, codec, stepId, field, mode, responseChars);
+        JsonNode json = parseStructuredJsonObject(candidate, codec, stepId, field, responseChars);
         if (json == null || !json.isObject()) {
-            throw invalidOutput(stepId, field, mode, "EXPECTED_JSON_OBJECT", responseChars, null, null);
+            throw invalidOutput(stepId, field, "EXPECTED_JSON_OBJECT", responseChars, null);
         }
-        if (mode == PromptDraftMode.GENERATE && field == Field.ASSET_PROFILE) {
+        if (field == Field.ASSET_PROFILE) {
             return parseAssetProfileOutput(Objects.requireNonNull(snapshot.context()), json, codec, stepId, responseChars);
         }
-        if (mode == PromptDraftMode.GENERATE && field == Field.WORLD_VISUAL_BIBLE) {
+        if (field == Field.WORLD_VISUAL_BIBLE) {
             return parseWorldVisualBibleOutput(json, codec, stepId, responseChars);
         }
-        return parseTextFieldOutput(json, field, mode, stepId, responseChars);
+        return parseTextFieldOutput(json, field, snapshot.context(), stepId, responseChars);
     }
 
     /**
@@ -101,42 +100,35 @@ public final class PromptDraftOutputParser {
         return lastSentence >= minBoundary ? cut.substring(0, lastSentence + 1).strip() : cut.strip();
     }
 
-    /** 校验标准单语或双语文本字段（{"value":"..."} / {"value":"...","zh":"..."}）输出。 */
+    /** 校验图片提示词。 */
     private static PromptDraftOutput parseTextFieldOutput(
             JsonNode json,
             Field field,
-            PromptDraftMode mode,
+            PromptDraftContext context,
             String stepId,
             int responseChars) {
-        boolean allowsEmpty = mode == PromptDraftMode.GENERATE && field.isAllowsEmpty();
-        boolean expectsBilingual = mode == PromptDraftMode.GENERATE && field.getDefaultLanguage().isEnglish();
         JsonNode valueNode = json.path(PromptDraftConstants.JSON_VALUE_FIELD);
         if (!valueNode.isTextual()) {
-            throw invalidOutput(stepId, field, mode, "INVALID_VALUE_FIELD", responseChars, null, null);
+            throw invalidOutput(stepId, field, "INVALID_VALUE_FIELD", responseChars, null);
         }
         String primary = valueNode.textValue().strip();
+        if ((field == Field.IMAGE_PROMPT)) {
+            var project = context.project();
+            if (project != null) {
+                primary = VisualPromptCompiler.compile(primary, project.imageStyle());
+            }
+        }
         int valueChars = primary.length();
         if (valueChars > field.getMaxLength()) {
-            throw invalidLength(stepId, field, mode, "INVALID_VALUE_LENGTH", responseChars, valueChars, null, valueChars);
+            throw invalidLength(stepId, field, "INVALID_VALUE_LENGTH", responseChars, valueChars, valueChars);
         }
-        if (!allowsEmpty && primary.isEmpty()) {
-            throw invalidOutput(stepId, field, mode, "INVALID_VALUE_LENGTH", responseChars, valueChars, null);
+        if (primary.isEmpty()) {
+            throw invalidOutput(stepId, field, "INVALID_VALUE_LENGTH", responseChars, valueChars);
         }
-        if (json.size() == 1) {
-            return new PromptDraftOutput(primary, null);
+        if (json.size() != 1) {
+            throw invalidOutput(stepId, field, "UNEXPECTED_JSON_FIELDS", responseChars, valueChars);
         }
-        JsonNode zhNode = json.path(PromptDraftConstants.JSON_ZH_FIELD);
-        if (!expectsBilingual || json.size() != 2 || zhNode.isMissingNode()) {
-            throw invalidOutput(stepId, field, mode, "UNEXPECTED_JSON_FIELDS", responseChars, valueChars, null);
-        }
-        if (!zhNode.isTextual()) {
-            throw invalidOutput(stepId, field, mode, "INVALID_ZH_FIELD", responseChars, valueChars, null);
-        }
-        String zh = zhNode.textValue().strip();
-        if (zh.length() > field.getMaxLength()) {
-            throw invalidLength(stepId, field, mode, "INVALID_ZH_LENGTH", responseChars, valueChars, zh.length(), zh.length());
-        }
-        return new PromptDraftOutput(primary, zh.isEmpty() ? null : zh);
+        return new PromptDraftOutput(primary);
     }
 
     /** 校验并规范化《世界美术圣经》及场景空间拓扑结构化 JSON，平滑裁剪轻微超长段落并过滤非法拓扑条目。 */
@@ -155,8 +147,8 @@ public final class PromptDraftOutputParser {
                 && !StringUtils.hasText(colorScript)
                 && !StringUtils.hasText(architectureMaterials)
                 && !StringUtils.hasText(natureLandscape)) {
-            throw invalidOutput(stepId, Field.WORLD_VISUAL_BIBLE, PromptDraftMode.GENERATE,
-                    "EMPTY_WORLD_VISUAL_BIBLE", responseChars, 0, null);
+            throw invalidOutput(stepId, Field.WORLD_VISUAL_BIBLE,
+                    "EMPTY_WORLD_VISUAL_BIBLE", responseChars, 0);
         }
         List<WorldBibleSceneTopologyPatch> topology = parseSceneTopologyArray(root.get(WorldVisualBibleConstants.KEY_SCENE_TOPOLOGY));
         WorldBibleDraftPayload payload = new WorldBibleDraftPayload(
@@ -168,10 +160,10 @@ public final class PromptDraftOutputParser {
                 topology);
         String serialized = codec.write(payload);
         if (serialized.length() > Field.WORLD_VISUAL_BIBLE.getMaxLength()) {
-            throw invalidLength(stepId, Field.WORLD_VISUAL_BIBLE, PromptDraftMode.GENERATE,
-                    "INVALID_VALUE_LENGTH", responseChars, serialized.length(), null, serialized.length());
+            throw invalidLength(stepId, Field.WORLD_VISUAL_BIBLE,
+                    "INVALID_VALUE_LENGTH", responseChars, serialized.length(), serialized.length());
         }
-        return new PromptDraftOutput(serialized, null);
+        return new PromptDraftOutput(serialized);
     }
 
     /** 读取《世界美术圣经》单个文本维度并按安全上限平滑裁剪。 */
@@ -181,8 +173,8 @@ public final class PromptDraftOutputParser {
             return "";
         }
         if (!node.isTextual()) {
-            throw invalidOutput(stepId, Field.WORLD_VISUAL_BIBLE, PromptDraftMode.GENERATE,
-                    "INVALID_WORLD_BIBLE_FIELD_" + key, responseChars, null, null);
+            throw invalidOutput(stepId, Field.WORLD_VISUAL_BIBLE,
+                    "INVALID_WORLD_BIBLE_FIELD_" + key, responseChars, null);
         }
         return clampToSentenceBoundary(node.textValue(), WorldVisualBibleConstants.SECTION_MAX_LENGTH);
     }
@@ -221,13 +213,13 @@ public final class PromptDraftOutputParser {
             String stepId,
             int responseChars) {
         if (context.asset() == null || context.asset().kind() == null || context.asset().fields() == null) {
-            throw invalidOutput(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE, "MISSING_ASSET_CONTEXT", responseChars, null, null);
+            throw invalidOutput(stepId, Field.ASSET_PROFILE, "MISSING_ASSET_CONTEXT", responseChars, null);
         }
         JsonNode profileNode = unwrapStructuredNode(json, codec);
         ProjectAssetKind kind = context.asset().kind();
         ProjectAssetContracts.Fields baseline = context.asset().fields();
         if (!hasRecognizedAssetField(profileNode, kind)) {
-            throw invalidOutput(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE, "UNEXPECTED_ASSET_PROFILE_FIELDS", responseChars, null, null);
+            throw invalidOutput(stepId, Field.ASSET_PROFILE, "UNEXPECTED_ASSET_PROFILE_FIELDS", responseChars, null);
         }
         String displayName = StringUtils.hasText(baseline.displayName()) ? baseline.displayName().strip() : "";
         String overview = readAssetProfileField(profileNode, "overview", baseline.overview(), ASSET_OVERVIEW_MAX_CHARS, stepId, responseChars);
@@ -256,7 +248,7 @@ public final class PromptDraftOutputParser {
             case PROP -> StringUtils.hasText(overview) || StringUtils.hasText(materialDescription);
         };
         if (!hasContent) {
-            throw invalidOutput(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE, "EMPTY_ASSET_PROFILE", responseChars, 0, null);
+            throw invalidOutput(stepId, Field.ASSET_PROFILE, "EMPTY_ASSET_PROFILE", responseChars, 0);
         }
         ProjectAssetContracts.Fields enriched = new ProjectAssetContracts.Fields(
                 displayName,
@@ -274,10 +266,10 @@ public final class PromptDraftOutputParser {
                 baseline.spatialRelation());
         String serialized = codec.write(enriched);
         if (serialized.length() > Field.ASSET_PROFILE.getMaxLength()) {
-            throw invalidLength(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE,
-                    "INVALID_VALUE_LENGTH", responseChars, serialized.length(), null, serialized.length());
+            throw invalidLength(stepId, Field.ASSET_PROFILE,
+                    "INVALID_VALUE_LENGTH", responseChars, serialized.length(), serialized.length());
         }
-        return new PromptDraftOutput(serialized, null);
+        return new PromptDraftOutput(serialized);
     }
 
     /** 容错解包模型偶发将结构化 JSON 包裹在 {"value": ...} 中的情况。 */
@@ -330,8 +322,8 @@ public final class PromptDraftOutputParser {
             return clampToSentenceBoundary(fallback, maxChars);
         }
         if (!valueNode.isTextual()) {
-            throw invalidOutput(stepId, Field.ASSET_PROFILE, PromptDraftMode.GENERATE,
-                    "INVALID_ASSET_FIELD_" + key, responseChars, null, null);
+            throw invalidOutput(stepId, Field.ASSET_PROFILE,
+                    "INVALID_ASSET_FIELD_" + key, responseChars, null);
         }
         String text = valueNode.textValue().strip();
         if (text.isEmpty()) {
@@ -346,7 +338,6 @@ public final class PromptDraftOutputParser {
             ChangeSetCodec codec,
             String stepId,
             Field field,
-            PromptDraftMode mode,
             int responseChars) {
         IllegalStateException firstFailure;
         try {
@@ -355,7 +346,7 @@ public final class PromptDraftOutputParser {
             firstFailure = failure;
         }
         if (firstFailure.getCause() instanceof JsonEOFException) {
-            throw invalidOutput(stepId, field, mode, "INCOMPLETE_JSON", responseChars, null, null);
+            throw invalidOutput(stepId, field, "INCOMPLETE_JSON", responseChars, null);
         }
         String extracted = PromptDraftJsonExtractor.extractEmbeddedJsonObject(candidate);
         if (extracted != null) {
@@ -363,7 +354,7 @@ public final class PromptDraftOutputParser {
                 return codec.singleTree(extracted);
             } catch (IllegalStateException secondFailure) {
                 if (secondFailure.getCause() instanceof JsonEOFException) {
-                    throw invalidOutput(stepId, field, mode, "INCOMPLETE_JSON", responseChars, null, null);
+                    throw invalidOutput(stepId, field, "INCOMPLETE_JSON", responseChars, null);
                 }
                 String escaped = PromptDraftJsonExtractor.escapeUnescapedControlCharsInStrings(extracted);
                 if (!escaped.equals(extracted)) {
@@ -383,7 +374,7 @@ public final class PromptDraftOutputParser {
                 // 交由统一错误路径拒绝
             }
         }
-        throw invalidOutput(stepId, field, mode, "MALFORMED_JSON", responseChars, null, null);
+        throw invalidOutput(stepId, field, "MALFORMED_JSON", responseChars, null);
     }
 
     /** 读取 JSON 对象中的字符串字段并去除首尾空白。 */
@@ -392,33 +383,21 @@ public final class PromptDraftOutputParser {
         return value != null && value.isTextual() ? value.textValue().strip() : "";
     }
 
-    /** 从快照中解析目标字段枚举，同时兼容起草模式与互译模式。 */
-    private static Field resolveField(PromptDraftSnapshot snapshot) {
-        PromptDraftMode mode = PromptDraftMode.resolve(snapshot.mode());
-        if (mode == PromptDraftMode.TRANSLATE && snapshot.translation() != null) {
-            return snapshot.translation().field();
-        }
-        if (snapshot.context() != null) {
-            return snapshot.context().field();
-        }
-        throw invalid();
-    }
-
     /** 只记录校验分支和长度，模型正文与解析异常内容不进入日志。 */
-    private static AgentRuntimeException invalidOutput(String stepId, Field field, PromptDraftMode mode,
-            String reason, int responseChars, Integer valueChars, Integer zhChars) {
-        log.warn("Prompt draft output rejected stepId={} field={} mode={} reason={} responseChars={} "
-                        + "valueChars={} zhChars={} maxFieldChars={}",
-                stepId, field, mode, reason, responseChars, valueChars, zhChars, field.getMaxLength());
+    private static AgentRuntimeException invalidOutput(String stepId, Field field,
+            String reason, int responseChars, Integer valueChars) {
+        log.warn("Prompt draft output rejected stepId={} field={} reason={} responseChars={} "
+                        + "valueChars={} maxFieldChars={}",
+                stepId, field, reason, responseChars, valueChars, field.getMaxLength());
         return invalid();
     }
 
     /** 记录超长拒绝日志并返回带明确字数信息的友好提示，便于用户重试或精简引导词。 */
-    private static AgentRuntimeException invalidLength(String stepId, Field field, PromptDraftMode mode,
-            String reason, int responseChars, Integer valueChars, Integer zhChars, int actualChars) {
-        log.warn("Prompt draft output rejected stepId={} field={} mode={} reason={} responseChars={} "
-                        + "valueChars={} zhChars={} maxFieldChars={}",
-                stepId, field, mode, reason, responseChars, valueChars, zhChars, field.getMaxLength());
+    private static AgentRuntimeException invalidLength(String stepId, Field field,
+            String reason, int responseChars, Integer valueChars, int actualChars) {
+        log.warn("Prompt draft output rejected stepId={} field={} reason={} responseChars={} "
+                        + "valueChars={} maxFieldChars={}",
+                stepId, field, reason, responseChars, valueChars, field.getMaxLength());
         return new AgentRuntimeException(
                 CreativeErrorCode.STEP_RESULT_REQUIRED,
                 "AI 生成的内容超出字段长度上限（当前 %d 字，上限 %d 字），请重新生成或适当精简引导要求"

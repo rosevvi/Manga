@@ -8,8 +8,8 @@ public record AgentProfileSelection(
         /** 是否为管理员只读测试。 */ boolean sandbox,
         /** 精确测试定义指纹，普通发布选择为空。 */ String definitionFingerprint
 ) {
-    /** 普通用户选择当前发布指针。 */
-    public AgentProfileSelection(String profileId, Long version, Long modelConfigId, boolean sandbox) {
-        this(profileId, version, modelConfigId, sandbox, null);
+    /** 用户仅选择对话模型，助手身份由业务操作绑定。 */
+    public static AgentProfileSelection chat(long modelConfigId) {
+        return new AgentProfileSelection(AgentProfileKey.MANGA_DIRECTOR.code(), null, modelConfigId, false, null);
     }
 }

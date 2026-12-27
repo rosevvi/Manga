@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-/** 审批、外部作业和协作图共用的提交后调度入口，投递失败由持久化 Outbox 补偿。 */
+/** 审批与外部作业共用的提交后调度入口，投递失败由持久化 Outbox 补偿。 */
 @Component
 @RequiredArgsConstructor
 @Slf4j

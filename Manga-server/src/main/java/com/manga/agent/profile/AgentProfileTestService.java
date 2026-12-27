@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-/** 管理员可以先无模型调用预览，再显式启动受预算约束的只读测试 Run。 */
+/** 管理员可以先无模型调用预览，再显式启动限制推理轮次的只读测试 Run。 */
 @Service
 @RequiredArgsConstructor
 public class AgentProfileTestService {
@@ -37,7 +37,7 @@ public class AgentProfileTestService {
         var blueprint = prepare(key, version, request, userId).blueprint();
         return new AgentProfileApi.Preview(key, version, blueprint.fingerprint(), blueprint.capabilities().stream()
                 .map(value -> value.name()).collect(Collectors.toUnmodifiableSet()), blueprint.model().modelName(),
-                blueprint.maxTurns(), blueprint.executionPolicy().budget());
+                blueprint.maxTurns());
     }
 
     /** 用户明确点击测试才启动模型调用；测试只读，使用当前管理员可访问的项目和模型。 */
@@ -62,11 +62,11 @@ public class AgentProfileTestService {
         if (!version.getDefinitionFingerprint().equals(request.definitionFingerprint())) {
             throw new BusinessException(AgentProfileResponseCode.CONFLICT, HttpStatus.CONFLICT);
         }
-        var definition = validator.validate(key, profile.getBuiltIn(), codec.read(version.getDefinitionJson()));
+        var definition = validator.validate(key, codec.read(version.getDefinitionJson()));
         if (!codec.fingerprint(definition).equals(version.getDefinitionFingerprint())) {
             throw new IllegalStateException(AgentProfileResponseCode.CORRUPTED.message());
         }
         return compiler.compileSandbox(definition.profile(key, number), new AgentBlueprintCompileRequest(userId,
-                definition.role(), AgentPermissionPolicy.READ_ONLY, request.modelConfigId(), Map.of(), key), properties.testMaxTurns());
+                definition.role(), AgentPermissionPolicy.READ_ONLY, request.modelConfigId(), Map.of()), properties.testMaxTurns());
     }
 }

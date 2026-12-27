@@ -41,6 +41,6 @@ public class CancelProjectTaskCapability implements MangaAgentCapability {
             default -> "任务已经结束";
         };
         return new CapabilityResult(mapper.valueToTree(result), new CapabilitySummary(null, summary,
-                "停止项目任务", new CapabilityTarget(CapabilityTarget.Kind.PROJECT_TASK, request.runId(), null)));
+                "停止项目任务", new CapabilityTarget(CapabilityTarget.Kind.PROJECT_TASK, request.runId())));
     }
 }

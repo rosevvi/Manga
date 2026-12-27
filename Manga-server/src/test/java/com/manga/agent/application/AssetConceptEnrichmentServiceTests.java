@@ -108,7 +108,7 @@ class AssetConceptEnrichmentServiceTests {
         var enriched = new ProjectAssetContracts.Fields(
                 "田芸", "田家持家主妇，面容清苦却神情沉静", "配角", "田家女眷", "中年（约38岁）",
                 "鹅蛋脸微瘦，眉梢微蹙，木簪盘发", "靛蓝粗布斜襟短襦配深灰长裙", "", "", "", "");
-        String snapshot = codec.write(PromptDraftSnapshot.generate(
+        String snapshot = codec.write(new PromptDraftSnapshot(
                 "fp-auto-1",
                 PromptDraftContext.builder()
                         .field(PromptDraftRequest.Field.ASSET_PROFILE)
@@ -144,7 +144,7 @@ class AssetConceptEnrichmentServiceTests {
         assertThat(persistence.applyIfApplicable(2L, 1L, snapshot, codec.write(enriched))).isFalse();
 
         // 3. 手工预览模式（autoApply 未开启）绝不自动写库
-        String manualSnapshot = codec.write(PromptDraftSnapshot.generate(
+        String manualSnapshot = codec.write(new PromptDraftSnapshot(
                 "fp-manual-1",
                 PromptDraftContext.builder()
                         .field(PromptDraftRequest.Field.ASSET_PROFILE)
@@ -158,7 +158,8 @@ class AssetConceptEnrichmentServiceTests {
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
         ChapterAssetExtraction extraction = mock(ChapterAssetExtraction.class);
         AssetConceptEnrichmentService enrichment = mock(AssetConceptEnrichmentService.class);
-        var capability = new RegisterChapterAssetsCapability(extraction, codec, mapper, enrichment);
+        var capability = new RegisterChapterAssetsCapability(extraction, codec, mapper, enrichment,
+                mock(WorldVisualBibleOrchestrationService.class));
         Instant deadline = Instant.now().plusSeconds(90);
         AgentRuntimeContext context = new AgentRuntimeContext(
                 1L, 10L, null, "run-1", "step-1", "session-1", "owner-1", 1L, deadline, AgentPermissionPolicy.AUTOMATION);
@@ -188,7 +189,7 @@ class AssetConceptEnrichmentServiceTests {
                 "田芸", "乡间妇人", "配角", "田家女眷", "中年", "朴素", "", "", "", "", "");
         var enriched = new ProjectAssetContracts.Fields(
                 "田芸", "深化后的简介", "配角", "田家女眷", "中年", "木簪盘发", "靛蓝粗布短襦", "", "", "", "");
-        String snapshot = codec.write(PromptDraftSnapshot.generate(
+        String snapshot = codec.write(new PromptDraftSnapshot(
                 "fp-auto-err",
                 PromptDraftContext.builder()
                         .field(PromptDraftRequest.Field.ASSET_PROFILE)

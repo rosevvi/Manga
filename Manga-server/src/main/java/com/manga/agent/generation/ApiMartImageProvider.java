@@ -2,26 +2,17 @@ package com.manga.agent.generation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.agent.changeset.ChangeSetCodec;
-import com.manga.agent.prompt.ProjectArtStyleResolver;
-import com.manga.agent.prompt.VisualPromptFormatter;
-import com.manga.dto.ProjectAssetContracts;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.entity.GenerationJob;
-import com.manga.entity.GenerationMediaObject;
-import com.manga.entity.MangaProject;
 import com.manga.integration.ai.AiProviderProxySettings;
 import com.manga.integration.ai.ApiMartEndpoint;
 import com.manga.integration.http.ExternalHttpClientFactory;
-import com.manga.repository.ProjectRepository;
 import com.manga.service.MediaStorageService;
-import com.manga.service.ProjectAssetService;
-import com.manga.service.storage.GeneratedMediaFormat;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
@@ -50,10 +41,8 @@ public class ApiMartImageProvider implements GenerationProvider {
     private final ExternalHttpClientFactory clients;
     private final GenerationProperties properties;
     private final ChangeSetCodec codec;
-    private final ProjectAssetService assets;
     private final MediaStorageService storage;
     private final ApiMartMediaUploadClient uploadClient;
-    private final ProjectRepository projectRepository;
     private final GenerationCancellationChecker cancellationChecker;
 
     /** 注册 APIMart 图片路由。 */
@@ -68,12 +57,6 @@ public class ApiMartImageProvider implements GenerationProvider {
         return false;
     }
 
-    /** 统一归一化为 PNG 格式交由平台落盘与预览。 */
-    @Override
-    public GeneratedMediaFormat format() {
-        return GeneratedMediaFormat.PNG;
-    }
-
     /** 提交异步生图任务；参考图上传间隙与正式提交前均实时复核取消状态。 */
     @Override
     public GenerationSubmission submit(GenerationJob job) {
@@ -85,12 +68,11 @@ public class ApiMartImageProvider implements GenerationProvider {
                 throw new GenerationException(GenerationError.AUTHENTICATION);
             }
             ImageGenerationSize size = ImageGenerationSize.require(key(), input.width(), input.height());
-            String effectivePrompt = resolveEffectivePrompt(job, input.prompt());
-            List<String> referenceUrls = resolveAndUploadReferences(job, config);
+            List<String> referenceUrls = resolveAndUploadReferences(job, config, input.references());
 
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", input.model());
-            body.put("prompt", effectivePrompt);
+            body.put("prompt", input.prompt());
             body.put("size", size.apiMartRatio());
             body.put("resolution", resolveResolutionTier(input.model()));
             body.put("n", ApiMartConstants.DEFAULT_IMAGE_COUNT);
@@ -105,7 +87,7 @@ public class ApiMartImageProvider implements GenerationProvider {
                             .bodyValue(body),
                     job.getJobId(),
                     true);
-            String taskId = ApiMartTaskParser.extractSubmittedTaskId(response, "图片");
+            String taskId = ApiMartTaskParser.extractSubmittedTaskId(response);
             return new GenerationSubmission(taskId, new GenerationSnapshot(GenerationJobStatus.SUBMITTED, null, null, null));
         } catch (GenerationSubmissionAbortedException aborted) {
             return new GenerationSubmission(null, new GenerationSnapshot(GenerationJobStatus.CANCELLED, null, null, null));
@@ -125,7 +107,7 @@ public class ApiMartImageProvider implements GenerationProvider {
                         .build(job.getProviderJobId())),
                 job.getJobId(),
                 false);
-        return ApiMartTaskParser.parseTaskSnapshot(response, job.getStatus(), false, "图片");
+        return ApiMartTaskParser.parseTaskSnapshot(response, job.getStatus());
     }
 
     /** 无鉴权头有界下载成图并归一化为合法 PNG 字节，失效链接直接收敛为终态失败。 */
@@ -172,16 +154,8 @@ public class ApiMartImageProvider implements GenerationProvider {
     }
 
     /** 读取资产参考图并通过 APIMart 上传接口换取公网 URL，自动对相同对象去重。 */
-    private List<String> resolveAndUploadReferences(GenerationJob job, ResolvedAiProviderConfig config) {
-        if (job.getTargetVisualId() == null) {
-            return List.of();
-        }
-        List<GenerationMediaObject> references;
-        try {
-            references = assets.currentReferenceMedia(job.getProjectId(), job.getTargetVisualId());
-        } catch (RuntimeException exception) {
-            throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE, "无法读取已关联的参考图片");
-        }
+    private List<String> resolveAndUploadReferences(GenerationJob job, ResolvedAiProviderConfig config,
+                                                    List<ImageReference> references) {
         if (references.isEmpty()) {
             return List.of();
         }
@@ -192,12 +166,12 @@ public class ApiMartImageProvider implements GenerationProvider {
         WebClient uploader = uploadClient.createUploadClient(config);
         Map<String, String> uploadedCache = new LinkedHashMap<>();
         List<String> urls = new ArrayList<>(references.size());
-        for (GenerationMediaObject reference : references) {
+        for (ImageReference reference : references) {
             checkNotCancelledBeforeSubmit(job);
-            String dedupKey = reference.getObjectName() != null ? reference.getObjectName() : String.valueOf(reference.getId());
+            String dedupKey = reference.url();
             String publicUrl = uploadedCache.computeIfAbsent(dedupKey, ignored -> {
                 checkNotCancelledBeforeSubmit(job);
-                return uploadSingleReference(uploader, reference, job.getJobId());
+                return uploadSingleReference(uploader, reference, job);
             });
             urls.add(publicUrl);
         }
@@ -206,11 +180,8 @@ public class ApiMartImageProvider implements GenerationProvider {
 
     /** 检查当前图片生成作业是否已被取消，避免在上传参考图间隙或取消后继续提交计费请求。 */
     private void checkNotCancelledBeforeSubmit(GenerationJob job) {
-        if (job == null) {
-            return;
-        }
         boolean cancelled = Boolean.TRUE.equals(job.getCancelRequested())
-                || (cancellationChecker != null && cancellationChecker.isCancellationRequested(job));
+                || cancellationChecker.isCancellationRequested(job);
         if (cancelled) {
             log.info("APIMart image generation aborted before upstream submission jobId={}", job.getJobId());
             throw new GenerationSubmissionAbortedException();
@@ -218,20 +189,10 @@ public class ApiMartImageProvider implements GenerationProvider {
     }
 
     /** 读取单张站内参考图字节并上传至 APIMart 文件服务。 */
-    private String uploadSingleReference(WebClient uploader, GenerationMediaObject reference, String jobId) {
-        byte[] bytes;
-        try {
-            bytes = storage.readGeneratedBytes(reference.reference(), ApiMartConstants.MAX_UPLOAD_IMAGE_BYTES);
-        } catch (RuntimeException exception) {
-            throw new GenerationException(GenerationError.REFERENCE_UNAVAILABLE, "无法读取已关联的参考图片文件");
-        }
-        String filename = (reference.getObjectName() == null || reference.getObjectName().isBlank())
-                ? "reference.png"
-                : reference.getObjectName() + ".png";
-        MediaType contentType = reference.getMediaFormat() != null
-                ? MediaType.parseMediaType(reference.getMediaFormat().mimeType())
-                : MediaType.IMAGE_PNG;
-        return uploadClient.uploadImageBytes(uploader, bytes, filename, contentType, jobId);
+    private String uploadSingleReference(WebClient uploader, ImageReference reference, GenerationJob job) {
+        byte[] bytes = reference.read(storage, job.getUserId(), ApiMartConstants.MAX_UPLOAD_IMAGE_BYTES);
+        return uploadClient.uploadImageBytes(uploader, bytes, "reference." + reference.extension(),
+                MediaType.parseMediaType(reference.mimeType()), job.getJobId());
     }
 
     /** 校验冻结配置快照并解析运行时凭据。 */
@@ -296,27 +257,6 @@ public class ApiMartImageProvider implements GenerationProvider {
             throw new GenerationException(fallback, GenerationErrorFormatter.fromThrowable(exception));
         }
         throw new GenerationException(fallback, "APIMart 返回空响应，未收到有效图片任务结果");
-    }
-
-    /** 独立镜头生图（非资产图）提交前按项目统一画风做语言一致的防漂移兜底锁定。 */
-    private String resolveEffectivePrompt(GenerationJob job, String rawPrompt) {
-        if (job.getTargetVisualId() != null || projectRepository == null
-                || job.getProjectId() == null || job.getUserId() == null || !StringUtils.hasText(rawPrompt)) {
-            return rawPrompt;
-        }
-        MangaProject project = projectRepository.findAccessibleById(job.getProjectId(), job.getUserId()).orElse(null);
-        ProjectArtStyleResolver.ResolvedArtStyle style = ProjectArtStyleResolver.resolve(project);
-        if (style == null) {
-            return rawPrompt;
-        }
-        String flattened = VisualPromptFormatter.toProviderPrompt(rawPrompt);
-        String base = StringUtils.hasText(flattened) ? flattened : rawPrompt.strip();
-        boolean chinese = VisualPromptFormatter.isLikelyChinese(base);
-        ProjectArtStyleResolver.StyledImagePrompt styled =
-                ProjectArtStyleResolver.applyToImagePrompt(base, null, style, false, chinese);
-        return StringUtils.hasText(styled.negativePrompt())
-                ? styled.prompt() + (chinese ? "\n\n严格避免：" : ProjectAssetContracts.NEGATIVE_PROMPT_JOIN_PREFIX) + styled.negativePrompt()
-                : styled.prompt();
     }
 
     /** 按模型家族选择 APIMart 接受的分辨率档位大小写。 */

@@ -9,12 +9,8 @@ export type OverviewActionId =
   | 'open-approval'
   | 'import-script'
   | 'new-chapter'
-  | 'parse-script'
   | 'open-first-chapter'
   | 'complete-assets'
-  | 'generate-first-storyboard'
-  | 'open-storyboard'
-  | 'open-video'
 
 export interface OverviewNextStep {
   tone: 'amber' | 'default' | 'success'
@@ -38,16 +34,6 @@ export function formatWordCount(count: number): string {
   return `${safe.toLocaleString('zh-CN')} 字`
 }
 
-/** 将分镜秒数格式化为影视工作台常见时长。 */
-export function formatDuration(seconds: number): string {
-  const safe = Math.max(0, Math.round(seconds || 0))
-  if (safe === 0) return '0 秒'
-  if (safe < 60) return `${safe} 秒`
-  const mins = Math.floor(safe / 60)
-  const secs = safe % 60
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-}
-
 /** 后端资产枚举与章节资产目录标签键的映射。 */
 export function assetCategoryQueryValue(kind?: ProjectAssetKind | null): string {
   if (kind === 'SCENE') return CHAPTER_ASSET_CATEGORY.SCENE
@@ -62,21 +48,9 @@ export function assetKindLabel(kind?: ProjectAssetKind | null): string {
   return '资产'
 }
 
-export function outputKindLabel(
-  outputKind: string,
-  assetKind?: ProjectAssetKind | null,
-): string {
-  if (outputKind === 'SHOT_VIDEO') return '镜头视频'
-  if (outputKind === 'SHOT_IMAGE') return '分镜图'
-  if (assetKind === 'CHARACTER') return '角色定妆'
-  if (assetKind === 'SCENE') return '场景设定'
-  if (assetKind === 'PROP') return '道具设定'
-  return '资产图片'
-}
-
 /** 根据项目真实管线状态和待办情况推导唯一最值得推进的下一步动作。 */
 export function resolveNextBestAction(overview: ProjectOverviewSnapshot): OverviewNextStep {
-  const { pipeline, attention, assets, chapters, scriptAnalysis } = overview
+  const { pipeline, attention, assets, chapters } = overview
   const pendingRun = attention.runs.find((run) => run.hasPendingApproval)
 
   if (attention.pendingApprovalCount > 0) {
@@ -102,29 +76,14 @@ export function resolveNextBestAction(overview: ProjectOverviewSnapshot): Overvi
     }
   }
 
-  const parsingNow = ['QUEUED', 'ACTIVE'].includes(scriptAnalysis?.latestRun?.status ?? '')
   const firstChapter = chapters[0]
-
-  if (!pipeline.scriptAnalyzed && !parsingNow) {
-    return {
-      tone: 'default',
-      title: `已导入 ${pipeline.chapterCount} 章（${formatWordCount(pipeline.totalWordCount)}），建议先做全本解析`,
-      description: '通过 AI 梳理故事主线、人物关系与改编节奏，后续生成资产和分镜会更连贯。',
-      primaryLabel: '解析全本剧本',
-      primaryAction: 'parse-script',
-      secondaryLabel: firstChapter ? `进入《${firstChapter.title}》` : '进入剧本',
-      secondaryAction: 'open-first-chapter',
-      targetChapterId: firstChapter?.id,
-    }
-  }
-
   const pendingAsset = assets.items.find((item) => !item.previewUrl && !item.generating)
   if (pipeline.totalAssetCount > 0 && pipeline.assetReadyCount < pipeline.totalAssetCount && pendingAsset) {
     const missing = pipeline.totalAssetCount - pipeline.assetReadyCount
     return {
       tone: 'default',
       title: `还有 ${missing} 项视觉资产待定妆`,
-      description: '先为主要角色、核心场景和关键道具确立基准图，能显著提升分镜画面一致性。',
+      description: '为角色、场景和道具生成设定图，选定基准图。',
       primaryLabel: `去定妆「${pendingAsset.displayName}」`,
       primaryAction: 'complete-assets',
       targetAsset: pendingAsset,
@@ -132,38 +91,13 @@ export function resolveNextBestAction(overview: ProjectOverviewSnapshot): Overvi
     }
   }
 
-  if (pipeline.shotCount === 0 && firstChapter) {
-    return {
-      tone: 'default',
-      title: '剧本与基础设定已就绪，开始生成首批分镜',
-      description: `可以直接为《${firstChapter.title}》生成分镜提案，确认后再逐镜精修画面与对白。`,
-      primaryLabel: `为《${firstChapter.title}》生成分镜`,
-      primaryAction: 'generate-first-storyboard',
-      secondaryLabel: '进入分镜工作台',
-      secondaryAction: 'open-storyboard',
-      targetChapterId: firstChapter.id,
-    }
-  }
-
-  if (pipeline.shotCount > 0 && pipeline.shotWithVideoCount < pipeline.shotCount) {
-    const remaining = pipeline.shotCount - pipeline.shotWithVideoCount
-    return {
-      tone: 'default',
-      title: `已编排 ${pipeline.shotCount} 个镜头（${formatDuration(pipeline.totalDurationSeconds)}），还有 ${remaining} 镜待出视频`,
-      description: '前往视频工作台为就绪镜头生成动态视频，或在分镜页补充参考图与提示词。',
-      primaryLabel: '进入视频工作台',
-      primaryAction: 'open-video',
-      secondaryLabel: '查看分镜',
-      secondaryAction: 'open-storyboard',
-    }
-  }
-
   return {
-    tone: 'success',
-    title: '全剧核心流程均已跑通',
-    description: `共 ${pipeline.chapterCount} 章、${pipeline.shotCount} 个镜头（${formatDuration(pipeline.totalDurationSeconds)}），可随时回看精修或扩写新章节。`,
-    primaryLabel: '进入视频工作台',
-    primaryAction: 'open-video',
+    tone: 'default',
+    title: '剧本已导入',
+    description: '可在章节中查看原文、渲染剧本和编辑视觉资产。',
+    primaryLabel: firstChapter ? '进入《' + firstChapter.title + '》' : '进入剧本',
+    primaryAction: 'open-first-chapter',
+    targetChapterId: firstChapter?.id,
     secondaryLabel: '新增章节',
     secondaryAction: 'new-chapter',
   }

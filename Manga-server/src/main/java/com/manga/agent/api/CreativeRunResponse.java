@@ -48,19 +48,10 @@ public record CreativeRunResponse(
         /** 可选父运行标识；非空表示该 Run 为父任务下挂的子任务。 */
         @JsonInclude(JsonInclude.Include.NON_NULL)
         String parentRunId,
-        /** 可选的可读目标名称（如资产名或镜头标题）。 */
+        /** 可选的可读目标名称（如资产名）。 */
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        String targetLabel
+        String targetLabel,
+        /** 运行已提交的最新事件序号。 */
+        long throughSequence
 ) {
-    /** 兼容未携带 parentRunId 与 targetLabel 的既有构造。 */
-    public CreativeRunResponse(
-            String runId, String requestId, String conversationId, Long projectId,
-            CreativeRunTriggerSource triggerSource, CreativeOperationType operationType,
-            CreativeResourceType targetType, Long targetId, CreativeRunStatus status,
-            AgentPermissionPolicy permissionPolicy, String engineVersion, String workflowVersion,
-            LocalDateTime startedAt, LocalDateTime finishedAt, String errorCode, String errorMessage) {
-        this(runId, requestId, conversationId, projectId, triggerSource, operationType, targetType, targetId,
-                status, permissionPolicy, engineVersion, workflowVersion, startedAt, finishedAt, errorCode,
-                errorMessage, null, null);
-    }
 }

@@ -11,6 +11,7 @@
         <result property="location" column="location"/>
         <result property="timeDescription" column="time_description"/>
         <result property="summary" column="summary"/>
+        <result property="adaptationJson" column="adaptation_json"/>
         <result property="content" column="content"/>
         <result property="sortOrder" column="sort_order"/>
         <result property="createdAt" column="created_at"/>
@@ -21,7 +22,7 @@
 
     <select id="findByChapterId" resultMap="sceneResultMap">
         SELECT s.id, s.chapter_id, s.scene_number, s.location, s.time_description,
-               s.summary, s.content, s.sort_order, s.created_at, s.updated_at, s.created_by, s.updated_by
+               s.summary, s.content, s.adaptation_json, s.sort_order, s.created_at, s.updated_at, s.created_by, s.updated_by
         FROM manga_project_script_scene s
         WHERE s.chapter_id = #{chapterId}
         ORDER BY s.sort_order, s.id

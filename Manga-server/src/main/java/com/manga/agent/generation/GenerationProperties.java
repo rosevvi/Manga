@@ -4,7 +4,6 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 import java.time.Duration;
@@ -24,7 +23,6 @@ public record GenerationProperties(
     /** 作业监测最长时间。 */ @NotNull @DefaultValue("24h") Duration maxAge,
     /** Fake 从提交到完成的持续时间。 */ @NotNull @DefaultValue("15s") Duration fakeDuration,
     /** 单张图片等有界内存媒体的最大字节数，单位字节。 */ @Min(MIN_ALLOWED_MEDIA_BYTES) @Max(MAX_ALLOWED_MEDIA_BYTES) @DefaultValue("20971520") int maxMediaBytes,
-    /** 单段视频流式落盘的最大字节数，默认 1GB，单位字节。 */ @Min(MIN_ALLOWED_MEDIA_BYTES) @Max(MAX_ALLOWED_VIDEO_BYTES) @DefaultValue("1073741824") long maxVideoBytes,
     /** 图片供应商调用超时，独立于短请求探活超时。 */ @NotNull @DefaultValue("5m") Duration httpTimeout,
     /** 平台异步回调中继 HMAC 密钥；空字符串表示关闭，与 OpenAI Webhook 协议无关。 */ @DefaultValue("") String callbackSecret,
     /** 允许中继回调时钟偏移，防止签名长期重放。 */ @NotNull @DefaultValue("5m") Duration callbackClockSkew
@@ -33,27 +31,9 @@ public record GenerationProperties(
     public static final int MIN_ALLOWED_MEDIA_BYTES = 1024;
     /** 内存缓冲图片体积上限（32MB）。 */
     public static final int MAX_ALLOWED_MEDIA_BYTES = 33_554_432;
-    /** 单张图片默认体积上限（20MB）。 */
-    public static final int DEFAULT_MAX_MEDIA_BYTES = 20_971_520;
-    /** 单段视频默认流式下载上限（1GB）。 */
-    public static final long DEFAULT_MAX_VIDEO_BYTES = 1024L * 1024L * 1024L;
-    /** 单段视频可配置的最大体积上限（2GB）。 */
-    public static final long MAX_ALLOWED_VIDEO_BYTES = 2L * 1024L * 1024L * 1024L;
-
     /** Spring Boot 属性绑定使用的全参数构造器，未配置回调密钥时关闭签名回调。 */
-    @ConstructorBinding
     public GenerationProperties {
         callbackSecret = Objects.requireNonNullElse(callbackSecret, "");
-    }
-
-    /** 兼容旧版 14 参数构造调用，视频体积上限默认取 1GB。 */
-    public GenerationProperties(int workerThreads, int workerQueueCapacity, int batchSize,
-            int providerConcurrency, int userConcurrency, Duration lease, Duration pollInterval,
-            Duration maxBackoff, Duration maxAge, Duration fakeDuration, int maxMediaBytes,
-            Duration httpTimeout, String callbackSecret, Duration callbackClockSkew) {
-        this(workerThreads, workerQueueCapacity, batchSize, providerConcurrency, userConcurrency,
-                lease, pollInterval, maxBackoff, maxAge, fakeDuration, maxMediaBytes,
-                DEFAULT_MAX_VIDEO_BYTES, httpTimeout, callbackSecret, callbackClockSkew);
     }
 
     /** 校验 worker 时限与回调参数。 */
@@ -71,7 +51,6 @@ public record GenerationProperties(
     public String toString() {
         return "GenerationProperties[workerThreads=" + workerThreads
                 + ", maxMediaBytes=" + maxMediaBytes
-                + ", maxVideoBytes=" + maxVideoBytes
                 + ", callbackEnabled=" + !callbackSecret.isBlank() + "]";
     }
 }
