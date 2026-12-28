@@ -166,6 +166,14 @@
                         AND s.status = 'WAITING_JOB'
                 ))
             )
+        ) OR EXISTS (
+            SELECT 1 FROM manga_task
+            WHERE owner_user_id = #{userId} AND status IN ('QUEUED', 'RUNNING')
+        ) OR EXISTS (
+            SELECT 1 FROM manga_storyboard WHERE owner_id = #{userId} AND job_json IS NOT NULL
+        ) OR EXISTS (
+            SELECT 1 FROM manga_story_chapter
+            WHERE owner_id = #{userId} AND (analysis_status = 'RUNNING' OR writing_status = 'RUNNING')
         )
     </select>
     <select id="findLatestManualForTarget" resultMap="creativeRunResultMap">

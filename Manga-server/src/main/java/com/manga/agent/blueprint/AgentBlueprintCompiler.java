@@ -71,9 +71,7 @@ public class AgentBlueprintCompiler {
     private CompiledAgentBlueprint compileResolved(AgentProfile profile, AgentBlueprintCompileRequest request, boolean sandbox, int turns) {
         requirePermission(profile, request.permissionPolicy());
         AgentExecutionPolicy policy = profile.executionPolicy();
-        boolean chapterImport = request.profileKey() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR
-                && profile.key() == request.profileKey();
-        if (!sandbox && !chapterImport && !AgentProfilePolicySupport.rootSelectable(profile)) {
+        if (!sandbox && !AgentProfilePolicySupport.rootSelectable(profile)) {
             throw new BusinessException(AgentProfileResponseCode.UNAVAILABLE);
         }
         if (Objects.nonNull(policy) && policy.model().selection() == AgentModelSelection.USER_DEFAULT

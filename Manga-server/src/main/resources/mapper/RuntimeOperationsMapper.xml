@@ -68,7 +68,7 @@
         VALUES(#{runId}, #{schemaVersion}, #{payloadJson}, #{sha256}, #{createdBy}, #{updatedBy})
     </insert>
     <select id="archiveSteps" resultType="map">
-        SELECT step_id, step_type, status, blueprint_snapshot_json, input_json, result_json, output_json,
+        SELECT step_id, step_type, status, blueprint_snapshot_json, input_json, output_json,
         owner_epoch, state_session_id FROM manga_creative_step WHERE run_id = #{runId} ORDER BY id LIMIT #{limit}
     </select>
     <select id="archiveEvents" resultType="map">
@@ -94,7 +94,7 @@
     <select id="archivePayloadSize" resultType="long">
         SELECT
         (SELECT COALESCE(SUM(CHAR_LENGTH(COALESCE(blueprint_snapshot_json, '')) + CHAR_LENGTH(input_json)
-            + CHAR_LENGTH(COALESCE(output_json, '')) + CHAR_LENGTH(COALESCE(result_json, ''))), 0)
+            + CHAR_LENGTH(COALESCE(output_json, ''))), 0)
             FROM manga_creative_step WHERE run_id = #{runId})
         + (SELECT COALESCE(SUM(CHAR_LENGTH(payload_json)), 0) FROM manga_creative_event WHERE run_id = #{runId})
         + (SELECT COALESCE(SUM(CHAR_LENGTH(content)), 0) FROM manga_creative_message WHERE run_id = #{runId})

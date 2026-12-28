@@ -8,7 +8,7 @@ public enum CreativeOperationType {
     /** 与创作助手进行一次对话推理。 */
     ASSISTANT_CHAT,
 
-    /** 使用选定的制作稿手动识别章节资产。 */
+    /** 使用选定的制作稿识别章节资产并补充形态设定。 */
     EXTRACT_CHAPTER_ASSETS,
 
     /** 为项目资产图片项发起生成提案。 */

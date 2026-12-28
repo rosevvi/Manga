@@ -3,6 +3,7 @@ package com.manga.repository;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.manga.common.enums.ProjectAssetKind;
+import com.manga.common.enums.AssetVisualKind;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.AssetVisualReference;
 import com.manga.entity.CreativeArtifact;
@@ -60,20 +61,6 @@ public class ProjectAssetRepository {
         return assets.clearParentAssetReferences(projectId, parentAssetId, actor);
     }
 
-    public List<ProjectAsset> findChapter(long projectId, long chapterId) {
-        var ids = chapters.selectList(Wrappers.<ScriptChapterAssetRef>lambdaQuery()
-                .eq(ScriptChapterAssetRef::getChapterId, chapterId)).stream().map(ScriptChapterAssetRef::getProjectAssetId).toList();
-        return ids.isEmpty() ? List.of() : assets.selectList(Wrappers.<ProjectAsset>lambdaQuery()
-                .eq(ProjectAsset::getProjectId, projectId).in(ProjectAsset::getId, ids).orderByAsc(ProjectAsset::getId));
-    }
-
-    /** 一次读取当前章的引用，批量登记只追加缺少的关系。 */
-    public List<Long> chapterAssetIds(long chapterId) {
-        return chapters.selectList(Wrappers.<ScriptChapterAssetRef>lambdaQuery()
-                .select(ScriptChapterAssetRef::getProjectAssetId).eq(ScriptChapterAssetRef::getChapterId, chapterId))
-                .stream().map(ScriptChapterAssetRef::getProjectAssetId).toList();
-    }
-
     /** 批量读取项目内多个章节的资产引用，用于项目概览聚合。 */
     public List<ScriptChapterAssetRef> findChapterLinks(Collection<Long> chapterIds) {
         return chapterIds.isEmpty() ? List.of() : chapters.selectList(Wrappers.<ScriptChapterAssetRef>lambdaQuery()
@@ -81,12 +68,9 @@ public class ProjectAssetRepository {
                 .in(ScriptChapterAssetRef::getChapterId, chapterIds));
     }
 
-    public void linkAll(List<ScriptChapterAssetRef> links) {
-        if (!links.isEmpty()) chapters.insert(links);
-    }
-
     public void insertAsset(ProjectAsset asset) { assets.insert(asset); }
     public void updateAsset(ProjectAsset asset) { assets.updateById(asset); }
+    public void updateIdentity(ProjectAsset asset) { assets.updateIdentity(asset); }
 
     public boolean linked(long chapterId, long assetId) { return chapters.exists(chapterLink(chapterId, assetId)); }
     public void link(ScriptChapterAssetRef relation) { chapters.insert(relation); }
@@ -108,6 +92,7 @@ public class ProjectAssetRepository {
 
     public Optional<AssetVisual> findVisual(long id) { return Optional.ofNullable(visuals.selectById(id)); }
     public Optional<AssetVisual> lockVisual(long id) { return Optional.ofNullable(visuals.lock(id)); }
+    public boolean templateEnabled(long id, AssetVisualKind kind) { return visuals.templateEnabled(id, kind); }
     public List<Long> busyVisualIds(long projectId, Collection<Long> ids) {
         return ids.isEmpty() ? List.of() : visuals.busyVisualIds(projectId, ids);
     }

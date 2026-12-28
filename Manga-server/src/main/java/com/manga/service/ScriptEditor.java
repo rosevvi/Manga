@@ -18,11 +18,11 @@ import static org.springframework.util.StringUtils.hasText;
 /** 由服务端签发场次和内容编号，改稿只能沿用本章现有编号。 */
 @Component
 public class ScriptEditor {
-    private static final Set<String> SPACES = Set.of("PHYSICAL", "ILLUSION", "DREAM", "FLASHBACK", "INNER_SPACE");
+    public static final Set<String> SPACES = Set.of("PHYSICAL", "ILLUSION", "DREAM", "FLASHBACK", "INNER_SPACE");
     private static final Set<String> TYPES = Set.of("ACTION", "DIALOGUE", "INNER_MONOLOGUE", "VOICEOVER");
 
     ProductionScript normalize(ProductionScript input, ProductionScript previous, String raw,
-                               boolean manual, boolean faithful) {
+                               boolean manual) {
         if (input == null || !hasText(input.synopsis()) || input.scenes() == null || input.scenes().isEmpty())
             throw conflict("剧本缺少概览或场次");
         var result = new ArrayList<ScriptScene>();
@@ -44,8 +44,6 @@ public class ScriptEditor {
                 var prior = before.stream().filter(item -> item.id().equals(line.id())).findFirst().orElse(null);
                 String blockId = id(prior == null ? null : prior.id(), used);
                 boolean quoted = raw.contains(line.text().strip());
-                if (faithful && !quoted && !"ACTION".equals(line.type()) && !unchanged(prior, line))
-                    throw conflict("忠实模式出现了原文以外的台词，请重新优化");
                 String origin = unchanged(prior, line) ? prior.origin() : manual ? "USER" : quoted ? "SOURCE" : "AI";
                 blocks.add(new ScriptBlock(blockId, line.type(), line.text().strip(), line.speaker(), line.emotion(), origin));
             }

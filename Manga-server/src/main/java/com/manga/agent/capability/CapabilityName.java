@@ -6,7 +6,6 @@ import com.manga.agent.domain.CreativeRuntimeMessages;
 
 import java.util.Arrays;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 定义可进入 Agent Blueprint 白名单的稳定能力标识。
@@ -19,8 +18,6 @@ public enum CapabilityName {
     GET_SCRIPT_STRUCTURE("get_script_structure"),
     /** 读取项目内指定章节的正文与结构化结果。 */
     GET_CHAPTER_CONTENT("get_chapter_content"),
-    /** 读取本次识别的正文及可复用目录。 */ READ_CHAPTER_ASSET_CONTEXT("read_chapter_asset_context"),
-    /** 事务性登记整章识别结果。 */ REGISTER_CHAPTER_ASSETS("register_chapter_assets"),
     /** 保存章节变更草稿，业务写入必须等待审批。 */
     PROPOSE_SCRIPT_CHANGE("propose_script_change"),
     /** 读取本项目资产和图片项。 */ LIST_PROJECT_ASSETS("list_project_assets"),
@@ -64,12 +61,6 @@ public enum CapabilityName {
 
     /** Director 的完整工具上限，实际 Blueprint 再按请求权限缩小。 */
     public static Set<CapabilityName> directorCapabilities() {
-        return Arrays.stream(values()).filter(name -> !chapterAssetCapabilities().contains(name))
-                .collect(Collectors.toUnmodifiableSet());
-    }
-
-    /** 仅专用章节任务可以读取导入上下文和登记本章资产。 */
-    public static Set<CapabilityName> chapterAssetCapabilities() {
-        return Set.of(READ_CHAPTER_ASSET_CONTEXT, REGISTER_CHAPTER_ASSETS);
+        return Set.of(values());
     }
 }

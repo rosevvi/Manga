@@ -12,6 +12,8 @@ public enum ProjectResponseCode implements ResponseCode {
     PROJECT_ART_STYLE_INVALID("PROJECT_ART_STYLE_INVALID", "项目画风预设不受支持"),
     ART_STYLE_NOT_FOUND("ART_STYLE_NOT_FOUND", "画面媒介不存在"),
     ART_STYLE_DUPLICATE("ART_STYLE_DUPLICATE", "画面媒介名称已存在"),
+    IMAGE_VIEW_NOT_FOUND("IMAGE_VIEW_NOT_FOUND", "图片视图模板不存在"),
+    IMAGE_VIEW_DUPLICATE("IMAGE_VIEW_DUPLICATE", "当前图片类型已有同名视图模板"),
     ART_STYLE_IN_USE("ART_STYLE_IN_USE", "已有项目使用此媒介，可将其停用"),
     /** 游客不能管理项目。 */
     GUEST_OPERATION_FORBIDDEN("GUEST_OPERATION_FORBIDDEN", "游客账号不能管理项目"),

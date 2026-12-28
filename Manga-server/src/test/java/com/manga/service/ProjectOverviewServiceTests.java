@@ -27,6 +27,7 @@ import com.manga.entity.CreativeArtifact;
 import com.manga.entity.CreativeRun;
 import com.manga.entity.ProjectAsset;
 import com.manga.entity.ScriptChapterAssetRef;
+import com.manga.mapper.StoryboardMapper;
 import com.manga.repository.CreativeChangeSetRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.ProjectAssetRepository;
@@ -72,7 +73,7 @@ class ProjectOverviewServiceTests {
             creativeRunRepository,
             changeSetRepository,
             scriptTaskService,
-            mediaStorageService, presets
+            mediaStorageService, presets, mock(StoryboardMapper.class)
     );
 
     /** 使用项目概览真实依赖的当前用户上下文。 */

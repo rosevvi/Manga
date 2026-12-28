@@ -4,13 +4,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.capability.CapabilityDescriptor;
 import com.manga.agent.capability.CapabilityName;
 import com.manga.agent.capability.CapabilityRegistry;
+import com.manga.agent.config.CreativeAgentProperties;
 import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.domain.CreativeActor;
+import com.manga.agent.domain.SystemActor;
+import com.manga.agent.model.AgentModelProviderRegistry;
 import com.manga.entity.AgentProfileRecord;
 import com.manga.entity.AgentProfileVersion;
 import com.manga.repository.AgentProfileRepository;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.core.io.DefaultResourceLoader;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -20,16 +26,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 验证管理目录汇总返回中文展示名称、能力白名单摘要以及能力元数据。
+ * 验证内置提示词升级、管理目录摘要与能力元数据。
  */
 class AgentProfileManagementServiceTests {
 
     private AgentProfileRepository repository;
     private AgentProfileDefinitionCodec codec;
     private CapabilityRegistry capabilityRegistry;
+    private BuiltInAgentProfileSource builtIns;
     private AgentProfileManagementService service;
 
     @BeforeEach
@@ -37,13 +47,64 @@ class AgentProfileManagementServiceTests {
         repository = mock(AgentProfileRepository.class);
         codec = new AgentProfileDefinitionCodec(new ObjectMapper(), mock(Validator.class));
         capabilityRegistry = mock(CapabilityRegistry.class);
+        builtIns = new BuiltInAgentProfileSource(new CreativeAgentProperties(
+                "classpath:agent/profiles/manga-director-system.md", 1, 12, 32768), new DefaultResourceLoader());
         service = new AgentProfileManagementService(
                 repository,
                 codec,
-                mock(AgentProfileDefinitionValidator.class),
+                new AgentProfileDefinitionValidator(capabilityRegistry, mock(AgentModelProviderRegistry.class), codec),
                 mock(AgentProfileManagementProperties.class),
-                mock(BuiltInAgentProfileSource.class),
+                builtIns,
                 capabilityRegistry);
+    }
+
+    @Test
+    void shouldUpgradeSystemStoryPromptsOnlyOnceAndUsePublishedContentAtRuntime() {
+        existingProfiles(SystemActor.CREATIVE_RUNTIME.code());
+
+        service.initializeBuiltIns();
+        service.initializeBuiltIns();
+
+        var published = ArgumentCaptor.forClass(AgentProfileVersion.class);
+        verify(repository, times(6)).create(published.capture());
+        verify(repository, times(6)).update(any(AgentProfileRecord.class));
+        verify(repository, times(6)).append(any());
+        for (var version : published.getAllValues()) {
+            when(repository.lockVersion(version.getProfileKey(), version.getVersionNo())).thenReturn(version);
+        }
+        var runtime = new DatabaseAgentProfileSource(repository, codec);
+        for (var key : AgentProfileKey.values()) {
+            if (!key.isStoryAgent()) continue;
+            var active = runtime.require(key);
+            assertThat(active.version()).isEqualTo(builtIns.require(key).version()).isGreaterThan(1L);
+            assertThat(active.systemPrompt()).isEqualTo(builtIns.require(key).systemPrompt());
+        }
+    }
+
+    @Test
+    void shouldLeaveAdministratorManagedPromptsUntouchedEvenWhenBuiltInsAreNewer() {
+        existingProfiles(CreativeActor.user(1L));
+
+        service.initializeBuiltIns();
+
+        verify(repository, never()).create(any());
+        verify(repository, never()).update(any(AgentProfileRecord.class));
+        verify(repository, never()).update(any(AgentProfileVersion.class));
+        verify(repository, never()).append(any());
+    }
+
+    private void existingProfiles(String updatedBy) {
+        for (var key : AgentProfileKey.values()) {
+            var profile = new AgentProfileRecord();
+            profile.setProfileKey(key.code());
+            profile.setBuiltIn(true);
+            profile.setEnabled(true);
+            profile.setLastVersion(1L);
+            profile.setActiveVersion(1L);
+            profile.setRevision(1L);
+            profile.setUpdatedBy(updatedBy);
+            when(repository.lock(key.code())).thenReturn(profile);
+        }
     }
 
     @Test
@@ -82,9 +143,9 @@ class AgentProfileManagementServiceTests {
                 "章节资产识别师",
                 "识别章节资产",
                 "system prompt",
-                CapabilityName.chapterAssetCapabilities(),
-                AgentPermissionPolicy.AUTOMATION,
-                12,
+                Set.of(),
+                AgentPermissionPolicy.READ_ONLY,
+                1,
                 new AgentModelPolicy(AgentModelSelection.USER_DEFAULT, Set.of(), Set.of()));
 
         AgentProfileVersion directorSnapshot = new AgentProfileVersion();
@@ -109,7 +170,7 @@ class AgentProfileManagementServiceTests {
                 .containsExactlyInAnyOrder(CapabilityName.GET_PROJECT_OVERVIEW, CapabilityName.PROPOSE_SCRIPT_CHANGE);
         assertThat(summaries.get(1).displayName()).isEqualTo("章节资产识别师");
         assertThat(summaries.get(1).role()).isEqualTo(AgentProfileKey.CHAPTER_ASSET_EXTRACTOR);
-        assertThat(summaries.get(1).capabilities()).containsExactlyInAnyOrderElementsOf(CapabilityName.chapterAssetCapabilities());
+        assertThat(summaries.get(1).capabilities()).isEmpty();
     }
 
     @Test

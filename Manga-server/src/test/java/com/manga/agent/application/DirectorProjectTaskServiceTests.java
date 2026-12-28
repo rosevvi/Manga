@@ -23,6 +23,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -53,7 +54,7 @@ class DirectorProjectTaskServiceTests {
         service.start(task, context);
 
         var commands = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
-        verify(admission, times(2)).admit(commands.capture());
+        verify(admission, times(2)).admitFromAssistant(commands.capture(), eq(context.runId()));
         assertThat(commands.getAllValues()).hasSize(2).allSatisfy(command -> {
             assertThat(command.requestId()).isEqualTo(commands.getAllValues().getFirst().requestId());
             assertThat(command.userId()).isEqualTo(USER);
@@ -80,7 +81,9 @@ class DirectorProjectTaskServiceTests {
         service.start(task, fullAccessContext);
 
         var commands = ArgumentCaptor.forClass(StartCreativeRunCommand.class);
-        verify(admission, times(2)).admit(commands.capture());
+        var parents = ArgumentCaptor.forClass(String.class);
+        verify(admission, times(2)).admitFromAssistant(commands.capture(), parents.capture());
+        assertThat(parents.getAllValues()).containsExactly(assistedContext.runId(), fullAccessContext.runId());
         assertThat(commands.getAllValues().get(0).autoApplyChanges()).isFalse();
         assertThat(commands.getAllValues().get(0).autoApproveRiskyChanges()).isFalse();
         assertThat(commands.getAllValues().get(1).autoApplyChanges()).isTrue();

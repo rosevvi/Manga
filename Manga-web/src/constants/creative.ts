@@ -20,8 +20,6 @@ export const CREATIVE_TOOL_LABEL: Readonly<Record<string, string>> = Object.free
   list_project_assets: '读取项目资产',
   list_generation_options: '读取生成模型选项',
   list_generation_jobs: '查询生成作业',
-  read_chapter_asset_context: '读取章节与资产目录',
-  register_chapter_assets: '登记章节资产',
 })
 
 /** Creative Run 的业务操作，与后端 CreativeOperationType 对齐。 */

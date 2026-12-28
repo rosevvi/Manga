@@ -21,6 +21,10 @@ public class ProjectAsset {
     private ProjectAssetKind assetKind;
     /** 资产名称。 */
     private String displayName;
+    /** 项目别称及场景、角色的分类。 */
+    private String aliasesJson;
+    private String sceneRealityType;
+    private String roleImportance;
     /** 资产概述。 */
     private String overview;
     /** 角色定位。 */

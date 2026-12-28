@@ -21,7 +21,7 @@ export interface ExtraPromptSection {
 }
 
 export interface ParsedModularPrompt {
-  /** 是否成功识别出模块化结构（含至少 1 个规范标签且无前导散文，或含至少 2 个标签）。 */
+  /** 至少识别一个规范标签，且没有无法保留的前导散文。 */
   structured: boolean
   /** 文本是否为空白。 */
   empty: boolean
@@ -37,7 +37,7 @@ const CHARACTER_BASE_SPEC_FRAMING: VisualPromptSectionSpec = {
   group: 'spec',
   placeholder: '设定图模式、0°/90°/180° 正交视角、居中不裁切、8% 留白',
   rows: 2,
-  aliases: ['Sheet Mode & Orthographic Framing', 'Reference Lock & Orthographic Framing', '三视图布局', '六宫格布局', '镜头构图', '构图与视角', '多角度布局'],
+  aliases: ['Sheet Mode & Orthographic Framing', 'Reference Lock & Orthographic Framing', '视图与构图', '三视图布局', '六宫格布局', '镜头构图', '构图与视角', '多角度布局'],
 }
 
 const ART_STYLE_SPEC: VisualPromptSectionSpec = {
@@ -347,10 +347,13 @@ function normalizeTag(tag: string): string {
   return tag.trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
+const ASSET_DESCRIPTION: VisualPromptSectionSpec = {
+  key: 'asset', zhTag: '资产设定', group: 'creative', rows: 4, placeholder: '主体的形象、外观与材质',
+}
+
 /** 返回指定视觉类型对应的标准模块定义；未知类型回退至 FRONT。 */
 export function getVisualPromptSchema(visualKind?: string | null): VisualPromptSectionSpec[] {
-  if (!visualKind) return VISUAL_SCHEMAS.FRONT
-  return VISUAL_SCHEMAS[visualKind] ?? VISUAL_SCHEMAS.FRONT
+  return [ASSET_DESCRIPTION, ...(VISUAL_SCHEMAS[visualKind ?? 'FRONT'] ?? VISUAL_SCHEMAS.FRONT)]
 }
 
 /** 将分模块提示词解析为结构化键值，保留未识别的自定义标签行以防内容丢失。 */
@@ -407,7 +410,7 @@ export function parseModularPrompt(text: string | null | undefined, visualKind?:
     }
   }
 
-  const structured = matchedCount >= 2 || (matchedCount === 1 && leadingOrphanLines === 0)
+  const structured = matchedCount > 0 && leadingOrphanLines === 0
   return { structured, empty: false, values, extras }
 }
 

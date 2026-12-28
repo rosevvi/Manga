@@ -12,6 +12,8 @@ export interface ChapterImageTypeOption {
 export interface ChapterVisualItem {
   id: number
   visualKind: string
+  variantId?: number | null
+  viewTemplateId?: number | null
   displayName?: string
   label: string
   prompt?: string
@@ -38,7 +40,31 @@ export interface ChapterImageGroup {
   sections?: ChapterImageGroup[]
 }
 
+export interface AssetVariant {
+  id: number
+  stateName: string
+  clue: string
+  relation: string
+  actions: string
+  description: string
+  anchors: string[]
+  edited: boolean
+  revision: number
+}
+
 export interface ChapterAssetView {
+  variants: AssetVariant[]
+  occurrences: Array<{
+    variantId: number
+    sceneId?: string
+    blockId?: string
+    quote: string
+    origin: 'SOURCE' | 'AI' | 'USER'
+  }>
+  aliases: string[]
+  sourceClues: string[]
+  sceneRealityType?: string
+  roleImportance?: string
   id: number
   assetKind?: string
   category: string
@@ -77,6 +103,9 @@ const visualGroups: Record<string, Array<{ id: string; title: string; types: Cha
   [CHAPTER_ASSET_CATEGORY.SCENE]: [groupDef('scene-design', '场景设定图', 'SCENE_DESIGN')],
   [CHAPTER_ASSET_CATEGORY.PROP]: [groupDef('prop-design', '道具设定图', 'PROP_DESIGN')],
 }
+
+export const imageViewKinds: ChapterImageTypeOption[] = Object.values(visualGroups)
+  .flatMap(groups => groups.flatMap(group => [...group.types, ...(group.sections ?? []).flatMap(section => section.types)]))
 
 export const ASSET_DETAILS: Record<string, Array<[string, string, number]>> = {
   [CHAPTER_ASSET_CATEGORY.CHARACTER]: [
@@ -129,6 +158,10 @@ export function chapterAssetView(asset: any, category: string): ChapterAssetView
 
   return {
     ...asset,
+    variants: asset.variants ?? [],
+    occurrences: asset.occurrences ?? [],
+    aliases: asset.aliases ?? [],
+    sourceClues: asset.sourceClues ?? [],
     category,
     parentAssetId: asset.fields?.parentAssetId ?? null,
     spatialRelation: asset.fields?.spatialRelation ?? null,

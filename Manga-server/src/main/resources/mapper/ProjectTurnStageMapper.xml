@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.ProjectTurnStageMapper">
+    <select id="forTurns" resultType="com.manga.entity.ProjectTurnStage">
+        SELECT id, turn_id, chapter_id, chapter_title, stage_key, run_id, agent, status, model,
+               summary, error_message, started_at, finished_at
+        FROM manga_project_turn_stage WHERE turn_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id
+    </select>
+    <select id="thoughtStage" resultType="long">
+        SELECT id FROM manga_project_turn_stage
+        WHERE stage_key = #{stageKey}
+        <choose>
+            <when test="runId != null">AND run_id = #{runId}</when>
+            <otherwise>
+                AND turn_id = #{turnId}
+                <if test="chapterId != null">AND chapter_id = #{chapterId}</if>
+            </otherwise>
+        </choose>
+    </select>
+    <insert id="startThought" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO manga_project_model_thought (stage_id, label, analysis_text)
+        VALUES (#{stageId}, #{label}, #{text})
+    </insert>
+    <update id="appendThought">
+        UPDATE manga_project_model_thought SET analysis_text = CONCAT(analysis_text, #{text}) WHERE id = #{id}
+    </update>
+    <select id="thoughts" resultType="com.manga.entity.ProjectModelThought">
+        SELECT id, stage_id, label, analysis_text AS text
+        FROM manga_project_model_thought
+        WHERE stage_id IN (SELECT id FROM manga_project_turn_stage WHERE turn_id = #{turnId})
+        ORDER BY id
+    </select>
+    <update id="stop">
+        UPDATE manga_project_turn_stage SET status = 'SKIPPED', finished_at = CURRENT_TIMESTAMP, summary = #{reason}
+        WHERE turn_id = #{turnId} AND chapter_id = #{chapterId} AND status IN ('PENDING', 'RUNNING')
+    </update>
+    <update id="saveStory">
+        UPDATE manga_project_turn_stage
+        SET status = #{status}, chapter_title = COALESCE(#{chapterTitle}, chapter_title),
+            model = #{model}, summary = #{summary}, error_message = #{errorMessage},
+            started_at = #{startedAt}, finished_at = #{finishedAt}
+        WHERE turn_id = #{turnId} AND stage_key = #{stageKey} AND status != 'SKIPPED'
+        <if test="chapterId != null">AND chapter_id = #{chapterId}</if>
+    </update>
+    <update id="updateRunStage">
+        UPDATE manga_project_turn_stage SET status = #{status}, model = #{model}, summary = #{summary},
+              started_at = #{startedAt}, finished_at = #{finishedAt}
+        WHERE run_id = #{runId} AND stage_key = #{stageKey} AND status != 'SKIPPED'
+    </update>
+</mapper>

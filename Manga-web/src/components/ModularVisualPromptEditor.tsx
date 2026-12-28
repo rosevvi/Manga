@@ -2,7 +2,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, FileText, LayoutGrid, SlidersHorizontal } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import { useImagePrompt, useStudioStyle } from './useImagePrompt'
+import { useImagePrompt } from './useImagePrompt'
 import {
   getVisualPromptSchema,
   parseModularPrompt,
@@ -12,15 +12,13 @@ import {
 } from './visualPromptSections'
 
 type EditorMode = 'modular' | 'raw'
-type UserModeChoice = 'auto' | EditorMode
 
 export interface ModularVisualPromptEditorProps {
   label: string
   required?: boolean
   value: string
   limit: number
-  accessToken: string
-  projectId: number | string
+  style?: string
   visualKind?: string | null
   disabled?: boolean
   readOnly?: boolean
@@ -32,15 +30,13 @@ export default function ModularVisualPromptEditor({
   required,
   value,
   limit,
-  accessToken,
-  projectId,
+  style,
   visualKind,
   disabled = false,
   readOnly = false,
   onChange,
 }: ModularVisualPromptEditorProps) {
-  const art = useStudioStyle(accessToken, projectId, !readOnly)
-  const editor = useImagePrompt(visualKind ?? '', readOnly ? null : art?.style, value, onChange, disabled)
+  const editor = useImagePrompt(visualKind ?? '', readOnly ? null : style, value, onChange, disabled)
   const schemaKey = visualKind ?? 'FRONT'
   return (
     <ModularPromptBody
@@ -78,7 +74,7 @@ function ModularPromptBody({
   instructionBar,
 }: ModularPromptBodyProps) {
   const rawInputId = useId()
-  const [userMode, setUserMode] = useState<UserModeChoice>('auto')
+  const [effectiveMode, setUserMode] = useState<EditorMode>('raw')
   const [specsOpen, setSpecsOpen] = useState(false)
 
   const schema = useMemo(() => getVisualPromptSchema(schemaKey), [schemaKey])
@@ -93,10 +89,6 @@ function ModularPromptBody({
   if (parsed.values.projectStyle) {
     specSpecs.unshift({ key: 'projectStyle', zhTag: '统一画风', placeholder: '本图画风', group: 'spec', rows: 3 })
   }
-
-  const effectiveMode: EditorMode = userMode === 'auto'
-    ? (parsed.empty || parsed.structured ? 'modular' : 'raw')
-    : userMode
 
   // 维护本地草稿键值，避免打字末尾输入空格时被 serialize trim 吞掉；外部值/语言变化时零闪烁同步
   const [editorState, setEditorState] = useState<{

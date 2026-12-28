@@ -80,9 +80,5 @@ export function studioApi(token: string, project: number | string) {
     style: () => authorizedRequest<{
       name: string; style: string; medium: string; color: string; url: string; preview: string
     }>(token, base + '/style'),
-    read: <T,>(key: string) => authorizedRequest<T>(token, `${base}/drafts/${key}`),
-    save: <T,>(key: string, value: T) => authorizedRequest<T>(token, `${base}/drafts/${key}`, {
-      method: 'PUT', body: JSON.stringify(value),
-    }),
   }
 }

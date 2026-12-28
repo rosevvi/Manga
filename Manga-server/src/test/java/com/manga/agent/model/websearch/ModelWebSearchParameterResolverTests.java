@@ -1,6 +1,7 @@
 package com.manga.agent.model.websearch;
 
 import com.manga.agent.blueprint.ModelSnapshot;
+import com.manga.agent.model.AgentChatParameters;
 import com.manga.agent.model.OpenAiCompatibleChatModelProvider;
 import com.manga.agent.model.OwnedChatModel;
 import com.manga.common.constant.ModelWebSearchConstants;
@@ -74,7 +75,7 @@ class ModelWebSearchParameterResolverTests {
 
     @Test
     void shouldAttachWebSearchAdditionalBodyParamsToOpenAiChatModel() {
-        OpenAiCompatibleChatModelProvider provider = new OpenAiCompatibleChatModelProvider(resolver);
+        OpenAiCompatibleChatModelProvider provider = new OpenAiCompatibleChatModelProvider(new AgentChatParameters(resolver, 16384));
         AiProviderConfig config = AiProviderConfig.builder()
                 .id(10L)
                 .providerType(AiProviderType.DASHSCOPE)
@@ -98,7 +99,8 @@ class ModelWebSearchParameterResolverTests {
             GenerateOptions options = (GenerateOptions) ReflectionTestUtils.getField(chatModel, "configuredOptions");
             assertThat(options).isNotNull();
             assertThat(options.getAdditionalBodyParams())
-                    .containsEntry(ModelWebSearchConstants.PARAM_ENABLE_SEARCH, Boolean.TRUE);
+                    .containsEntry(ModelWebSearchConstants.PARAM_ENABLE_SEARCH, Boolean.TRUE)
+                    .containsEntry("max_tokens", 16384);
         }
     }
 }

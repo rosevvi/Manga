@@ -10,27 +10,23 @@ export const AGENT_PROFILE_NAV = 'agent-profiles'
 /** 管理审计页长度，与服务端固定分页保持一致。 */
 export const AGENT_AUDIT_PAGE_SIZE = 50
 export const AGENT_ROLE_LABEL: Readonly<Record<string, string>> = Object.freeze({
-  manga_director: '创作导演',
+  manga_director: '项目管理助手',
   story_analyst: '剧本解析',
   screenwriter: '剧本编剧',
+  asset_visual_designer: '资产视觉设定师',
   chapter_asset_extractor: '章节资产识别师',
+  storyboard_planner: '剧本分镜',
+  performance_director: '演出导演',
 })
-/** 剧本解析和编剧只接收文本，一次返回结构化结果。 */
+/** 剧本制作岗位只接收文本，一次返回结构化结果。 */
 export function isStoryAgent(role: string): boolean {
-  return role === 'story_analyst' || role === 'screenwriter'
+  return role !== 'manga_director' && Object.hasOwn(AGENT_ROLE_LABEL, role)
 }
 
-/** 章节资产识别能力仅供资产识别师使用。 */
-export const IMPORT_ASSET_TOOLS = new Set(['read_chapter_asset_context', 'register_chapter_assets'])
 /** 管理员可配置的模型选择策略。 */
 export const AGENT_MODEL_SELECTION_LABEL: Readonly<Record<string, string>> = Object.freeze({
   USER_DEFAULT: '用户默认模型',
   USER_SELECTABLE: '用户可选模型',
-})
-/** 内置 Agent 的中文兜底名称，后端返回 displayName 时优先使用后端值。 */
-export const AGENT_PROFILE_FALLBACK_LABEL: Readonly<Record<string, string>> = Object.freeze({
-  ...AGENT_ROLE_LABEL,
-  manga_director: '项目管理助手',
 })
 /** 业务权限显示名称。 */
 export const AGENT_PERMISSION_LABEL: Readonly<Record<string, string>> = Object.freeze({
@@ -74,7 +70,7 @@ export function agentDisplayName(
   const custom = profile?.displayName?.trim()
   if (custom) return custom
   const id = profile?.profileId?.trim() || ''
-  if (id && AGENT_PROFILE_FALLBACK_LABEL[id]) return AGENT_PROFILE_FALLBACK_LABEL[id]
+  if (id && AGENT_ROLE_LABEL[id]) return AGENT_ROLE_LABEL[id]
   const role = profile?.role?.trim() || ''
   if (role && AGENT_ROLE_LABEL[role]) return AGENT_ROLE_LABEL[role]
   return id || '未命名 Agent'

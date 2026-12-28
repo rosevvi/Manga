@@ -9,5 +9,5 @@ public interface StoryChapterMapper extends BaseMapper<StoryChapter> {
     List<StoryChapter> progress(long projectId);
     List<Long> pendingProjects();
     int advance(StoryChapter work);
-    void interruptRunning();
+    List<StoryChapter> running();
 }

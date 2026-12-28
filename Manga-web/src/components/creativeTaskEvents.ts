@@ -2,12 +2,16 @@
 export const OPEN_CREATIVE_TASK = 'manga:open-creative-task'
 export const CHAPTER_EXTRACTION_STARTED = 'manga:chapter-extraction-started'
 
-/** 定位一个已持久化任务；未指定 Run 时打开任务列表。 */
+/** 定位一个已持久化任务；未指定 Run 时打开项目对话。 */
 export function openCreativeTask(runId?: string | null, projectId?: string | number | null): void {
   window.dispatchEvent(new CustomEvent(OPEN_CREATIVE_TASK, { detail: { runId, projectId } }))
 }
 
 export const RUN_STATUS_LABEL: Readonly<Record<string, string>> = Object.freeze({
+  PENDING: '等待中',
+  SKIPPED: '已跳过',
+  BLOCKED: '等待前章',
+  STALE: '待更新',
   QUEUED: '等待执行',
   ACTIVE: '运行中',
   WAITING: '等待中',

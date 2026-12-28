@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.AssetVariantMapper">
+    <select id="findByAssets" resultType="com.manga.entity.AssetVariant">
+        SELECT id, asset_id, state_name, clue, relation_text, actions, description, anchors_json, edited, revision
+        FROM manga_asset_variant
+        WHERE asset_id IN
+        <foreach collection="assetIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY asset_id, id
+    </select>
+
+    <update id="updateClues">
+        UPDATE manga_asset_variant
+        SET clue = #{clue}, relation_text = #{relationText}, actions = #{actions}
+        WHERE id = #{id} AND edited = FALSE AND description IS NULL
+    </update>
+
+    <update id="saveDesign">
+        UPDATE manga_asset_variant
+        SET description = #{description}, anchors_json = #{anchorsJson},
+            relation_text = #{relationText}, actions = #{actions}, edited = #{edited}, revision = revision + 1
+        WHERE id = #{id} AND asset_id = #{assetId} AND revision = #{revision}
+    </update>
+</mapper>

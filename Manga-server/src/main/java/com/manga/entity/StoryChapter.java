@@ -11,6 +11,7 @@ import lombok.Data;
 public class StoryChapter {
     @TableId(type = IdType.INPUT)
     private Long chapterId;
+    private Long turnId;
     private Long projectId;
     private Long ownerId;
     private Long version;

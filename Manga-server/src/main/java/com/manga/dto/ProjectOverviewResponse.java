@@ -16,6 +16,8 @@ public record ProjectOverviewResponse(
         ProjectOverviewStyleResponse artStyle,
         /** 项目级剧本和资产统计。 */
         ProjectOverviewPipelineResponse pipeline,
+        /** 只统计当前制作版本对应的分镜与导演脚本。 */
+        BoardProgress boards,
         /** 跨章节共用的视觉资产库。 */
         ProjectOverviewAssetsResponse assets,
         /** 按剧本顺序排列的章节进度。 */

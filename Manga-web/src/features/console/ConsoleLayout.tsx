@@ -430,6 +430,7 @@ export default function ConsoleLayout({
               projectId={selectedProjectId}
               initialStage={projectStage}
               initialChapterId={selectedChapterId}
+              storyboardChapterId={Number(new URLSearchParams(location.search).get('chapter')) || null}
               onBack={() => { void selectNavigation('projects') }}
               onNavigateStage={navigateProjectStage}
               onNavigateChapter={openChapter}

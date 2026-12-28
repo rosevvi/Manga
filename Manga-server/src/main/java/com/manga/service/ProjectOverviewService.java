@@ -19,6 +19,7 @@ import com.manga.entity.AssetVisual;
 import com.manga.entity.CreativeArtifact;
 import com.manga.entity.ProjectAsset;
 import com.manga.entity.ScriptChapterAssetRef;
+import com.manga.mapper.StoryboardMapper;
 import com.manga.repository.CreativeChangeSetRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.ProjectAssetRepository;
@@ -55,6 +56,7 @@ public class ProjectOverviewService {
     private final ScriptTaskService scriptTaskService;
     private final MediaStorageService mediaStorageService;
     private final ArtStylePresetService presets;
+    private final StoryboardMapper boards;
 
     /** 校验项目访问权限后，按当前用户范围读取任务和产物。 */
     public ProjectOverviewResponse getOverview(long projectId) {
@@ -71,6 +73,7 @@ public class ProjectOverviewService {
                 .workflowStage(project.workflowStage())
                 .artStyle(resolveStyle(project))
                 .pipeline(buildPipeline(script, chapters, assets.summary()))
+                .boards(boards.progress(projectId))
                 .assets(assets.summary())
                 .chapters(buildChapterProgress(chapters, assets))
                 .attention(buildAttention(projectId, userId))

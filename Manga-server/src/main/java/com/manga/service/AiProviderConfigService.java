@@ -804,7 +804,7 @@ public class AiProviderConfigService {
         if (modelType != null && modelType != AiModelType.TEXT) {
             return ModelWebSearchMode.DISABLED;
         }
-        return ModelWebSearchMode.resolve(requested == null ? current : requested);
+        return requested != null ? requested : Objects.requireNonNullElse(current, ModelWebSearchMode.AUTO);
     }
 
     /** 描述模型列表响应中是否找到目标模型，以及响应是否像模型列表。 */

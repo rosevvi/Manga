@@ -1,13 +1,11 @@
 package com.manga.controller;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.prompt.ProjectArtStyleResolver;
 import com.manga.common.api.ApiResponse;
 import com.manga.common.security.SecurityUtils;
 import com.manga.dto.AssetCandidate;
 import com.manga.dto.StudioStyle;
-import com.manga.mapper.StudioMapper;
 import com.manga.service.AssetImageHistoryService;
 import com.manga.service.MediaStorageService;
 import com.manga.service.ProjectService;
@@ -26,7 +24,6 @@ import java.util.Objects;
 @RequestMapping("/api/v1/projects/{projectId}/studio")
 public class StudioController {
     private final ProjectService projects;
-    private final StudioMapper mapper;
     private final ChangeSetCodec codec;
     private final AssetImageHistoryService images;
     private final ProjectArtStyleResolver styles;
@@ -59,19 +56,5 @@ public class StudioController {
         var preview = url == null ? null : storage.previewUserImage(url, project.getOwnerUserId());
         return ApiResponse.success(new StudioStyle(style == null ? null : style.name(), style == null ? null : style.imageStyle(),
                 bible.path("renderingMedium").asText(""), bible.path("colorScript").asText(""), url, preview));
-    }
-
-    @GetMapping("/drafts/adaptation")
-    public ApiResponse<JsonNode> draft(@PathVariable long projectId) {
-        projects.requireAccessibleProject(projectId, SecurityUtils.requireCurrentUserId());
-        String document = mapper.draft(projectId, "adaptation");
-        return ApiResponse.success(codec.tree(document == null ? "{}" : document));
-    }
-
-    @PutMapping("/drafts/adaptation")
-    public ApiResponse<JsonNode> save(@PathVariable long projectId, @RequestBody JsonNode draft) {
-        projects.requireOwnedProject(projectId, SecurityUtils.requireCurrentUserId());
-        mapper.saveDraft(projectId, "adaptation", codec.write(draft));
-        return ApiResponse.success(draft);
     }
 }

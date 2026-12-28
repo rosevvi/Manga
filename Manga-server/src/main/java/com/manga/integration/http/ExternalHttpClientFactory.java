@@ -57,9 +57,19 @@ public class ExternalHttpClientFactory {
     /** 图片等大响应使用有界缓冲、独立超时和禁止重定向的客户端，避免凭据转发和无限占用内存。 */
     public WebClient createBoundedWebClient(String baseUrl, ExternalProxySettings proxySettings,
             Duration timeout, int maxResponseBytes) {
+        return boundedClient(baseUrl, createReactorClient(proxySettings), timeout, maxResponseBytes);
+    }
+
+    /** 多分钟的连续生成任务不复用上次的长连接，避免下一轮请求写入已被网关回收的连接。 */
+    public WebClient createModelClient(String baseUrl, ExternalProxySettings proxySettings,
+                                       Duration timeout, int maxResponseBytes) {
+        return boundedClient(baseUrl, createReactorClient(proxySettings).keepAlive(false), timeout, maxResponseBytes);
+    }
+
+    private WebClient boundedClient(String baseUrl, HttpClient client, Duration timeout, int maxResponseBytes) {
         return WebClient.builder().baseUrl(normalizeBaseUrl(baseUrl))
-                .clientConnector(new ReactorClientHttpConnector(createReactorClient(proxySettings)
-                        .responseTimeout(timeout).followRedirect(false).disableRetry(true)))
+                .clientConnector(new ReactorClientHttpConnector(client
+                        .responseTimeout(timeout.isZero() ? null : timeout).followRedirect(false).disableRetry(true)))
                 .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(maxResponseBytes))
                 .build();
     }

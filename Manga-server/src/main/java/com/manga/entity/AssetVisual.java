@@ -22,6 +22,11 @@ public class AssetVisual {
     private Long projectAssetId;
     /** 图片类型及所属分组。 */
     private AssetVisualKind visualKind;
+    /** 记录构图与形态来源。生图始终使用已保存的正文。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long viewTemplateId;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long variantId;
     /** 图片名称。 */
     private String displayName;
     /** 当前图片产物，生成成功后替换。 */

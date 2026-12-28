@@ -78,11 +78,11 @@ public class ListProjectAssetsCapability extends AbstractProjectReadCapability {
     /** 图片项只提供业务标识和生成设置，临时预览地址留在浏览器。 */
     private record Visual(long id, AssetVisualKind visualKind, String displayName, String prompt, String negativePrompt,
             Integer imageWidth, Integer imageHeight, GenerationProviderKey provider, Long modelConfigId, String modelName,
-            List<Long> referenceVisualIds, Long currentArtifactId, boolean busy) {
+            List<Long> referenceVisualIds, Long currentArtifactId, boolean busy, Long viewTemplateId, Long variantId) {
         private static Visual from(ProjectAssetContracts.Visual visual) {
             return new Visual(visual.id(), visual.visualKind(), visual.displayName(), visual.prompt(), visual.negativePrompt(),
                     visual.imageWidth(), visual.imageHeight(), visual.provider(), visual.modelConfigId(), visual.modelName(),
-                    visual.referenceVisualIds(), visual.currentArtifactId(), visual.busy());
+                    visual.referenceVisualIds(), visual.currentArtifactId(), visual.busy(), visual.viewTemplateId(), visual.variantId());
         }
     }
 }

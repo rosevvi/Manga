@@ -50,6 +50,7 @@ public class ImageGenerationConfigService {
         GenerationConfigSnapshot snapshot = null;
         if (input.provider() == GenerationProviderKey.FAKE) {
             if (!GenerationConstants.FAKE_MODEL.equals(input.model())) throw new BusinessException(GenerationError.INVALID);
+            if (!input.references().isEmpty()) throw new BusinessException(GenerationError.REFERENCES_UNSUPPORTED);
         } else {
             ResolvedAiProviderConfig config = resolve(input.provider(), input.configId(), userId);
             if (!Objects.equals(config.defaultModel(), input.model())) throw new BusinessException(GenerationError.INVALID);
@@ -63,7 +64,7 @@ public class ImageGenerationConfigService {
             if (!sizes.contains(input.width() + "x" + input.height())) throw new BusinessException(GenerationError.INVALID);
         }
         return new ImageGenerationChange(input.provider(),
-                input.provider() == GenerationProviderKey.FAKE ? null : input.configId(), input.model(), input.prompt().trim(),
+                input.provider() == GenerationProviderKey.FAKE ? null : input.configId(), input.model(), input.prompt(),
                 input.width(), input.height(), snapshot, input.references());
     }
 

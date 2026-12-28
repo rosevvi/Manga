@@ -30,6 +30,8 @@ public class CreativeConversation {
     private Long userId;
     /** 可选的绑定项目主键。 */
     private Long projectId;
+    /** 普通用户对话标记。管理端独立沙箱不占用项目的会话名额。 */
+    private Boolean assistantChat;
     /** 会话标题。 */
     private String title;
     /** 会话当前状态。 */

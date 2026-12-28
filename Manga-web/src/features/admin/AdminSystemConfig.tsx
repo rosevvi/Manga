@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ImageIcon, LoaderCircle, Palette, Plus, RefreshCw, Save, Search, Trash2 } from 'lucide-react'
+import { Frame, ImageIcon, LoaderCircle, Palette, Plus, RefreshCw, Save, Search, Trash2 } from 'lucide-react'
+import { Tabs } from 'radix-ui'
 import {
   deleteSystemArtStyle, getSystemArtStyles, saveSystemArtStyle,
   type ArtStyleInput, type ArtStylePreset,
@@ -18,6 +19,7 @@ import { getErrorMessage } from '@/lib/errors'
 import { queryKeys } from '@/lib/queryClient'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toastStore'
+import AdminImageViews from './AdminImageViews'
 
 const promptFields = [
   { key: 'imagePromptZh', label: '统一核心画风', placeholder: '角色、场景和道具共用。描述媒介、线条、上色与写实程度，避免限定背景或机位。' },
@@ -39,6 +41,34 @@ function toInput(preset?: ArtStylePreset): ArtStyleInput {
 }
 
 export default function AdminSystemConfig({ accessToken }: { accessToken: string }) {
+  return (
+    <Tabs.Root defaultValue="styles" className="mx-auto w-full max-w-[1320px] space-y-4 px-1 pb-10 text-[13px] animate-studio-fade">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[19px] font-semibold tracking-tight text-zinc-50">系统配置</h1>
+        <Tabs.List aria-label="系统配置" className="flex gap-1 rounded-xl border border-white/[0.08] bg-[#111113] p-1">
+          <Tabs.Trigger value="styles" asChild>
+            <Button variant="ghost" size="sm" className="data-[state=active]:bg-white data-[state=active]:text-black">
+              <Palette size={14} />画面媒介
+            </Button>
+          </Tabs.Trigger>
+          <Tabs.Trigger value="views" asChild>
+            <Button variant="ghost" size="sm" className="data-[state=active]:bg-white data-[state=active]:text-black">
+              <Frame size={14} />图片视图模板
+            </Button>
+          </Tabs.Trigger>
+        </Tabs.List>
+      </header>
+      <Tabs.Content value="styles" forceMount className="space-y-4 data-[state=inactive]:hidden">
+        <ArtStyleSettings accessToken={accessToken} />
+      </Tabs.Content>
+      <Tabs.Content value="views">
+        <AdminImageViews accessToken={accessToken} />
+      </Tabs.Content>
+    </Tabs.Root>
+  )
+}
+
+function ArtStyleSettings({ accessToken }: { accessToken: string }) {
   const client = useQueryClient()
   const confirm = useWorkspaceConfirm()
   const [search, setSearch] = useState('')
@@ -95,12 +125,9 @@ export default function AdminSystemConfig({ accessToken }: { accessToken: string
   }
 
   return (
-    <section className="mx-auto w-full max-w-[1320px] space-y-4 px-1 pb-10 text-[13px] animate-studio-fade">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <h1 className="text-[19px] font-semibold tracking-tight text-zinc-50">系统配置</h1>
-          <p className="text-xs text-zinc-400">管理所有项目共用的画面媒介。可在资产生图时锁定项目画风。</p>
-        </div>
+    <>
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <p className="text-xs text-zinc-400">已启用 {items.filter(item => item.enabled).length} / {items.length} · 所有项目共用，资产生图时可锁定项目画风。</p>
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" disabled={busy || query.isFetching}
             onClick={async () => {
@@ -117,13 +144,6 @@ export default function AdminSystemConfig({ accessToken }: { accessToken: string
         </div>
       </header>
 
-      <div className="flex items-center gap-2 border-b border-white/[0.08] pb-3">
-        <Palette size={15} className="text-zinc-300" />
-        <h2 className="font-medium text-zinc-100">画面媒介</h2>
-        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-400">
-          已启用 {items.filter(item => item.enabled).length} / {items.length}
-        </span>
-      </div>
       {query.isError && <p role="alert" className="text-xs text-red-300">{getErrorMessage(query.error)}</p>}
       {query.isPending && <LoaderCircle className="mx-auto mt-12 animate-spin text-zinc-400" />}
       {query.data && <div className="grid grid-cols-1 gap-5 lg:grid-cols-[272px_minmax(0,1fr)]">
@@ -228,6 +248,6 @@ export default function AdminSystemConfig({ accessToken }: { accessToken: string
           </form>
         ) : <p className="py-12 text-center text-xs text-zinc-400">点击「新增媒介」开始配置。</p>}
       </div>}
-    </section>
+    </>
   )
 }

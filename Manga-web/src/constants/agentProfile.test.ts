@@ -8,12 +8,15 @@ import {
 import { compareAgentDefinitions } from '@/components/agentProfileComparison'
 
 describe('agentProfile helpers', () => {
-  it('recognizes the two single-turn story roles', () => {
+  it('recognizes the single-turn story roles', () => {
     expect(agentDisplayName({ profileId: 'story_analyst' })).toBe('剧本解析')
     expect(agentDisplayName({ role: 'screenwriter' })).toBe('剧本编剧')
     expect(isStoryAgent('story_analyst')).toBe(true)
     expect(isStoryAgent('screenwriter')).toBe(true)
-    expect(isStoryAgent('chapter_asset_extractor')).toBe(false)
+    expect(isStoryAgent('chapter_asset_extractor')).toBe(true)
+    expect(isStoryAgent('asset_visual_designer')).toBe(true)
+    expect(isStoryAgent('storyboard_planner')).toBe(true)
+    expect(isStoryAgent('performance_director')).toBe(true)
     expect(isStoryAgent('manga_director')).toBe(false)
   })
 

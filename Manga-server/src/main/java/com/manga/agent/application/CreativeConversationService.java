@@ -37,6 +37,12 @@ public class CreativeConversationService {
     private final CreativeMessageProjectionRepository projectionCheckpoints;
     private final CreativeMemoryProperties properties;
 
+    /** 项目首次发言前返回空，不因打开任务面板创建会话。 */
+    @Transactional(readOnly = true)
+    public String projectConversationId(long userId, long projectId) {
+        return conversations.projectConversationId(userId, projectId);
+    }
+
     /** 按创建主键倒序返回用户会话；分页不因会话更新时间变化而跳过记录。 */
     @Transactional(readOnly = true)
     public List<CreativeConversationView> list(long userId, Long projectId, Long beforeId) {

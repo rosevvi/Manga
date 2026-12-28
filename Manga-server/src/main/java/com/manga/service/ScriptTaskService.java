@@ -64,6 +64,7 @@ public class ScriptTaskService {
 
     private final MangaTaskRepository taskRepository;
     private final ScriptImportUnitService importUnits;
+    private final ProjectTimeline timeline;
     private final ScriptTaskProperties properties;
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redisTemplate;
@@ -87,8 +88,10 @@ public class ScriptTaskService {
                 throw new BusinessException(CommonResponseCode.VALIDATION_ERROR, UPLOAD_REQUEST_TOO_LARGE,
                         HttpStatus.BAD_REQUEST);
             }
+            int count = chapters == null ? 0 : chapters.size();
+            String message = count == 0 ? "导入剧本文本，共 " + payload.length() + " 字" : "导入剧本，共 " + count + " 章";
             return submitImportPayload(projectId, payload, request.sourceType(), request.afterChapterId(),
-                    chapters == null ? 0 : chapters.size(), ownerUserId, actor);
+                    count, ownerUserId, actor, message);
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to persist script import input", exception);
         }
@@ -110,7 +113,9 @@ public class ScriptTaskService {
         String payload = readUtf8Text(file);
         String normalizedSourceType = normalizeSourceType(sourceType, extension);
         try {
-            return submitImportPayload(projectId, payload, normalizedSourceType, afterChapterId, 0, ownerUserId, actor);
+            String filename = StringUtils.getFilename(originalFilename.replace('\\', '/'));
+            return submitImportPayload(projectId, payload, normalizedSourceType, afterChapterId, 0, ownerUserId, actor,
+                    "导入剧本《" + filename + "》");
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to persist script import input", exception);
         }
@@ -160,6 +165,7 @@ public class ScriptTaskService {
             task.setTotalUnits(chapters.size());
             taskRepository.update(task);
             cacheProgress(task);
+            Long turnId = timeline.importTurnId(taskId);
             Long afterChapterId = task.getAfterChapterId();
             task.setCompletedUnits(0);
             task.setFailedUnits(0);
@@ -169,7 +175,7 @@ public class ScriptTaskService {
                 taskRepository.update(task);
                 cacheProgress(task);
                 try {
-                    MangaTaskUnit unit = importUnits.importUnit(task, index, input, afterChapterId);
+                    MangaTaskUnit unit = importUnits.importUnit(task, index, input, afterChapterId, turnId);
                     if (unit.getStatus() == TaskStatus.COMPLETED) {
                         if (unit.getChapterId() != null) afterChapterId = unit.getChapterId();
                         task.setCompletedUnits(task.getCompletedUnits() + 1);
@@ -211,7 +217,7 @@ public class ScriptTaskService {
     }
 
     private TaskResponse submitImportPayload(long projectId, String payload, String sourceType, Long afterChapterId,
-            int totalUnits, long ownerUserId, String actor) throws IOException {
+            int totalUnits, long ownerUserId, String actor, String message) throws IOException {
         Path directory = Paths.get(properties.inputDirectory()).toAbsolutePath().normalize();
         Files.createDirectories(directory);
         Path file = Files.createTempFile(directory, "script-task-", totalUnits > 0 ? CHAPTER_LIST_SUFFIX : SCRIPT_TEXT_SUFFIX);
@@ -225,6 +231,7 @@ public class ScriptTaskService {
                     .sourceContentType(sourceType).afterChapterId(afterChapterId)
                     .totalUnits(totalUnits).completedUnits(0).failedUnits(0)
                     .attemptCount(0).createdBy(actor).updatedBy(actor).build());
+            timeline.imported(projectId, ownerUserId, task.getId(), message);
             cacheProgress(task);
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

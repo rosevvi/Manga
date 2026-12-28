@@ -1,4 +1,3 @@
-import { AdaptationPreferences } from './ScreenplayPanel'
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -160,7 +159,8 @@ export default function ProjectOverview({
 
   const shouldPoll = Boolean(
     overview && (
-      overview.attention.activeRunCount > 0
+      overview.boards.active > 0
+      || overview.attention.activeRunCount > 0
       || overview.attention.waitingRunCount > 0
       || overview.attention.activeScriptTaskCount > 0
       || overview.assets.items.some((item) => item.generating)
@@ -204,6 +204,9 @@ export default function ProjectOverview({
   const handleNextAction = (action: OverviewActionId) => {
     if (!overview || !nextStep) return
     switch (action) {
+      case 'storyboard':
+        void onNavigateStage?.('STORYBOARD')
+        break
       case 'open-approval':
         openCreativeTask(nextStep.targetRunId, projectId)
         break
@@ -249,7 +252,7 @@ export default function ProjectOverview({
 
   if (!overview) return null
 
-  const { project, artStyle, pipeline, assets, chapters, attention } = overview
+  const { project, artStyle, pipeline, boards, assets, chapters, attention } = overview
   const totalAttentionCount = attention.pendingApprovalCount + attention.activeRunCount + attention.activeScriptTaskCount
   const cover = project.coverPreviewUrl || project.coverUrl
   const description = project.description?.trim() || pipeline.scriptSynopsis?.trim() || ''
@@ -278,106 +281,115 @@ export default function ProjectOverview({
       />
 
       {/* 1. 顶部：作品名片 + 视觉画风卡 */}
-      <section className={cn(
-        'grid grid-cols-1 gap-3 @min-[860px]:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.9fr)]',
-        descExpanded && 'items-start',
-      )}>
-        {/* 作品名片 */}
-        <article className="@container min-w-0 space-y-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-4">
-          <div className="flex flex-col gap-4 @min-[480px]:flex-row">
-            <button
-              type="button"
-              aria-label={cover ? '预览作品封面' : '设置作品封面'}
-              onClick={() => cover ? setCoverOpen(true) : setSettingsOpen(true)}
-              className={cn(
-                'group relative flex max-w-full shrink-0 self-center items-center justify-center overflow-hidden rounded-xl bg-[#17171b] ring-1 ring-inset ring-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white @min-[480px]:max-w-[42%] @min-[480px]:self-start',
-                cover ? 'cursor-zoom-in' : 'h-32 w-full cursor-pointer hover:bg-white/[0.06] @min-[480px]:h-40 @min-[480px]:w-32',
-              )}
-            >
-              <MediaImage
-                src={cover}
-                alt={project.name}
-                showErrorText
-                fallback={
-                  <span className="flex flex-col items-center gap-1.5 text-zinc-400">
-                    <Clapperboard size={22} />
-                    <span className="text-xs">设置封面</span>
+      <section className="grid grid-cols-1 items-start gap-3 @min-[860px]:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.9fr)]">
+        <div className="@container min-w-0 space-y-3">
+          {/* 作品名片 */}
+          <article className="@container min-w-0 rounded-2xl border border-white/[0.08] bg-[#111113] p-4">
+            <div className="flex flex-col gap-4 @min-[480px]:flex-row">
+              <button
+                type="button"
+                aria-label={cover ? '预览作品封面' : '设置作品封面'}
+                onClick={() => cover ? setCoverOpen(true) : setSettingsOpen(true)}
+                className={cn(
+                  'group relative flex max-w-full shrink-0 self-center items-center justify-center overflow-hidden rounded-xl bg-[#17171b] ring-1 ring-inset ring-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white @min-[480px]:max-w-[42%] @min-[480px]:self-start',
+                  cover ? 'cursor-zoom-in' : 'h-32 w-full cursor-pointer hover:bg-white/[0.06] @min-[480px]:h-40 @min-[480px]:w-32',
+                )}
+              >
+                <MediaImage
+                  src={cover}
+                  alt={project.name}
+                  showErrorText
+                  fallback={
+                    <span className="flex flex-col items-center gap-1.5 text-zinc-400">
+                      <Clapperboard size={22} />
+                      <span className="text-xs">设置封面</span>
+                    </span>
+                  }
+                  className="h-auto max-h-56 w-auto max-w-full object-contain @min-[480px]:max-h-40"
+                />
+                {cover && (
+                  <span className="absolute right-2 bottom-2 rounded-md bg-black/60 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                    <Expand size={13} />
                   </span>
-                }
-                className="h-auto max-h-56 w-auto max-w-full object-contain @min-[480px]:max-h-40"
-              />
-              {cover && (
-                <span className="absolute right-2 bottom-2 rounded-md bg-black/60 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                  <Expand size={13} />
-                </span>
-              )}
-            </button>
+                )}
+              </button>
 
-            <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <h2 className="min-w-0 truncate text-base font-semibold text-zinc-100" title={project.name}>{project.name}</h2>
-                  <Button variant="secondary" size="sm" className="shrink-0" onClick={() => setSettingsOpen(true)}>
-                    <Pencil size={12} />
-                    <span>编辑设定</span>
-                  </Button>
-                </div>
-                <ul className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
-                  {project.visualTheme && <li className="max-w-full truncate rounded-md border border-white/[0.09] bg-white/[0.05] px-2 py-0.5">{project.visualTheme}</li>}
-                  {project.genre && (
-                    <li className="rounded-md border border-white/[0.09] bg-white/[0.05] px-2 py-0.5 font-medium text-zinc-100">
-                      {project.genre}
-                    </li>
-                  )}
-                  <li className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#17171c] px-2 py-0.5 text-zinc-300">
-                    <Monitor size={11} className="text-zinc-400" />
-                    <span>{project.aspectRatio || PROJECT_ASPECT_RATIOS[0].value}</span>
-                  </li>
-                  <li className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#17171c] px-2 py-0.5 text-zinc-400">
-                    <Shield size={11} />
-                    <span>{t(`projectVisibility.${project.visibilityScope || PROJECT_VISIBILITY_SCOPE.PRIVATE}`)}</span>
-                  </li>
-                  {pipeline.totalWordCount > 0 && (
-                    <li className="rounded-md border border-white/[0.08] bg-[#17171c] px-2 py-0.5 tabular-nums text-zinc-400">
-                      {formatWordCount(pipeline.totalWordCount)}
-                    </li>
-                  )}
-                </ul>
-
-                {description ? (
-                  <div className="space-y-1">
-                    <p className={cn('break-words text-xs leading-relaxed text-zinc-300', !descExpanded && 'line-clamp-3')}>
-                      {description}
-                    </p>
-                    {description.length > 140 && (
-                      <button
-                        type="button"
-                        onClick={() => setDescExpanded((v) => !v)}
-                        className="cursor-pointer text-[11px] text-zinc-400 transition-colors hover:text-zinc-100"
-                      >
-                        {descExpanded ? '收起简介' : '展开全部简介'}
-                      </button>
-                    )}
+              <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="min-w-0 truncate text-base font-semibold text-zinc-100" title={project.name}>{project.name}</h2>
+                    <Button variant="secondary" size="sm" className="shrink-0" onClick={() => setSettingsOpen(true)}>
+                      <Pencil size={12} />
+                      <span>编辑设定</span>
+                    </Button>
                   </div>
-                ) : (
-                  <p className="text-xs text-zinc-500">
-                    暂无作品简介，可在「编辑设定」中补充。
-                  </p>
+                  <ul className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
+                    {project.visualTheme && <li className="max-w-full truncate rounded-md border border-white/[0.09] bg-white/[0.05] px-2 py-0.5">{project.visualTheme}</li>}
+                    {project.genre && (
+                      <li className="rounded-md border border-white/[0.09] bg-white/[0.05] px-2 py-0.5 font-medium text-zinc-100">
+                        {project.genre}
+                      </li>
+                    )}
+                    <li className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#17171c] px-2 py-0.5 text-zinc-300">
+                      <Monitor size={11} className="text-zinc-400" />
+                      <span>{project.aspectRatio || PROJECT_ASPECT_RATIOS[0].value}</span>
+                    </li>
+                    <li className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#17171c] px-2 py-0.5 text-zinc-400">
+                      <Shield size={11} />
+                      <span>{t(`projectVisibility.${project.visibilityScope || PROJECT_VISIBILITY_SCOPE.PRIVATE}`)}</span>
+                    </li>
+                    {pipeline.totalWordCount > 0 && (
+                      <li className="rounded-md border border-white/[0.08] bg-[#17171c] px-2 py-0.5 tabular-nums text-zinc-400">
+                        {formatWordCount(pipeline.totalWordCount)}
+                      </li>
+                    )}
+                  </ul>
+
+                  {description ? (
+                    <div className="space-y-1">
+                      <p className={cn('break-words text-xs leading-relaxed text-zinc-300', !descExpanded && 'line-clamp-3')}>
+                        {description}
+                      </p>
+                      {description.length > 140 && (
+                        <button
+                          type="button"
+                          onClick={() => setDescExpanded((v) => !v)}
+                          className="cursor-pointer text-[11px] text-zinc-400 transition-colors hover:text-zinc-100"
+                        >
+                          {descExpanded ? '收起简介' : '展开全部简介'}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-500">
+                      暂无作品简介，可在「编辑设定」中补充。
+                    </p>
+                  )}
+                </div>
+
+                {project.updatedAt && Number.isFinite(Date.parse(project.updatedAt)) && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-400">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock3 size={11} />
+                      更新于 {new Date(project.updatedAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
+                    </span>
+                  </div>
                 )}
               </div>
-
-              {project.updatedAt && Number.isFinite(Date.parse(project.updatedAt)) && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-400">
-                  <span className="inline-flex items-center gap-1">
-                    <Clock3 size={11} />
-                    更新于 {new Date(project.updatedAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
-                  </span>
-                </div>
-              )}
             </div>
-          </div>
-          <AdaptationPreferences token={accessToken} project={projectId} />
-        </article>
+          </article>
+          <ProjectStoryOverview
+            key={projectId}
+            token={accessToken}
+            projectId={projectId}
+            chapterCount={pipeline.chapterCount}
+            onOpenScript={(chapterNumber) => {
+              const chapter = chapters.find((item) => item.chapterNumber === chapterNumber)
+              if (chapter && onNavigateChapter) void onNavigateChapter(chapter.id)
+              else void onNavigateStage?.('SCRIPT')
+            }}
+          />
+        </div>
 
         {/* 视觉画风锚点卡 */}
         <article className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-4">
@@ -479,20 +491,8 @@ export default function ProjectOverview({
         </article>
       </section>
 
-      <ProjectStoryOverview
-        key={projectId}
-        token={accessToken}
-        projectId={projectId}
-        chapterCount={pipeline.chapterCount}
-        onOpenScript={(chapterNumber) => {
-          const chapter = chapters.find((item) => item.chapterNumber === chapterNumber)
-          if (chapter && onNavigateChapter) void onNavigateChapter(chapter.id)
-          else void onNavigateStage?.('SCRIPT')
-        }}
-      />
-
       <section aria-label="项目进度" className="space-y-2.5">
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <PipelineCard
             step="01"
             icon={BookOpen}
@@ -512,8 +512,19 @@ export default function ProjectOverview({
             metricSuffix="已定妆"
             detail={`角色 ${pipeline.characterCount} · 场景 ${pipeline.sceneAssetCount} · 道具 ${pipeline.propCount}`}
             progress={pipeline.totalAssetCount > 0 ? Math.round((pipeline.assetReadyCount / pipeline.totalAssetCount) * 100) : 0}
-            highlighted={overview.workflowStage === 'ASSETS'}
+            highlighted={overview.workflowStage === 'ASSETS' && !boards.chapters && !boards.active}
             onClick={() => { assetSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}
+          />
+          <PipelineCard
+            step="03"
+            icon={Clapperboard}
+            title="分镜与导演"
+            metric={boards.chapters + '/' + pipeline.chapterCount}
+            metricSuffix="章已分镜"
+            detail={boards.beats ? '导演脚本 ' + boards.scripts + '/' + boards.beats + ' 段' : '按制作稿规划剧情段'}
+            progress={boards.beats ? Math.round(boards.scripts / boards.beats * 100) : 0}
+            highlighted={Boolean(boards.chapters || boards.active)}
+            onClick={() => { void onNavigateStage?.('STORYBOARD') }}
           />
         </div>
 
@@ -698,7 +709,7 @@ export default function ProjectOverview({
                 <UsersRound size={22} className="text-zinc-500" />
                 <p className="text-xs text-zinc-400">
                   {assets.totalCount === 0
-                    ? '在剧本页选择章节后，可识别或手动添加角色、场景与道具。'
+                    ? '首稿完成后自动识别角色、场景与道具，也可在剧本页手动添加。'
                     : `当前分类下暂无${assetKindLabel(assetFilter === 'ALL' ? null : assetFilter)}资产`}
                 </p>
                 {assets.totalCount === 0 && (

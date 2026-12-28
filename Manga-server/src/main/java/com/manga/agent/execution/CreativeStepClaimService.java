@@ -3,7 +3,6 @@ package com.manga.agent.execution;
 import com.manga.agent.application.CreativeEventService;
 import com.manga.agent.config.CreativeExecutionProperties;
 import com.manga.agent.domain.CreativeEventType;
-import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.domain.SystemActor;
 import com.manga.agent.event.CreativeEventSources;
@@ -88,7 +87,6 @@ public class CreativeStepClaimService {
                 run.getPermissionPolicy(),
                 step.getBlueprintSnapshotJson(),
                 step.getBlueprintFingerprint(),
-                step.getStateSessionId() == null && run.getOperationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS
-                        ? "import-" + step.getStepId() : step.getStateSessionId());
+                step.getStateSessionId());
     }
 }

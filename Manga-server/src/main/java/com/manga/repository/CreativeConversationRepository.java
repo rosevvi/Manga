@@ -16,6 +16,11 @@ import java.util.Optional;
 public class CreativeConversationRepository {
 
     private final CreativeConversationMapper mapper;
+
+    public String projectConversationId(long userId, long projectId) {
+        return mapper.projectConversationId(userId, projectId);
+    }
+
     /** 加锁读取当前用户的会话。 */
     public Optional<CreativeConversation> lockOwned(String conversationId, long userId) {
         return Optional.ofNullable(mapper.lockOwned(conversationId, userId));

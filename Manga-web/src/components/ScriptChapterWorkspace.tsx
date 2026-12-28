@@ -35,7 +35,7 @@ import ChapterAssetCatalog, {
   type ChapterAssetCategory,
 } from './ChapterAssetCatalog'
 import ChapterAssetImage from './ChapterAssetImage'
-import ChapterAssetExtractionStatus from './ChapterAssetExtractionStatus'
+import ChapterAssetExtractionStatus, { useChapterExtraction } from './ChapterAssetExtractionStatus'
 import ChapterAssetEditor from './ChapterAssetEditor'
 import ScriptAssetDrawer from './ScriptAssetDrawer'
 import WorldVisualBibleDrawer from './WorldVisualBibleDrawer'
@@ -178,6 +178,7 @@ export default function ScriptChapterWorkspace({
     },
   })
   const production = screenplay.data
+  const extraction = useChapterExtraction(accessToken, projectId, chapter.id, !!production?.ready, refresh)
   const status = production && screenplayStatus(production)
   const processing = status === 'PENDING' || status === 'RUNNING'
   const editable = production?.canEdit && !screenplay.isError
@@ -321,8 +322,8 @@ export default function ScriptChapterWorkspace({
                   </span>
                 )}
               </Button>
-              {editable && <ChapterAssetExtractionStatus accessToken={accessToken} projectId={projectId}
-                chapterId={chapter.id} disabled={disabled || !production.ready} onComplete={refresh} />}
+              {editable && <ChapterAssetExtractionStatus task={extraction} version={production.version}
+                disabled={disabled || !production.ready} />}
             </div>
           </header>
 
@@ -332,7 +333,7 @@ export default function ScriptChapterWorkspace({
               <Button size="sm" variant="secondary" onClick={() => void screenplay.refetch()}>重新读取进度</Button>
             </div>
           ) : production ? (
-            <ScreenplayProgress state={production} />
+            <ScreenplayProgress state={production} attempt={extraction.attempt} />
           ) : <p role="status" className="text-xs text-zinc-400">正在读取制作进度…</p>}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -488,6 +489,7 @@ export default function ScriptChapterWorkspace({
 
       {detailAsset && detailGroup && (
         <ScriptAssetDrawer
+          initialVariantId={catalog.variantId}
           key={detail?.imageId || detailGroup.id}
           asset={detailAsset}
           group={detailGroup}

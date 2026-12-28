@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Box, ChevronDown, ChevronUp, Compass, Image as ImageIcon, Mountain, Plus, Star, UserRound, UsersRound } from 'lucide-react'
-import { listChapterAssets } from '@/api/projectAssetApi'
+import { listChapterAssets, updateAssetVariant } from '@/api/projectAssetApi'
 import { CHAPTER_ASSET_CATEGORY } from '@/constants/project'
 import ChapterAssetImage from './ChapterAssetImage'
+import AssetVariantDetails from './AssetVariantDetails'
+import { sceneKinds } from './ScreenplayPanel'
+import { defaultVariant } from './imageViewPrompt'
 import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
 import { OPEN_CREATIVE_TASK } from './creativeTaskEvents'
 import {
   chapterAssetView,
   flattenChapterImageGroups,
+  type AssetVariant,
   type ChapterAssetView,
   type ChapterImageGroup,
   type ChapterVisualItem,
@@ -44,6 +48,9 @@ export interface ChapterAssetCatalogState {
   assets: Record<string, ChapterAssetView[]>
   items: ChapterAssetView[]
   asset: ChapterAssetView | undefined
+  variantId?: number
+  selectVariant: (id: number) => void
+  saveVariant: (variant: AssetVariant) => Promise<void>
   select: (value: string, assetId?: number | null) => void
   refresh: () => Promise<void>
   ready: boolean
@@ -70,6 +77,7 @@ export function useChapterAssetCatalog(
   chapterId: number | string,
 ): ChapterAssetCatalogState {
   const [selection, setSelection] = useState<{ category: string; assetId: number | null }>(initialAssetSelection)
+  const [selectedVariantId, selectVariant] = useState<number>()
   const [chapterAssets, setChapterAssets] = useState<any[] | null>(
     () => queryClient.getQueryData<any[]>(queryKeys.projects.chapterAssets(projectId, chapterId)) ?? null,
   )
@@ -93,6 +101,7 @@ export function useChapterAssetCatalog(
 
   const items = assets[category.value]
   const asset = items.find((item) => item.id === selection.assetId) || items[0]
+  const variantId = asset && (asset.variants.find(item => item.id === selectedVariantId) ?? defaultVariant(asset) ?? asset.variants[0])?.id
   const hasPending = Boolean(chapterAssets?.some((item) => item.visuals.some((visual: any) => visual.busy)))
 
   const select = (value: string, assetId: number | null = null) => setSelection({ category: value, assetId })
@@ -145,7 +154,17 @@ export function useChapterAssetCatalog(
     return () => { stopped = true; window.clearTimeout(timer) }
   }, [hasPending, refresh])
 
-  return { category, assets, items, asset, select, refresh, ready: chapterAssets !== null, error, setError }
+  const saveVariant = async (variant: AssetVariant) => {
+    if (!asset) return
+    const saved = await updateAssetVariant(accessToken, projectId, asset.id, variant)
+    const updated = queryClient.setQueryData<any[]>(queryKeys.projects.chapterAssets(projectId, chapterId), rows =>
+      rows?.map(row => row.id === asset.id
+        ? { ...row, variants: row.variants.map((item: AssetVariant) => item.id === saved.id ? saved : item) }
+        : row))
+    if (updated) setChapterAssets(updated)
+  }
+
+  return { category, assets, items, asset, variantId, selectVariant, saveVariant, select, refresh, ready: chapterAssets !== null, error, setError }
 }
 
 interface ChapterAssetCatalogProps {
@@ -236,6 +255,10 @@ export default function ChapterAssetCatalog({
             parentSceneName={asset.parentAssetId ? sceneNameById?.get(asset.parentAssetId) : undefined}
             onOpen={onOpen}
           />
+          {catalog.variantId && <AssetVariantDetails
+            key={catalog.variantId} asset={asset} variantId={catalog.variantId}
+            onSelect={catalog.selectVariant} onSave={catalog.saveVariant}
+          />}
           {asset.groups.map((group) => (
             <AssetImageGroup
               key={`${asset.id}-${group.id}`}
@@ -330,8 +353,16 @@ function AssetInformation({
         <dl className="min-w-0 space-y-1.5 text-[11px] leading-relaxed">
           <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2">
             <dt className="text-zinc-500">名称</dt>
-            <dd className="min-w-0 break-words font-medium text-zinc-100">{asset.name}</dd>
+            <dd className="min-w-0 break-words font-medium text-zinc-100">
+              {asset.name}
+              {asset.roleImportance && <span className="ml-1.5 text-zinc-400">{asset.roleImportance === 'PRIMARY' ? '主要' : '次要'}</span>}
+              {asset.sceneRealityType && <span className="ml-1.5 text-zinc-400">{sceneKinds[asset.sceneRealityType as keyof typeof sceneKinds]}</span>}
+            </dd>
           </div>
+          {asset.aliases.length > 0 && <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2">
+            <dt className="text-zinc-500">别名</dt>
+            <dd className="min-w-0 break-words text-zinc-300">{asset.aliases.join('、')}</dd>
+          </div>}
           {asset.details.map(([key, value]) => {
             const collapsible = shouldCollapseAssetDetail(value)
             const isExpanded = Boolean(expandedFields[key])

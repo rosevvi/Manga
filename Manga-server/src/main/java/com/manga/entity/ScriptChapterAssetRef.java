@@ -18,6 +18,9 @@ public class ScriptChapterAssetRef {
     private Long chapterId;
     /** 已加入章节的项目资产。 */
     private Long projectAssetId;
+    /** 只有识别自动建立的引用才允许在重跑时移除。 */
+    private boolean recognized;
+    private String evidenceJson;
     /** 创建时间。 */
     private LocalDateTime createdAt;
     /** 更新时间。 */

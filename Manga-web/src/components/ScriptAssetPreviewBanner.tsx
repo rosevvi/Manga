@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Image as ImageIcon, LoaderCircle, Maximize2 } from 'lucide-react'
+import { LoaderCircle, Maximize2 } from 'lucide-react'
 import ChapterAssetImage from './ChapterAssetImage'
 import type { ChapterVisualItem } from './scriptChapterAssetImages'
 
@@ -16,6 +16,7 @@ export default function ScriptAssetPreviewBanner({
   onExpandPreview,
 }: ScriptAssetPreviewBannerProps) {
   const { t } = useTranslation()
+  if (!image?.preview && !image?.busy) return null
 
   return (
     <figure className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0a0a0c]">
@@ -46,15 +47,10 @@ export default function ScriptAssetPreviewBanner({
               <Maximize2 size={14} aria-hidden="true" />
             </button>
           </>
-        ) : waiting ? (
+        ) : (
           <span role="status" className="inline-flex flex-col items-center gap-2 text-xs text-amber-300">
             <LoaderCircle size={24} aria-hidden="true" className="animate-spin" />
             {t('assetDrawer.preview.generating')}
-          </span>
-        ) : (
-          <span className="inline-flex flex-col items-center gap-2 text-xs text-zinc-500">
-            <ImageIcon size={24} aria-hidden="true" />
-            {t('assetDrawer.preview.pending')}
           </span>
         )}
       </div>

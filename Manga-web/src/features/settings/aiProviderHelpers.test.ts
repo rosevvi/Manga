@@ -14,7 +14,6 @@ describe('aiProviderHelpers webSearchMode', () => {
       name: 'DashScope',
       providerType: 'DASHSCOPE',
       modelType: 'TEXT',
-      webSearchMode: 'AUTO',
       baseUrl: 'https://dashscope.aliyuncs.com',
       defaultModel: 'qwen-max',
     })
@@ -30,8 +29,26 @@ describe('aiProviderHelpers webSearchMode', () => {
       baseUrl: 'https://api.openai.com',
       defaultModel: 'gpt-image-1',
     })
-    expect(imagePayload.webSearchMode).toBe(DEFAULT_MODEL_WEB_SEARCH_MODE)
+    expect(imagePayload.webSearchMode).toBe('DISABLED')
     expect(imagePayload.callTimeout).toBe('MINUTES_60')
+  })
+
+  it('maps webSearchMode cleanly in formFromConfig with AUTO default', () => {
+    const config: AiProviderConfig = {
+      id: 1,
+      name: 'Qwen',
+      providerType: 'DASHSCOPE',
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      defaultModel: 'qwen-max',
+      modelType: 'TEXT',
+      webSearchMode: 'ENABLE_SEARCH_FLAG',
+      enabled: true,
+      defaultConfig: true,
+    }
+    expect(formFromConfig(config).webSearchMode).toBe('ENABLE_SEARCH_FLAG')
+    expect(formFromConfig({ ...config, webSearchMode: 'DISABLED' }).webSearchMode).toBe('DISABLED')
+    expect(formFromConfig({ ...config, webSearchMode: undefined }).webSearchMode).toBe(DEFAULT_MODEL_WEB_SEARCH_MODE)
+  })
 })
 
 describe('图像配置能力', () => {
@@ -46,22 +63,5 @@ describe('图像配置能力', () => {
     expect(restored.imageReferenceLimit).toBe('0')
     expect(restored.referenceSizes).toBe('1248x832')
     expect(buildConfigPayload({ ...restored, enableCapabilityOverride: false }).capabilityOverride).toBeNull()
-  })
-})
-
-  it('maps webSearchMode cleanly in formFromConfig with DISABLED default', () => {
-    const config: AiProviderConfig = {
-      id: 1,
-      name: 'Qwen',
-      providerType: 'DASHSCOPE',
-      baseUrl: 'https://dashscope.aliyuncs.com',
-      defaultModel: 'qwen-max',
-      modelType: 'TEXT',
-      webSearchMode: 'ENABLE_SEARCH_FLAG',
-      enabled: true,
-      defaultConfig: true,
-    }
-    expect(formFromConfig(config).webSearchMode).toBe('ENABLE_SEARCH_FLAG')
-    expect(formFromConfig({ ...config, webSearchMode: undefined }).webSearchMode).toBe('DISABLED')
   })
 })

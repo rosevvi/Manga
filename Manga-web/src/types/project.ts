@@ -142,6 +142,7 @@ export interface ProjectOverviewSnapshot {
   workflowStage?: string | null
   artStyle?: ProjectStyleSummary | null
   pipeline: ProjectPipelineSummary
+  boards: { chapters: number; beats: number; scripts: number; active: number }
   assets: ProjectAssetBible
   chapters: ProjectChapterProgress[]
   attention: ProjectAttentionSummary
@@ -169,6 +170,8 @@ export interface ProjectAssetListItem {
 /** 资产图片项保存请求载荷。 */
 export interface AssetVisualSavePayload {
   visualKind: string
+  variantId?: number | null
+  viewTemplateId?: number | null
   displayName: string
   prompt: string
   negativePrompt: string

@@ -106,7 +106,7 @@ public class ProjectScriptService {
         ProjectScriptChapter chapter = createChapterEntity(script, title, synopsis, rawContent, sourceType,
                 nextSortOrder(script.getId()), ScriptChapterParseStatus.COMPLETED);
         refreshChapterCount(script);
-        events.publishEvent(new ChapterImported(projectId, chapter.getId(), SecurityUtils.requireCurrentUserId()));
+        events.publishEvent(new ChapterImported(projectId, chapter.getId(), SecurityUtils.requireCurrentUserId(), null));
         workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, SecurityUtils.requireCurrentUsername());
         return toChapterResponse(chapter, chapterNumber(script.getId(), chapter.getId()));
     }
@@ -130,7 +130,7 @@ public class ProjectScriptService {
         chapter.setLastError(null);
         chapter.setUpdatedBy(SecurityUtils.requireCurrentUsername());
         chapterRepository.update(chapter);
-        storyIntake.invalidateAfter(projectId, chapterId, true);
+        storyIntake.invalidateAfter(projectId, chapterId, true, null);
         replaceScenes(chapter, request.scenes(), SecurityUtils.requireCurrentUsername());
         refreshChapterCount(script);
         workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, SecurityUtils.requireCurrentUsername());
@@ -149,7 +149,7 @@ public class ProjectScriptService {
         revisionService.edit(projectId, userId, null, actor);
         ProjectScriptChapter chapter = revisionService.chapter(projectId, chapterId);
         ProjectScript script = ensureScriptForOwner(projectId, userId, actor);
-        storyIntake.invalidateAfter(projectId, chapterId, false);
+        storyIntake.deleted(projectId, chapter);
         chapterRepository.delete(chapter.getId());
         refreshChapterCount(script);
         events.publishEvent(new StoryQueued(projectId));
@@ -174,12 +174,19 @@ public class ProjectScriptService {
     @Transactional
     public ProjectScriptChapter createTaskChapter(long projectId, String title, String synopsis, String rawContent,
             String sourceType, int sortOrder, long ownerUserId, String actor) {
+        return createTaskChapter(projectId, title, synopsis, rawContent, sourceType, sortOrder, ownerUserId, actor, null);
+    }
+
+    /** 同一个导入批次下的章节共用一条项目消息。 */
+    @Transactional
+    public ProjectScriptChapter createTaskChapter(long projectId, String title, String synopsis, String rawContent,
+            String sourceType, int sortOrder, long ownerUserId, String actor, Long turnId) {
         revisionService.edit(projectId, ownerUserId, null, actor);
         ProjectScript script = ensureScriptForOwner(projectId, ownerUserId, actor);
         ProjectScriptChapter chapter = createChapterEntity(script, title, synopsis, rawContent, sourceType, sortOrder,
                 ScriptChapterParseStatus.COMPLETED, actor);
         refreshChapterCount(script);
-        events.publishEvent(new ChapterImported(projectId, chapter.getId(), ownerUserId));
+        events.publishEvent(new ChapterImported(projectId, chapter.getId(), ownerUserId, turnId));
         return chapter;
     }
 
@@ -283,7 +290,7 @@ public class ProjectScriptService {
 
     /** 在审批事务内以显式身份应用章节提案；禁止依赖执行线程的认证上下文。 */
     @Transactional
-    public long applyApproved(long projectId, long userId, String actor, ScriptChangeSet proposal) {
+    public long applyApproved(long projectId, long userId, String actor, Long turnId, ScriptChangeSet proposal) {
         revisionService.edit(projectId, userId, null, actor);
         ProjectScript script = ensureScriptForOwner(projectId, userId, actor);
         ProjectScriptChapter chapter;
@@ -309,9 +316,9 @@ public class ProjectScriptService {
         refreshChapterCount(script);
         workflowService.advanceTo(projectId, ProjectWorkflowStage.ASSETS, actor);
         if (Objects.isNull(proposal.chapterId())) {
-            events.publishEvent(new ChapterImported(projectId, chapter.getId(), userId));
+            events.publishEvent(new ChapterImported(projectId, chapter.getId(), userId, turnId));
         } else {
-            storyIntake.invalidateAfter(projectId, chapter.getId(), true);
+            storyIntake.invalidateAfter(projectId, chapter.getId(), true, turnId);
         }
         return chapter.getId();
     }

@@ -10,7 +10,7 @@ import { toast } from '@/stores/toastStore'
 import type { ProjectOverviewAssetItem } from '@/types/project'
 import { Button } from './ui/button'
 import { Dialog, DialogTitle, DrawerContent } from './ui/dialog'
-import { boardKey, useStudioStyle, useStyleBoard } from './useImagePrompt'
+import { boardKey, useStudioStyleQuery, useStyleBoard } from './useImagePrompt'
 import { confirmedSamples, slotFor, styleSlots } from './imageStyle'
 import StyleCheck from './StyleCheck'
 import StyleTrial from './StyleTrial'
@@ -38,7 +38,7 @@ export default function StyleBoardDrawer({ token, project, ratio, assets, close,
   const [version, setVersion] = useState<number>()
   const [draft, setDraft] = useState<Partial<Record<StyleSlot, StyleSample>>>()
   const client = useQueryClient()
-  const art = useStudioStyle(token, project)
+  const { data: art } = useStudioStyleQuery(token, project)
   const board = useStyleBoard(token, project)
   const library = useQuery({ queryKey: ['frame-library', project], queryFn: () => listProjectReferenceVisuals(token, project), staleTime: 0 })
   const editions = board.data?.editions ?? []

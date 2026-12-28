@@ -2,13 +2,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
   Bot,
-  ChevronDown,
-  ChevronRight,
   Folder,
   Hand,
-  ListTodo,
   MessageSquare,
-  Plus,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -28,6 +24,7 @@ import { ConversationUserTurn } from './ConversationTurns'
 import ConversationViewport from './ConversationViewport'
 import WorkspaceSelect from './WorkspaceSelect'
 import ProjectTaskConversation from './ProjectTaskConversation'
+import { useProjectTimeline } from './projectTaskTimeline'
 import useCreativeTaskActivity from './useCreativeTaskActivity'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -69,8 +66,7 @@ export default function MangaAssistant({
   const [conversations, setConversations] = useState<any[]>([])
   const [hasMore, setHasMore] = useState(false)
   const [conversationId, setConversationId] = useState<string | null>(null)
-  const [workspace, setWorkspace] = useState<number | null | undefined>(undefined)
-  const [taskProjectId, setTaskProjectId] = useState<number | string | null>(null)
+  const [taskProjectId, setTaskProjectId] = useState<number | null>(null)
   const [activityVersion, setActivityVersion] = useState(0)
   const [lastRunId, setLastRunId] = useState<string | null>(null)
   const [linkedRunId, setLinkedRunId] = useState<string | null>(null)
@@ -102,23 +98,23 @@ export default function MangaAssistant({
   const hasBackgroundTasks = useCreativeTaskActivity(token, activityVersion)
   const conversation = conversations.find((item) => item.conversationId === conversationId)
   const linkedRun = linkedSnapshot?.runId === linkedRunId ? linkedSnapshot : null
-  const workspaceId = linkedRun
-    ? linkedRun.projectId
-    : conversation
-      ? conversation.projectId
-      : workspace === undefined ? projectId : workspace
-  const focusedRun = linkedRunId ? linkedRun : activeRun
+  const timeline = useProjectTimeline(token, userId, taskProjectId, open)
+  const projectChat = timeline.data?.pages[0]
+  const focusedRun = taskProjectId
+    ? projectChat?.activeRun || (pendingUserTurn?.runId ? activeRun : null)
+    : linkedRunId ? linkedRun : activeRun
   const executing = Boolean(focusedRun && !CREATIVE_TERMINAL_STATUSES.has(focusedRun.status))
-  const busy = submitting || executing || Boolean(linkedRunId && !linkedRun)
+  const busy = submitting || executing || Boolean(taskProjectId ? timeline.isPending : linkedRunId && !linkedRun)
 
-  const selectConversation = useCallback((id: string | null, boundProject?: number | null) => {
+  const selectConversation = useCallback((id: string | null, boundProject: number | null = null) => {
     selectedRef.current = id
     pagingMessages.current = false
     historyVersion.current += 1
     lastReportedRunRef.current = null
     setConversationId(id)
-    setTaskProjectId(null)
-    if (boundProject !== undefined) setWorkspace(boundProject)
+    setTaskProjectId(boundProject)
+    setInstruction('')
+    setLinkedSnapshot(null)
     setLinkedRunId(null)
     setLastRunId(null)
     setMessages([])
@@ -130,7 +126,8 @@ export default function MangaAssistant({
     setError('')
     try {
       sessionStorage.removeItem(`${selectionKey}.operation`)
-      sessionStorage.removeItem(`${selectionKey}.projectTasks`)
+      if (boundProject) sessionStorage.setItem(selectionKey + '.projectTasks', String(boundProject))
+      else sessionStorage.removeItem(selectionKey + '.projectTasks')
       if (id) sessionStorage.setItem(selectionKey, id)
       else sessionStorage.removeItem(selectionKey)
     } catch { /* ignore */ }
@@ -145,11 +142,10 @@ export default function MangaAssistant({
   }, [selectionKey])
 
   const openProjectTasks = useCallback((id: number | string, runId?: string | null) => {
-    selectConversation(null, Number(id))
-    setTaskProjectId(id)
-    try { sessionStorage.setItem(`${selectionKey}.projectTasks`, String(id)) } catch { /* ignore */ }
-    if (runId) showOperation(runId)
-  }, [selectConversation, selectionKey, showOperation])
+    const target = Number(id)
+    if (target !== taskProjectId) selectConversation(null, target)
+    if (runId || target === taskProjectId) showOperation(runId ?? null)
+  }, [selectConversation, showOperation, taskProjectId])
 
   useEffect(() => {
     const show = (event: Event) => {
@@ -190,21 +186,26 @@ export default function MangaAssistant({
     return () => { scopeRef.current += 1 }
   }, [token, onOpened, open, refreshList])
 
+  const routeProject = useRef(projectId)
+  useEffect(() => {
+    if (projectId && routeProject.current !== projectId && open) openProjectTasks(projectId)
+    routeProject.current = projectId
+  }, [projectId, open, openProjectTasks])
+
   const toggle = () => {
-    if (!open && !selectedRef.current && !linkedRunId && workspace === undefined) {
-      let restored = false
+    if (!open && projectId && projectId !== taskProjectId) {
+      openProjectTasks(projectId)
+    } else if (!open && !projectId && !selectedRef.current && !linkedRunId && !taskProjectId) {
       try {
-        const operation = sessionStorage.getItem(`${selectionKey}.operation`)
-        const savedProject = sessionStorage.getItem(`${selectionKey}.projectTasks`)
+        const operation = sessionStorage.getItem(selectionKey + '.operation')
+        const savedProject = sessionStorage.getItem(selectionKey + '.projectTasks')
         const saved = sessionStorage.getItem(selectionKey)
         if (savedProject) openProjectTasks(savedProject, operation)
         else {
           if (saved) selectConversation(saved)
           if (operation) showOperation(operation)
         }
-        restored = Boolean(savedProject || saved || operation)
       } catch { /* ignore */ }
-      if (!restored && projectId) openProjectTasks(projectId)
     }
     setOpen(!open)
   }
@@ -238,6 +239,10 @@ export default function MangaAssistant({
     const version = historyVersion.current
     const snapshot = await getCreativeConversationHistory(token, id, beforeId)
     if (selectedRef.current !== id || version !== historyVersion.current) return
+    if (snapshot.conversation?.projectId) {
+      openProjectTasks(snapshot.conversation.projectId)
+      return
+    }
     setMessages((current) => [...new Map([...current, ...snapshot.messages].map((item) => [item.projectionKey, item])).values()]
       .sort((left, right) => left.id - right.id))
     setPendingUserTurn((current) => {
@@ -255,7 +260,7 @@ export default function MangaAssistant({
       setActiveRun(snapshot.activeRun)
       setConversations((current) => [snapshot.conversation, ...current.filter((item) => item.conversationId !== id)])
     }
-  }, [token])
+  }, [token, openProjectTasks])
 
   useEffect(() => {
     if (!open || !conversationId) return
@@ -265,51 +270,55 @@ export default function MangaAssistant({
       .finally(() => { if (selectedRef.current === conversationId) setLoading(false) })
   }, [conversationId, open, refreshHistory])
 
-  const newConversation = (boundProject: number | null) => {
-    selectConversation(null, boundProject)
-    setInstruction('')
-    setLoading(false)
+  const chooseWorkspace = (value: string | number) => {
+    const next = Number(value) || null
+    if (taskProjectId === next) return
+    selectConversation(null, next)
   }
 
-  const chooseWorkspace = (value: string | number) => {
-    const next = String(value)
-    if (String(workspaceId ?? '') === next) return
-    newConversation(next ? Number(next) : null)
-  }
+  useEffect(() => {
+    if (taskProjectId && pendingUserTurn?.runId && projectChat?.items.some(item => item.runId === pendingUserTurn.runId)) {
+      setPendingUserTurn(null)
+      setActiveRun(null)
+    }
+  }, [taskProjectId, pendingUserTurn, projectChat])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const prompt = instruction.trim()
     if (!prompt || !token || busy || loading) return
-    const scope = scopeRef.current
+    let version = historyVersion.current
     const selected = selectedRef.current
     setSubmitting(true); setError('')
     setPendingUserTurn({ conversationId: selected, runId: null, content: prompt })
     try {
-      const autoApplyChanges = Boolean(workspaceId) && approvalMode !== APPROVAL_MODE.ASK
+      const autoApplyChanges = Boolean(taskProjectId) && approvalMode !== APPROVAL_MODE.ASK
       const run = await createConversationRun(token, {
         requestId: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`,
         instruction: prompt,
-        projectId: workspaceId,
-        conversationId,
+        projectId: taskProjectId,
+        conversationId: taskProjectId ? projectChat?.conversationId : conversationId,
         modelConfigId: selectedModel ? Number(selectedModel) : null,
-        permissionPolicy: workspaceId ? CREATIVE_PERMISSION.PROPOSE_CHANGES : CREATIVE_PERMISSION.READ_ONLY,
+        permissionPolicy: taskProjectId ? CREATIVE_PERMISSION.PROPOSE_CHANGES : CREATIVE_PERMISSION.READ_ONLY,
         autoApplyChanges,
         autoApproveRiskyChanges: autoApplyChanges && approvalMode === APPROVAL_MODE.FULL,
       })
       setActivityVersion((value) => value + 1)
-      if (scope !== scopeRef.current || selected !== selectedRef.current) return
+      if (version !== historyVersion.current) return
       setInstruction('')
-      if (selected !== run.conversationId) selectConversation(run.conversationId, run.projectId)
+      if (!taskProjectId && selected !== run.conversationId) {
+        selectConversation(run.conversationId)
+        version = historyVersion.current
+      }
       setPendingUserTurn({ conversationId: run.conversationId, runId: run.runId, content: prompt })
-      setLinkedRunId(null)
-      try { sessionStorage.removeItem(`${selectionKey}.operation`) } catch { /* ignore */ }
-      setLastRunId(run.runId)
+      if (!taskProjectId) showOperation(null)
+      if (!taskProjectId) setLastRunId(run.runId)
       setActiveRun(run)
       setApprovalMode(DEFAULT_APPROVAL_MODE)
-      await Promise.all([refreshHistory(run.conversationId), refreshList()])
+      if (taskProjectId) void timeline.refetch()
+      else await Promise.all([refreshHistory(run.conversationId), refreshList()])
     } catch (failure) {
-      if (scope === scopeRef.current) {
+      if (version === historyVersion.current) {
         setPendingUserTurn(null)
         setError(failure instanceof Error ? failure.message : String(failure))
       }
@@ -325,11 +334,13 @@ export default function MangaAssistant({
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); setStopRequested(null) }
   }
 
+  const refreshTimeline = timeline.refetch
   const handleRunRetried = useCallback((nextRun: any) => {
     if (!nextRun?.runId) return
     setActivityVersion((value) => value + 1)
     setError('')
     if (linkedRunId || taskProjectId) {
+      if (taskProjectId) void refreshTimeline()
       showOperation(nextRun.runId)
       return
     }
@@ -345,10 +356,10 @@ export default function MangaAssistant({
       return
     }
     showOperation(nextRun.runId)
-  }, [linkedRunId, taskProjectId, showOperation, refreshHistory, refreshList])
+  }, [linkedRunId, taskProjectId, showOperation, refreshHistory, refreshList, refreshTimeline])
 
-  const detailRunId = linkedRunId || activeRun?.runId || lastRunId || messages.at(-1)?.runId
-  const taskView = Boolean(linkedRunId)
+  const detailRunId = taskProjectId ? null : linkedRunId || activeRun?.runId || lastRunId || messages.at(-1)?.runId
+  const taskView = Boolean(!taskProjectId && linkedRunId)
   const showConversation = !taskProjectId && !taskView
   const assistantFallback = messages
     .filter((message) => message.runId === detailRunId && message.role === CREATIVE_MESSAGE_ROLE.ASSISTANT)
@@ -367,13 +378,18 @@ export default function MangaAssistant({
   const pendingUserBeforeDetail = Boolean(pendingUserVisible && pendingUserTurn?.runId && pendingUserTurn.runId === detailRunId)
   const pendingUserAtBottom = Boolean(pendingUserVisible && !pendingUserBeforeDetail)
 
-  const workspaceOptions = [
-    { value: '', label: '绑定项目', icon: Folder },
-    ...projects.map((project) => ({ value: String(project.id), label: project.name, icon: Folder })),
-  ]
-  if (workspaceId && !workspaceOptions.some((option) => option.value === String(workspaceId))) {
-    workspaceOptions.push({ value: String(workspaceId), label: `项目 #${workspaceId}`, icon: Folder })
+  const availableProjects = new Map<number, string>(projects.map(project => [Number(project.id), project.name]))
+  for (const item of conversations) {
+    const id = Number(item.projectId)
+    if (id && !availableProjects.has(id)) availableProjects.set(id, '项目 #' + id)
   }
+  if (taskProjectId && !availableProjects.has(taskProjectId)) {
+    availableProjects.set(taskProjectId, '项目 #' + taskProjectId)
+  }
+  const workspaceOptions = [
+    { value: '', label: '未绑定项目', icon: MessageSquare },
+    ...[...availableProjects].map(([id, name]) => ({ value: String(id), label: name, icon: Folder })),
+  ]
 
   const stopping = executing && (stopRequested === focusedRun.runId || focusedRun.status === 'CANCEL_REQUESTED')
   if (!token) return null
@@ -429,17 +445,17 @@ export default function MangaAssistant({
             className="task-center flex h-[min(92dvh,860px)] w-full max-w-[1160px] flex-col overflow-hidden rounded-2xl border border-white/[0.11] bg-[#0e0e11] text-zinc-100 shadow-[0_30px_100px_rgba(0,0,0,0.85)] focus:outline-none animate-studio-fade"
           >
             <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#111114] px-4 py-3">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.12] bg-[#1a1a1f] text-zinc-100">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] bg-[#1a1a1f] text-zinc-100">
                   <Bot size={18} />
                 </span>
-                <div>
+                <div className="min-w-0">
                   <h1 id="task-center-title" className="text-sm font-semibold text-zinc-50">项目管理助手</h1>
-                  <small className="block text-[11px] text-zinc-400">
+                  <small className="block truncate text-[11px] text-zinc-400">
                     {taskView
                       ? (linkedRun ? creativeTaskName(linkedRun) : '项目任务')
                       : taskProjectId
-                        ? '项目任务'
+                        ? availableProjects.get(taskProjectId) + ' · 项目任务'
                         : conversation?.title || '新会话'}
                   </small>
                 </div>
@@ -455,15 +471,13 @@ export default function MangaAssistant({
                 className="hidden min-h-0 flex-col gap-2 overflow-y-auto border-r border-white/[0.07] bg-[#0b0b0d] p-3 md:flex"
               >
                 <ProjectConversationDirectory
-                  projects={projects}
-                  conversations={conversations}
-                  workspaceId={workspaceId}
+                  projects={availableProjects}
+                  conversations={conversations.filter(item => !item.projectId)}
                   taskProjectId={taskProjectId}
-                  onProjectTasks={openProjectTasks}
                   conversationId={conversationId}
                   disabled={submitting}
-                  onNew={newConversation}
-                  onSelect={(item) => selectConversation(item.conversationId, item.projectId)}
+                  onProjectTasks={openProjectTasks}
+                  onSelect={selectConversation}
                 />
                 {hasMore && (
                   <Button
@@ -482,23 +496,27 @@ export default function MangaAssistant({
               </nav>
 
               <main className="flex min-h-0 min-w-0 flex-col bg-[#0e0e11]">
-                {taskView && (taskProjectId || conversationId) && (
+                {taskView && conversationId && (
                   <div className="shrink-0 border-b border-white/[0.07] px-4 py-2">
                     <Button variant="secondary" size="sm" onClick={() => showOperation(null)}>
                       <ArrowLeft size={14} />
-                      <span>{taskProjectId ? '返回项目任务' : '返回当前轮'}</span>
+                      <span>返回当前轮</span>
                     </Button>
                   </div>
                 )}
 
-                <ConversationViewport enabled={showConversation || taskView} conversationKey={linkedRunId || conversationId}>
-                  {taskProjectId && !linkedRunId && (
+                <ConversationViewport enabled conversationKey={taskProjectId ? 'project-' + taskProjectId + '-' + activityVersion : linkedRunId || conversationId}>
+                  {taskProjectId && (
                     <ProjectTaskConversation
                       key={taskProjectId}
-                      accessToken={token}
                       projectId={taskProjectId}
+                      accessToken={token}
+                      timeline={timeline}
+                      selectedRunId={linkedRunId}
+                      pending={pendingUserTurn}
                       onSelect={showOperation}
                       onRetried={handleRunRetried}
+                      onRegenerate={setInstruction}
                     />
                   )}
 
@@ -595,46 +613,44 @@ export default function MangaAssistant({
                   )}
                 </ConversationViewport>
 
-                {showConversation && (
-                  <form onSubmit={submit} className="shrink-0 space-y-2 border-t border-white/[0.08] bg-[#111114] p-3">
-                    <div className="w-52">
-                      <WorkspaceSelect
-                        label="绑定项目"
-                        value={String(workspaceId ?? '')}
-                        options={workspaceId
-                          ? workspaceOptions.map((item) => (item.value ? item : { ...item, label: '解除项目绑定' }))
-                          : workspaceOptions}
-                        onChange={chooseWorkspace}
-                        disabled={busy || loading}
-                      />
-                    </div>
+                {!taskView && (
+                  <form onSubmit={submit} className="@container shrink-0 border-t border-white/[0.08] bg-[#111114] p-3">
                     <div className="space-y-2 rounded-xl border border-white/[0.1] bg-[#16161a] p-2.5 focus-within:border-white/25">
                       <textarea
                         aria-label="创作需求"
                         value={instruction}
                         onChange={(event) => setInstruction(event.target.value)}
-                        rows={3}
+                        rows={2}
                         maxLength={12000}
                         onKeyDown={(event) => {
                           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
                           event.preventDefault()
                           if (!busy && !loading && instruction.trim()) event.currentTarget.form?.requestSubmit()
                         }}
-                        placeholder="随心输入"
+                        placeholder={taskProjectId ? '输入本项目的创作需求…' : '随心输入'}
                         className="w-full resize-none border-0 bg-transparent p-1 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
                       />
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
-                        <div className="w-44">
+                      <div className="grid grid-cols-2 items-center gap-2 border-t border-white/[0.06] pt-2 @min-[600px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)]">
+                        <div className="min-w-0">
+                          <WorkspaceSelect
+                            label="当前项目"
+                            value={String(taskProjectId ?? '')}
+                            options={workspaceOptions}
+                            onChange={chooseWorkspace}
+                            disabled={submitting}
+                          />
+                        </div>
+                        <div className="min-w-0">
                           <WorkspaceSelect
                             label="审批方式"
-                            disabled={busy || loading || !workspaceId}
+                            disabled={busy || loading || !taskProjectId}
                             value={approvalMode}
                             onChange={(val) => setApprovalMode(String(val))}
                             options={APPROVAL_OPTIONS}
                           />
                         </div>
-                        <div className="flex items-center gap-2">
-                          <div className="w-44">
+                        <div className="col-span-full flex min-w-0 items-center justify-end gap-2 @min-[600px]:col-span-1">
+                          <div className="min-w-0 flex-1">
                             <WorkspaceSelect
                               label="对话模型"
                               disabled={busy || loading}
@@ -682,137 +698,50 @@ export default function MangaAssistant({
 }
 
 function ProjectConversationDirectory({
-  projects,
-  conversations,
-  workspaceId,
-  taskProjectId,
-  conversationId,
-  disabled,
-  onNew,
-  onSelect,
-  onProjectTasks,
+  projects, conversations, taskProjectId, conversationId, disabled, onSelect, onProjectTasks,
 }: {
-  projects: any[]
-  conversations: any[]
-  workspaceId: any
-  taskProjectId: any
+  projects: Map<number, string>
+  conversations: Array<{ conversationId: string; title: string }>
+  taskProjectId: number | null
   conversationId: string | null
   disabled: boolean
-  onNew: (boundProject: number | null) => void
-  onSelect: (item: any) => void
-  onProjectTasks: (projectId: number | string) => void
+  onSelect: (id: string | null) => void
+  onProjectTasks: (id: number) => void
 }) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
-  const groups = new Map<string, any>(projects.map((project) => [String(project.id), { ...project, conversations: [] }]))
-  for (const conversation of conversations) {
-    const key = String(conversation.projectId ?? '')
-    if (!groups.has(key)) groups.set(key, { id: conversation.projectId, name: key ? `项目 #${key}` : '未绑定项目', conversations: [] })
-    groups.get(key).conversations.push(conversation)
-  }
-  if (taskProjectId && !groups.has(String(taskProjectId))) {
-    groups.set(String(taskProjectId), { id: taskProjectId, name: `项目 #${taskProjectId}`, conversations: [] })
-  }
-
+  const itemClass = (selected: boolean) => cn(
+    'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs',
+    selected ? 'bg-white/[0.11] font-medium text-white' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100',
+  )
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between px-1">
-        <strong className="text-xs font-semibold text-zinc-400">项目</strong>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="新建会话"
-          title="新建会话"
-          disabled={disabled}
-          onClick={() => onNew(workspaceId ?? null)}
-          className="h-7 w-7"
-        >
-          <SquarePen size={14} />
-        </Button>
-      </div>
-
-      {[...groups].map(([id, group]) => {
-        const visible = !collapsed[id]
-        const selected = id === String(workspaceId ?? '')
-        return (
-          <section key={id} className="space-y-1">
-            <div
-              className={cn(
-                'flex items-center gap-1 rounded-xl border px-2 py-1.5 text-xs transition-colors',
-                selected
-                  ? 'border-white/[0.14] bg-white/[0.06] text-zinc-100'
-                  : 'border-transparent text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200',
-              )}
-            >
-              <button
-                type="button"
-                aria-expanded={visible}
-                onClick={() => setCollapsed((current) => ({ ...current, [id]: visible }))}
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-              >
-                {visible ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                <Folder size={13} className="shrink-0" />
-                <span className="truncate font-medium">{group.name}</span>
-              </button>
-              <button
-                type="button"
-                disabled={disabled}
-                aria-label={`在${group.name}新建会话`}
-                title="新建会话"
-                onClick={() => {
-                  setCollapsed((current) => ({ ...current, [id]: false }))
-                  onNew(group.id ?? null)
-                }}
-                className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.08] hover:text-white"
-              >
-                <Plus size={14} />
-              </button>
-            </div>
-
-            {visible && (
-              <div className="space-y-0.5 pl-4">
-                {group.id != null && (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onProjectTasks(group.id)}
-                    className={cn(
-                      'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
-                      String(taskProjectId) === id
-                        ? 'bg-white/[0.11] font-medium text-white'
-                        : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100',
-                    )}
-                  >
-                    <ListTodo size={13} className="shrink-0" />
-                    <strong className="truncate font-medium">项目任务</strong>
-                  </button>
-                )}
-
-                {group.conversations.map((item: any) => (
-                  <button
-                    key={item.conversationId}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onSelect(item)}
-                    className={cn(
-                      'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
-                      conversationId === item.conversationId
-                        ? 'bg-white/[0.11] font-medium text-white'
-                        : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100',
-                    )}
-                  >
-                    <MessageSquare size={12} className="shrink-0 opacity-75" />
-                    <strong className="truncate font-medium">{item.title}</strong>
-                  </button>
-                ))}
-
-                {!group.conversations.length && (
-                  <small className="block px-2.5 py-1 text-[11px] text-zinc-600">暂无聊天</small>
-                )}
-              </div>
-            )}
-          </section>
-        )
-      })}
+    <div className="space-y-4">
+      <section className="space-y-1">
+        <h2 className="mb-2 px-1 text-xs font-medium text-zinc-400">项目任务</h2>
+        {[...projects].map(([id, name]) => (
+          <button key={id} type="button" disabled={disabled} onClick={() => onProjectTasks(id)}
+            aria-label={name + ' · 项目任务'} aria-current={id === taskProjectId || undefined}
+            className={itemClass(id === taskProjectId)}>
+            <Folder size={14} className="shrink-0" />
+            <span className="truncate">{name}</span>
+          </button>
+        ))}
+        {!projects.size && <p className="px-1 text-xs text-zinc-500">暂无项目</p>}
+      </section>
+      <section className="space-y-1 border-t border-white/[0.07] pt-3">
+        <div className="flex items-center justify-between pl-1">
+          <h2 className="text-xs font-medium text-zinc-400">未绑定项目</h2>
+          <Button variant="ghost" size="icon" aria-label="新建会话" title="新建会话" className="h-7 w-7"
+            disabled={disabled} onClick={() => onSelect(null)}>
+            <SquarePen size={14} />
+          </Button>
+        </div>
+        {conversations.map(item => (
+          <button key={item.conversationId} type="button" disabled={disabled} onClick={() => onSelect(item.conversationId)}
+            aria-current={conversationId === item.conversationId || undefined} className={itemClass(conversationId === item.conversationId)}>
+            <MessageSquare size={13} className="shrink-0" />
+            <span className="truncate">{item.title}</span>
+          </button>
+        ))}
+      </section>
     </div>
   )
 }

@@ -20,6 +20,8 @@ import com.manga.service.ProjectOverviewService;
 import com.manga.service.ProjectScriptService;
 import com.manga.service.ScriptTaskService;
 import com.manga.service.ProjectWorkflowService;
+import com.manga.entity.ImageViewTemplate;
+import com.manga.service.ImageViewTemplateService;
 import com.manga.service.ProjectService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -46,6 +48,7 @@ import java.util.List;
 public class ProjectController {
 
     private final ProjectService projectService;
+    private final ImageViewTemplateService imageViews;
     private final ProjectOverviewService projectOverviewService;
     private final ProjectScriptService scriptService;
     private final ProjectWorkflowService workflowService;
@@ -58,6 +61,11 @@ public class ProjectController {
         List<ProjectResponse> result = projectService.findAll();
         log.info("[ProjectController#findAll] response count={}", result.size());
         return ApiResponse.success(result);
+    }
+
+    @GetMapping("/presets/image-views")
+    public ApiResponse<List<ImageViewTemplate>> imageViews() {
+        return ApiResponse.success(imageViews.list(true));
     }
 
     /** 查询项目可选画风预设。 */

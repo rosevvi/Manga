@@ -37,11 +37,11 @@ export function ConversationLoading({ children = '正在思考…' }: { children
 }
 
 /** Open a live thought, follow its stream, and close it when the next activity starts. */
-function ConversationThought({ item }: { item: any }) {
+function ConversationThought({ item, expanded }: { item: any; expanded?: boolean }) {
   const [override, setOverride] = useState<{ streaming: boolean; open: boolean } | null>(null)
   const [now, setNow] = useState(Date.now)
   const viewport = useRef<HTMLDivElement>(null)
-  const open = override && override.streaming === item.streaming ? override.open : Boolean(item.streaming)
+  const open = override && override.streaming === item.streaming ? override.open : Boolean(item.streaming || expanded)
   const start = Date.parse(item.occurredAt)
   const end = Date.parse(item.endedAt)
   const time = item.streaming ? now : end
@@ -303,8 +303,10 @@ function ConversationToolGroup({
 function ConversationRows({
   items,
   onOpenTask,
+  expandThoughts,
 }: {
   items: any[]
+  expandThoughts?: boolean
   onOpenTask?: (id: string) => void
 }) {
   const blocks = groupTimelineRows(items)
@@ -317,7 +319,7 @@ function ConversationRows({
         const item = block.item
         switch (item.type) {
           case 'REASONING_DELTA':
-            return <ConversationThought key={item.id} item={item} />
+            return <ConversationThought key={item.id} item={item} expanded={expandThoughts} />
           case 'CONTENT_DELTA':
             return <ConversationMarkdown key={item.id} text={item.resultSummary} streaming={item.streaming} />
           default:
@@ -334,7 +336,7 @@ export default function ConversationTimeline(props: any) {
   if (!items.length && !active) return null
   return (
     <div className="grid min-w-0 gap-3 [&>*]:min-w-0">
-      <ConversationRows items={items} onOpenTask={props.onOpenTask} />
+      <ConversationRows items={items} onOpenTask={props.onOpenTask} expandThoughts={props.expandThoughts} />
       {active && !items.length && <ConversationLoading>{props.loadingText}</ConversationLoading>}
     </div>
   )

@@ -3,6 +3,7 @@ package com.manga.agent.application;
 import com.manga.agent.api.CreativeRuntimeResponseCode;
 import com.manga.agent.config.CreativeMemoryProperties;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.common.enums.CommonResponseCode;
 import com.manga.common.exception.BusinessException;
 import com.manga.repository.CreativeConversationRepository;
@@ -22,10 +23,18 @@ public class CreativeProjectionBarrier {
     private final CreativeMemoryProperties properties;
 
     /** 非事务门面逐批提交历史投影；活动对话仍由统一冲突契约拒绝。 */
-    public void beforeStart(long userId, String conversationId) {
+    public void beforeStart(StartCreativeRunCommand command) {
+        if (command.triggerSource() != CreativeRunTriggerSource.CONVERSATION) return;
+        long userId = command.userId();
+        // 首次进入项目、刷新后直接提交都可能没有携带会话 ID。
+        String conversationId = command.projectId() == null ? command.conversationId()
+                : conversations.projectConversationId(userId, command.projectId());
         if (Objects.isNull(conversationId)) { return; }
-        conversations.findOwned(conversationId, userId).orElseThrow(() ->
-                new BusinessException(CommonResponseCode.FORBIDDEN, HttpStatus.FORBIDDEN));
+        if (command.projectId() == null) {
+            conversations.findOwned(conversationId, userId)
+                    .filter(item -> Boolean.TRUE.equals(item.getAssistantChat()))
+                    .orElseThrow(() -> new BusinessException(CommonResponseCode.FORBIDDEN, HttpStatus.FORBIDDEN));
+        }
         if (runs.findActiveConversation(conversationId).filter(run -> run.getStatus() != CreativeRunStatus.CANCEL_REQUESTED).isPresent()) {
             throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
         }

@@ -8,11 +8,9 @@ import com.manga.agent.generation.ImageGenerationConfigService;
 import com.manga.common.enums.AssetReferenceRole;
 import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetError;
-import com.manga.common.enums.ProjectAssetKind;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.AssetVisualReferenceItem;
 import com.manga.dto.ProjectAssetContracts.Fields;
-import com.manga.dto.ProjectAssetContracts.RecognizedAsset;
 import com.manga.dto.ProjectAssetContracts.SaveVisual;
 import com.manga.mapper.AssetVisualMapper;
 import com.manga.mapper.AssetVisualReferenceMapper;
@@ -150,7 +148,7 @@ class ProjectAssetServiceTests {
                 null,
                 null,
                 null,
-                List.of(new AssetVisualReferenceItem(201L, AssetReferenceRole.SUBJECT)));
+                List.of(new AssetVisualReferenceItem(201L, AssetReferenceRole.SUBJECT)), null, null);
         long savedId = env.service().saveVisual(PROJECT_ID, ASSET_ID, 202L, USER_ID, request);
 
         assertThat(savedId).isEqualTo(202L);
@@ -173,7 +171,7 @@ class ProjectAssetServiceTests {
         var prompt = "【视图与构图】月下的青铜古镜。\n【画风与渲染】重彩泼墨，大片留白。";
         env.service().saveVisual(PROJECT_ID, ASSET_ID, 201L, USER_ID, new SaveVisual(
                 AssetVisualKind.FRONT, "设定图", prompt, "", 1024, 1536, GenerationProviderKey.OPENAI,
-                null, "gpt-image-1", List.of(), List.of()));
+                null, "gpt-image-1", List.of(), List.of(), null, null));
         assertThat(env.service().generationSettings(PROJECT_ID, 201L, USER_ID).prompt()).isEqualTo(prompt);
     }
 
@@ -221,7 +219,7 @@ class ProjectAssetServiceTests {
                 mediaStorage,
                 null,
                 referenceResolver,
-                settingsBuilder);
+                settingsBuilder, mock(AssetVariants.class));
 
         ProxyFactory proxyFactory = new ProxyFactory(target);
         proxyFactory.setProxyTargetClass(true);
@@ -239,6 +237,9 @@ class ProjectAssetServiceTests {
                     id BIGINT PRIMARY KEY AUTO_INCREMENT,
                     project_id BIGINT NOT NULL,
                     asset_kind VARCHAR(16) NOT NULL,
+                    aliases_json TEXT NULL,
+                    scene_reality_type VARCHAR(24) NULL,
+                    role_importance VARCHAR(16) NULL,
                     display_name VARCHAR(120) NOT NULL,
                     overview VARCHAR(2000) NULL,
                     role_label VARCHAR(40) NULL,
@@ -266,7 +267,8 @@ class ProjectAssetServiceTests {
                     project_asset_id BIGINT NOT NULL,
                     visual_kind VARCHAR(24) NOT NULL,
                     display_name VARCHAR(120) NOT NULL,
-                    variant_tag VARCHAR(64) NULL,
+                    view_template_id BIGINT NULL,
+                    variant_id BIGINT NULL,
                     current_artifact_id BIGINT NULL,
                     prompt VARCHAR(6000) NULL,
                     negative_prompt VARCHAR(1000) NULL,
@@ -318,42 +320,6 @@ class ProjectAssetServiceTests {
     }
 
     @Test
-    void registerRecognizedLinksAllAssetsAndProtectsExistingOnes() throws Exception {
-        var env = createTransactionalEnvironment();
-        try (Connection conn = env.dataSource().getConnection(); Statement sql = conn.createStatement()) {
-            seedFixture(sql);
-            sql.execute("""
-                    CREATE TABLE manga_script_chapter_asset_ref (
-                        id BIGINT PRIMARY KEY AUTO_INCREMENT,
-                        chapter_id BIGINT NOT NULL,
-                        project_asset_id BIGINT NOT NULL,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        created_by VARCHAR(128) NOT NULL,
-                        updated_by VARCHAR(128) NOT NULL
-                    )""");
-        }
-
-        var result = env.service().registerRecognized(PROJECT_ID, 30L, USER_ID, List.of(
-                // 通过 existingAssetId 复用已有角色 101
-                new RecognizedAsset(ProjectAssetKind.CHARACTER, 101L,
-                        new Fields("李通崖", "新章覆盖尝试", "主角", "", "", "", "", "", "", "", "")),
-                // 通过同名复用已有角色 102
-                new RecognizedAsset(ProjectAssetKind.CHARACTER, null,
-                        new Fields("李渊修", "同名复用", "", "", "", "", "", "", "", "", "")),
-                // 首次新建的场景与道具
-                new RecognizedAsset(ProjectAssetKind.SCENE, null,
-                        new Fields("望月台", "山巅观月石台", "", "", "", "", "", "青崖峰顶", "荒石青苔", "冷月清辉", "")),
-                new RecognizedAsset(ProjectAssetKind.PROP, null,
-                        new Fields("青铜古镜", "神秘圆镜", "", "", "", "", "", "", "", "", "古铜"))
-        ));
-
-        assertThat(result).isEqualTo(4);
-        // 已有角色 101 原始字段保持未覆写
-        assertThat(env.repository().findAsset(PROJECT_ID, 101L).orElseThrow().getOverview()).isNull();
-    }
-
-    @Test
     void saveVisualPreservesCrossAssetReferenceRolesAndOrder() throws Exception {
         var env = createTransactionalEnvironment();
         try (Connection conn = env.dataSource().getConnection(); Statement sql = conn.createStatement()) {
@@ -383,7 +349,7 @@ class ProjectAssetServiceTests {
                 List.of(205L, 201L),
                 List.of(
                         new AssetVisualReferenceItem(205L, AssetReferenceRole.WORLD_ENV),
-                        new AssetVisualReferenceItem(201L, AssetReferenceRole.STYLE_ANCHOR)));
+                        new AssetVisualReferenceItem(201L, AssetReferenceRole.STYLE_ANCHOR)), null, null);
 
         long savedId = env.service().saveVisual(PROJECT_ID, 104L, 206L, USER_ID, request);
         assertThat(savedId).isEqualTo(206L);

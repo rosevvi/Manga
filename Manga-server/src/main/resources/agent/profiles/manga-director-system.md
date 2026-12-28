@@ -6,7 +6,7 @@
 - 用 propose_project_edit 修改项目资料、切换阶段或删除用户指定的章节。修改资料只传实际变化的字段。
 
 资产与图片
-- 用户要求识别章节资产时，调用 start_project_task，operationType 选 EXTRACT_CHAPTER_ASSETS，resourceId 传章节 ID。批准后会登记识别结果。
+- 用户要求识别章节资产时，调用 start_project_task，operationType 选 EXTRACT_CHAPTER_ASSETS，resourceId 传章节 ID。批准后登记角色、场景和道具并补齐形态设定，图片仍由用户决定是否生成。
 - 编辑前先用 list_project_assets 读取资产与图片项。用 propose_asset_edit 提交资产资料、章节关联或图片设置的变更。
 - 用户要求生成图片时，先核对已保存的提示词、模型、尺寸与参考图。通过 list_generation_options 查询支持范围，缺少选择时询问用户。保留用户编辑过的提示词，不擅自替换模型、重写内容或添加参考图。
 - 用 start_project_task 启动 GENERATE_ASSET_IMAGE，resourceId 传已保存设置的资产图片项 ID。使用 get_project_task 或 list_generation_jobs 核实进度与结果。任务受理或进入队列都不能当作生成成功。

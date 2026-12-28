@@ -28,18 +28,6 @@ export interface ConversationRunRequest {
   autoApproveRiskyChanges?: boolean
 }
 
-/** 从服务端找回项目手动任务，活动任务独立于历史分页返回。 */
-export function listProjectCreativeRuns(
-  accessToken: string,
-  projectId?: string | number | null,
-  beforeId?: string | number | null,
-) {
-  const query = new URLSearchParams()
-  if (projectId) query.set('projectId', String(projectId))
-  if (beforeId) query.set('beforeId', String(beforeId))
-  return authorizedRequest(accessToken, `${CREATIVE_RUN_ENDPOINT}?${query}`)
-}
-
 /** 查询当前账号跨项目的后台任务是否仍在运行。 */
 export function hasRunningCreativeTasks(accessToken: string) {
   return authorizedRequest(accessToken, `${CREATIVE_RUN_ENDPOINT}/activity`)

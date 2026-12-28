@@ -10,6 +10,7 @@ export type OverviewActionId =
   | 'import-script'
   | 'new-chapter'
   | 'open-first-chapter'
+  | 'storyboard'
   | 'complete-assets'
 
 export interface OverviewNextStep {
@@ -68,11 +69,25 @@ export function resolveNextBestAction(overview: ProjectOverviewSnapshot): Overvi
     return {
       tone: 'default',
       title: '先建立你的故事剧本',
-      description: '导入 TXT / Markdown 或写下第一章，系统会自动解析故事并优化剧本。',
+      description: '导入 TXT / Markdown 或写下第一章，系统会自动优化剧本、识别资产并补充视觉设定。',
       primaryLabel: '新增第一章',
       primaryAction: 'new-chapter',
       secondaryLabel: '导入剧本',
       secondaryAction: 'import-script',
+    }
+  }
+
+  const { boards } = overview
+  if (boards.active > 0 || boards.chapters > 0) {
+    const done = boards.chapters === pipeline.chapterCount && boards.scripts === boards.beats && !boards.active
+    return {
+      tone: done ? 'success' : 'default',
+      title: boards.active ? '分镜工作台正在制作' : done ? '整部作品的导演脚本已完成' : '继续制作分镜与导演脚本',
+      description: '已规划 ' + boards.chapters + ' 章，完成 ' + boards.scripts + '/' + boards.beats + ' 段导演脚本。',
+      primaryLabel: done ? '查看导演脚本' : '进入分镜',
+      primaryAction: 'storyboard',
+      secondaryLabel: '新增章节',
+      secondaryAction: 'new-chapter',
     }
   }
 
@@ -86,6 +101,8 @@ export function resolveNextBestAction(overview: ProjectOverviewSnapshot): Overvi
       description: '为角色、场景和道具生成设定图，选定基准图。',
       primaryLabel: `去定妆「${pendingAsset.displayName}」`,
       primaryAction: 'complete-assets',
+      secondaryLabel: '进入分镜',
+      secondaryAction: 'storyboard',
       targetAsset: pendingAsset,
       targetChapterId: pendingAsset.firstChapterId ?? firstChapter?.id,
     }
@@ -94,7 +111,7 @@ export function resolveNextBestAction(overview: ProjectOverviewSnapshot): Overvi
   return {
     tone: 'default',
     title: '剧本已导入',
-    description: '进入章节查看原文与优化剧本，按需识别和编辑视觉资产。',
+    description: '首稿完成后自动识别资产并补充视觉设定。进入章节查看进度，按需生成图片。',
     primaryLabel: firstChapter ? '进入《' + firstChapter.title + '》' : '进入剧本',
     primaryAction: 'open-first-chapter',
     targetChapterId: firstChapter?.id,

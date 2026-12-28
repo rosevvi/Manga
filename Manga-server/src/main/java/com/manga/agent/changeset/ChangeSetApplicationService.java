@@ -7,6 +7,7 @@ import com.manga.entity.CreativeChangeSet;
 import com.manga.agent.generation.GenerationJobService;
 import com.manga.service.ProjectRevisionService;
 import com.manga.service.ProjectScriptService;
+import com.manga.service.ProjectTimeline;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,6 +21,7 @@ import java.util.List;
 public class ChangeSetApplicationService {
     private final ProjectRevisionService revisions;
     private final ProjectScriptService scripts;
+    private final ProjectTimeline timeline;
     private final ChangeSetCodec codec;
     private final GenerationJobService generationJobs;
     private final DirectorProjectTaskService tasks;
@@ -40,11 +42,12 @@ public class ChangeSetApplicationService {
         }
         return switch (proposal.getKind()) {
             case SCRIPT -> new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.APPROVED, comment,
-                    List.of(scripts.applyApproved(proposal.getProjectId(), userId, actor, codec.read(proposal.getPayloadJson(), ScriptChangeSet.class))));
+                    List.of(scripts.applyApproved(proposal.getProjectId(), userId, actor, timeline.chatTurnId(proposal.getRunId()),
+                            codec.read(proposal.getPayloadJson(), ScriptChangeSet.class))));
             case IMAGE_GENERATION -> new ApprovalResult(proposal.getChangeSetId(), generationJobs.enqueue(proposal, userId, actor)
                     ? ApprovalStatus.APPROVED : ApprovalStatus.CONFLICTED, comment, List.of());
             case PROJECT_TASK -> new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.APPROVED, comment, List.of(),
-                    tasks.startApproved(userId, proposal.getProjectId(), proposal.getChangeSetId(),
+                    tasks.startApproved(userId, proposal.getProjectId(), proposal.getChangeSetId(), proposal.getRunId(),
                             codec.read(proposal.getPayloadJson(), DirectorProjectTask.class)).runId());
             case ASSET_EDIT -> assetEdits.apply(proposal, userId, comment);
             case PROJECT_EDIT -> new ApprovalResult(proposal.getChangeSetId(), ApprovalStatus.APPROVED, comment,

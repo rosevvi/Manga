@@ -21,6 +21,7 @@ import java.util.Set;
 @Component
 public class BuiltInAgentProfileSource implements AgentProfileSource {
 
+    private static final long STORY_PROFILE_VERSION = 2L;
     private final Map<AgentProfileKey, AgentProfile> profiles;
 
     /** 加载系统提示词并建立不可变 Profile 索引。 */
@@ -37,18 +38,30 @@ public class BuiltInAgentProfileSource implements AgentProfileSource {
                 properties.directorMaxTurns()
         );
         register(indexed, director);
-        register(indexed, new AgentProfile(AgentProfileKey.STORY_ANALYST, 1, "剧本解析",
+        register(indexed, new AgentProfile(AgentProfileKey.STORY_ANALYST, STORY_PROFILE_VERSION, "剧本解析",
                 "按章节梳理故事进展、人物关系和悬念，更新项目概述与本章结尾状态。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/story-analyst.md"),
                 Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
-        register(indexed, new AgentProfile(AgentProfileKey.SCREENWRITER, 1, "剧本编剧",
-                "依据当章原文、项目概述和改编要求，将剧情组织成连贯的场次、动作与对白。",
+        register(indexed, new AgentProfile(AgentProfileKey.SCREENWRITER, STORY_PROFILE_VERSION, "剧本编剧",
+                "依据当章原文、项目概述和反馈，将剧情组织成连贯的场次、动作与对白。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/screenwriter.md"),
                 Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
-        register(indexed, new AgentProfile(AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, 1, "章节资产识别师",
+        register(indexed, new AgentProfile(AgentProfileKey.CHAPTER_ASSET_EXTRACTOR, STORY_PROFILE_VERSION, "章节资产识别师",
                 "识别本章制作稿中的角色、场景和道具，并将其加入项目和章节。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/chapter-asset-extractor.md"),
-                CapabilityName.chapterAssetCapabilities(), AgentPermissionPolicy.AUTOMATION, properties.directorMaxTurns()));
+                Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
+        register(indexed, new AgentProfile(AgentProfileKey.ASSET_VISUAL_DESIGNER, STORY_PROFILE_VERSION, "资产视觉设定师",
+                "根据剧本中的出场依据、形态和项目画风，补充可复用的视觉特征与空间关系。",
+                readPrompt(resourceLoader, "classpath:agent/profiles/asset-visual-designer.md"),
+                Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
+        register(indexed, new AgentProfile(AgentProfileKey.STORYBOARD_PLANNER, STORY_PROFILE_VERSION, "剧本分镜",
+                "按本章制作稿规划场次与剧情段，关联原有对白和出场形态。",
+                readPrompt(resourceLoader, "classpath:agent/profiles/storyboard-planner.md"),
+                Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
+        register(indexed, new AgentProfile(AgentProfileKey.PERFORMANCE_DIRECTOR, STORY_PROFILE_VERSION, "演出导演",
+                "结合分镜、项目画风和所选参考图，编排连续的表演、运镜、对白与音效。",
+                readPrompt(resourceLoader, "classpath:agent/profiles/performance-director.md"),
+                Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
         profiles = Map.copyOf(indexed);
     }
 

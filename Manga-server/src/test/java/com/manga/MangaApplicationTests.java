@@ -27,6 +27,7 @@ import com.manga.entity.CreativeRun;
 import com.manga.repository.AiProviderConfigRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.service.AssetImageHistoryService;
+import com.manga.service.ProjectTimelineQuery;
 import com.manga.service.ProjectModelClient;
 import com.manga.service.ProjectRevisionService;
 import com.manga.service.ScreenplayService;
@@ -65,6 +66,7 @@ import javax.imageio.ImageIO;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -109,6 +111,8 @@ class MangaApplicationTests {
     @Autowired
     private AssetImageHistoryService images;
     @Autowired
+    private ProjectTimelineQuery timeline;
+    @Autowired
     private ScreenplayService screenplay;
     @Autowired
     private StoryProduction production;
@@ -150,6 +154,12 @@ class MangaApplicationTests {
         assertThat(jdbcTemplate.queryForObject("SELECT current_artifact_id FROM manga_asset_visual WHERE id = ?",
                 Long.class, visual)).isEqualTo(artifact);
         assertThat(images.candidates(projectId, userId, visual).getFirst().generation().prompt()).isEqualTo("角色正面立绘");
+        var turns = timeline.read(projectId, userId, null).items();
+        assertThat(turns).hasSize(1);
+        assertThat(turns.getFirst().getContent()).contains("角色正面立绘");
+        assertThat(turns.getFirst().getRunId()).isEqualTo(started.runId());
+        assertThat(turns.getFirst().getStages().getFirst().getStatus()).isEqualTo("COMPLETED");
+        assertThat(turns.getFirst().getStages().getFirst().getModel()).isNotBlank();
     }
 
     private long createVisual(long project) {
@@ -434,7 +444,7 @@ class MangaApplicationTests {
                            {"type":"ACTION","text":"垂下眼睑，缓缓转身。"},
                            {"type":"DIALOGUE","speaker":"乙","text":"等等。"}]}]}
                 """);
-        when(modelClient.complete(any(), any(), anyDouble())).thenReturn(analysis, draft, objectMapper.createObjectNode());
+        when(modelClient.complete(any(), any(), anyDouble(), anyBoolean(), any())).thenReturn(analysis, draft, objectMapper.createObjectNode());
         production.process(project);
         var first = screenplay.read(project, chapter, user);
         assertThat(first.ready()).as("%s %s", first.analysis(), first.writing()).isTrue();
@@ -621,7 +631,8 @@ class MangaApplicationTests {
     void publishesStoryAgentsAlongsideChatAndChapterAssets() {
         assertThat(jdbcTemplate.queryForList(
                 "SELECT profile_key FROM manga_agent_profile WHERE active_version IS NOT NULL", String.class))
-                .containsExactlyInAnyOrder("manga_director", "story_analyst", "screenwriter", "chapter_asset_extractor");
+                .containsExactlyInAnyOrder("manga_director", "story_analyst", "screenwriter", "chapter_asset_extractor",
+                        "asset_visual_designer", "storyboard_planner", "performance_director");
         assertThat(CreativeOperationType.values()).containsExactlyInAnyOrder(
                 CreativeOperationType.ASSISTANT_CHAT,
                 CreativeOperationType.EXTRACT_CHAPTER_ASSETS,

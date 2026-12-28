@@ -49,12 +49,12 @@ public class DirectorProjectTaskService {
         }
         boolean autoApproved = Boolean.TRUE.equals(run.getAutoApplyChanges())
                 && Boolean.TRUE.equals(run.getAutoApproveRiskyChanges());
-        return admit(run.getUserId(), run.getProjectId(), run.getRunId(), task, autoApproved, autoApproved);
+        return admit(run.getUserId(), run.getProjectId(), run.getRunId(), run.getRunId(), task, autoApproved, autoApproved);
     }
 
     /** 审批成功后受理资产任务，同章已有在途任务时返回原任务。 */
     @Transactional(propagation = Propagation.MANDATORY)
-    public CreativeRunStartResult startApproved(long userId, long projectId, String changeSetId, DirectorProjectTask task) {
+    public CreativeRunStartResult startApproved(long userId, long projectId, String changeSetId, String parentRunId, DirectorProjectTask task) {
         if (!task.operationType().requiresLaunchApproval()) {
             throw new BusinessException(CreativeRuntimeResponseCode.TARGET_RESOURCE_INVALID);
         }
@@ -62,7 +62,7 @@ public class DirectorProjectTaskService {
                 .filter(run -> !run.getStatus().isTerminal())
                 .map(run -> new CreativeRunStartResult(run.getRunId(), run.getConversationId(), run.getProjectId(),
                         run.getStatus(), run.getStartedAt(), run.getFinishedAt(), run.getErrorCode(), run.getErrorMessage()))
-                .orElseGet(() -> admit(userId, projectId, changeSetId, task, false, false));
+                .orElseGet(() -> admit(userId, projectId, changeSetId, parentRunId, task, false, false));
     }
 
     /** 资产读取与写入任务的结果只对同项目、同用户公开。 */
@@ -102,7 +102,7 @@ public class DirectorProjectTaskService {
         String summary = null;
         if (run.getStatus() == CreativeRunStatus.COMPLETED && run.getOperationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS) {
             summary = steps.findByRunId(run.getRunId()).stream().findFirst()
-                    .map(CreativeStep::getResultJson)
+                    .map(CreativeStep::getOutputJson)
                     .map(json -> codec.read(json, AgentStepResult.class).content()).orElse(null);
         }
         if (summary != null && summary.length() > MAX_REPORT_CHARS) {
@@ -121,13 +121,13 @@ public class DirectorProjectTaskService {
                 && run.getPermissionPolicy().allows(AgentPermissionPolicy.PROPOSE_CHANGES);
     }
 
-    private CreativeRunStartResult admit(long userId, long projectId, String source, DirectorProjectTask task,
+    private CreativeRunStartResult admit(long userId, long projectId, String source, String parentRunId, DirectorProjectTask task,
             boolean autoApplyChanges, boolean autoApproveRiskyChanges) {
         var operation = task.operationType();
         String requestId = REQUEST_PREFIX + UUID.nameUUIDFromBytes((source + ":" + operation.name() + ":" + task.resourceId())
                 .getBytes(StandardCharsets.UTF_8));
-        return admission.getObject().admit(StartCreativeRunCommand.manual(userId, requestId, projectId, operation.runtimeType(),
+        return admission.getObject().admitFromAssistant(StartCreativeRunCommand.manual(userId, requestId, projectId, operation.runtimeType(),
                 new CreativeResourceReference(operation.getTargetType(), task.resourceId()), operation.getPermission(), operation.getLabel(),
-                autoApplyChanges, autoApproveRiskyChanges));
+                autoApplyChanges, autoApproveRiskyChanges), parentRunId);
     }
 }

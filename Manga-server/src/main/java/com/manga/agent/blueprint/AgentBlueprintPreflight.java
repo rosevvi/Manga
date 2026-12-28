@@ -4,7 +4,6 @@ import com.manga.agent.capability.CapabilityRegistry;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeRuntimeMessages;
 import com.manga.agent.harness.AgentRuntimeException;
-import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.profile.AgentProfilePolicySupport;
 import com.manga.agent.capability.CapabilityName;
 import com.manga.agent.domain.AgentPermissionPolicy;
@@ -35,11 +34,8 @@ public class AgentBlueprintPreflight {
                     .sorted(Comparator.comparing(CapabilityName::code)).toList();
             // 权限和精确白名单已经冻结；发布、禁用和回滚不能撤销已有规格。
             Set<CapabilityName> allowed = allowedCapabilities(blueprint);
-            AgentPermissionPolicy ceiling = switch (blueprint.profileKey()) {
-                case MANGA_DIRECTOR -> AgentPermissionPolicy.PROPOSE_CHANGES;
-                case CHAPTER_ASSET_EXTRACTOR -> AgentPermissionPolicy.AUTOMATION;
-                case STORY_ANALYST, SCREENWRITER -> AgentPermissionPolicy.READ_ONLY;
-            };
+            AgentPermissionPolicy ceiling = blueprint.profileKey().isStoryAgent()
+                    ? AgentPermissionPolicy.READ_ONLY : AgentPermissionPolicy.PROPOSE_CHANGES;
             boolean matches = ceiling.allows(blueprint.permissionPolicy())
                     && allowed.containsAll(frozenNames)
                     && blueprint.capabilities().stream().allMatch(capability -> blueprint.permissionPolicy().allows(capability.requiredPermission()))
@@ -65,7 +61,6 @@ public class AgentBlueprintPreflight {
         if (Objects.nonNull(blueprint.executionPolicy()) && blueprint.executionPolicy().sandbox()) {
             return CapabilityName.projectReadCapabilities();
         }
-        if (blueprint.profileKey() == AgentProfileKey.CHAPTER_ASSET_EXTRACTOR) return CapabilityName.chapterAssetCapabilities();
         return CapabilityName.directorCapabilities();
     }
 

@@ -8,7 +8,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.CreativeAgentTestSupport;
 import com.manga.agent.api.CreativeConversationHistory;
 import com.manga.agent.blueprint.AgentBlueprintCompiler;
+import com.manga.agent.blueprint.CompiledAgentBlueprint;
 import com.manga.agent.config.CreativeMemoryProperties;
+import com.manga.agent.domain.AgentPermissionPolicy;
+import com.manga.agent.domain.CreativeOperationType;
+import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeEventType;
 import com.manga.agent.domain.CreativeMemoryConstants;
@@ -26,6 +30,7 @@ import com.manga.agent.execution.CreativeStepDispatcher;
 import com.manga.agent.execution.CreativeStepLifecycleService;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.harness.MangaAgentInvoker;
+import com.manga.agent.profile.AgentProfileSelection;
 import com.manga.agent.state.AgentStateSessionService;
 import com.manga.common.enums.UserRole;
 import com.manga.common.exception.BusinessException;
@@ -35,6 +40,7 @@ import com.manga.entity.CreativeEvent;
 import com.manga.entity.CreativeMessage;
 import com.manga.entity.CreativeRun;
 import com.manga.entity.CreativeStep;
+import com.manga.entity.MangaProject;
 import com.manga.mapper.AgentStateSessionMapper;
 import com.manga.mapper.CreativeEventMapper;
 import com.manga.repository.AgentStateSessionRepository;
@@ -44,6 +50,7 @@ import com.manga.repository.CreativeMessageRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
 import com.manga.repository.MangaAgentStateRepository;
+import com.manga.repository.ProjectRepository;
 import com.manga.service.TokenService;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
@@ -75,6 +82,8 @@ import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -107,6 +116,10 @@ class CreativeConversationMemoryIntegrationTests {
     private CreativeProjectionDispatcher projectionDispatcher;
     @Autowired
     private CreativeRuntime runtime;
+    @Autowired
+    private RunAdmissionService admission;
+    @Autowired
+    private ProjectRepository projects;
     @Autowired
     private CreativeRunRepository runs;
     @Autowired
@@ -189,6 +202,87 @@ class CreativeConversationMemoryIntegrationTests {
         when(compiler.compile(any())).thenReturn(CreativeAgentTestSupport.blueprint());
         when(invoker.invokeUntil(any(), any(), any(), any())).thenReturn(Flux.<AgentEvent>just(
                 new TextBlockDeltaEvent("reply", "text", "已完成分析")));
+    }
+
+    @Test
+    void projectChatResumesWithoutClientIdAndProjectsThePreviousAnswerBeforeContinuing() {
+        long projectId = project();
+        assertThat(conversations.projectConversationId(USER_ID, projectId)).isNull();
+        var first = chat(projectId, null, "把主角命名为清和");
+        assertThat(conversations.projectConversationId(USER_ID, projectId)).isEqualTo(first.conversationId());
+        assertThat(conversations.projectConversationId(USER_ID + 1, projectId)).isNull();
+        assertThatThrownBy(() -> chat(projectId, null, "并发提交")).isInstanceOf(BusinessException.class);
+        executor.execute(claim(first));
+        var next = chat(projectId, null, "主角叫什么？");
+        assertThat(next.conversationId()).isEqualTo(first.conversationId());
+        assertThat(steps.findByRunId(next.runId()).getFirst().getInputJson()).contains("把主角命名为清和", "已完成分析");
+        execute(next);
+        assertThat(conversations.list(USER_ID, projectId, null)).hasSize(1);
+        assertThat(conversations.history(USER_ID, first.conversationId(), null).messages())
+                .filteredOn(message -> message.role() == CreativeMessageRole.USER)
+                .extracting(message -> message.content()).containsExactly("把主角命名为清和", "主角叫什么？");
+    }
+
+    @Test
+    void projectSwitchDoesNotMoveAnUnboundConversationOrMixProjectHistories() {
+        var free = start(null, "普通会话私有内容");
+        execute(free);
+        var otherFree = start(null, "另一段普通会话");
+        execute(otherFree);
+        assertThat(otherFree.conversationId()).isNotEqualTo(free.conversationId());
+        long firstId = project(), secondId = project();
+        var first = chat(firstId, free.conversationId(), "进入第一个项目");
+        assertThat(first.conversationId()).isNotEqualTo(free.conversationId());
+        assertThat(steps.findByRunId(first.runId()).getFirst().getInputJson()).doesNotContain("普通会话私有内容");
+        assertThat(conversations.history(USER_ID, free.conversationId(), null).conversation().projectId()).isNull();
+        execute(first);
+        assertThatThrownBy(() -> chat(secondId, first.conversationId(), "跨项目请求")).isInstanceOf(BusinessException.class);
+        assertThat(conversations.projectConversationId(USER_ID, secondId)).isNull();
+        var second = chat(secondId, null, "进入第二个项目");
+        assertThat(second.conversationId()).isNotEqualTo(first.conversationId());
+        execute(second);
+        var again = chat(firstId, otherFree.conversationId(), "继续第一个项目");
+        assertThat(again.conversationId()).isEqualTo(first.conversationId());
+        assertThat(steps.findByRunId(again.runId()).getFirst().getInputJson())
+                .contains("进入第一个项目").doesNotContain("另一段普通会话", "进入第二个项目");
+        execute(again);
+    }
+
+    @Test
+    void sandboxChatsDoNotOccupyOrResumeTheProjectConversation() {
+        long projectId = project();
+        var blueprint = mock(CompiledAgentBlueprint.class, RETURNS_DEEP_STUBS);
+        when(blueprint.blueprint().executionPolicy().sandbox()).thenReturn(true);
+        when(blueprint.blueprint().fingerprint()).thenReturn("a".repeat(64));
+        when(blueprint.snapshotJson()).thenReturn("{}");
+        var first = sandbox(projectId, blueprint);
+        var second = sandbox(projectId, blueprint);
+        assertThat(first.conversationId()).isNotEqualTo(second.conversationId());
+        assertThat(conversations.projectConversationId(USER_ID, projectId)).isNull();
+        assertThat(conversations.list(USER_ID, projectId, null)).isEmpty();
+        assertThatThrownBy(() -> chat(projectId, first.conversationId(), "复用沙箱")).isInstanceOf(BusinessException.class);
+        var regular = chat(projectId, null, "正式项目对话");
+        execute(regular);
+        assertThat(conversations.projectConversationId(USER_ID, projectId)).isEqualTo(regular.conversationId());
+        runtime.cancel(new CancelCreativeRunCommand(first.runId(), USER_ID));
+        runtime.cancel(new CancelCreativeRunCommand(second.runId(), USER_ID));
+    }
+
+    private long project() {
+        return projects.create(MangaProject.builder().ownerUserId(USER_ID).name("对话测试-" + UUID.randomUUID())
+                .createdBy("test:memory").updatedBy("test:memory").build()).getId();
+    }
+
+    private CreativeRunStartResult chat(long projectId, String conversationId, String instruction) {
+        return runtime.start(StartCreativeRunCommand.conversation(USER_ID, UUID.randomUUID().toString(),
+                conversationId, projectId, instruction));
+    }
+
+    private CreativeRunStartResult sandbox(long projectId, CompiledAgentBlueprint blueprint) {
+        var selection = new AgentProfileSelection("manga_director", 1L, null, true, "a".repeat(64));
+        return admission.admitSandbox(new StartCreativeRunCommand(USER_ID, UUID.randomUUID().toString(),
+                CreativeRunTriggerSource.CONVERSATION, CreativeOperationType.ASSISTANT_CHAT, null, projectId, null,
+                AgentPermissionPolicy.READ_ONLY, "沙箱测试", selection), blueprint);
     }
 
     @Test
@@ -395,6 +489,37 @@ class CreativeConversationMemoryIntegrationTests {
                         .isInstanceOf(AgentRuntimeException.class);
             } finally { release.countDown(); }
         }
+    }
+
+    @Test
+    void projectTimelinePagesWholeTurnsAndNeverMixesProjectsOrUsers() throws Exception {
+        long projectId = project();
+        String token = tokenService.issue(USER_ID, "admin", "Administrator", Set.of(UserRole.ADMIN), null, false).accessToken();
+        String path = "/api/v1/projects/" + projectId + "/assistant/timeline";
+        mockMvc.perform(get(path).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        var first = chat(projectId, null, "主角的身份");
+        mockMvc.perform(get(path).header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.data.activeRun.runId").value(first.runId()))
+                .andExpect(jsonPath("$.data.conversationId").value(first.conversationId()));
+        execute(first);
+        execute(chat(project(), null, "另一个项目"));
+        for (int i = 1; i <= 10; i++) execute(chat(projectId, null, "继续第" + i + "轮"));
+        var page = mockMvc.perform(get(path).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(10))
+                .andExpect(jsonPath("$.data.items[0].content").value("继续第1轮"))
+                .andExpect(jsonPath("$.data.items[9].content").value("继续第10轮"))
+                .andExpect(jsonPath("$.data.items[9].stages").isArray())
+                .andExpect(jsonPath("$.data.items[9].answer").value("已完成分析"))
+                .andReturn().getResponse().getContentAsByteArray();
+        String cursor = objectMapper.readTree(page).path("data").path("nextBeforeId").asText();
+        mockMvc.perform(get(path).param("beforeId", cursor).header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].content").value("主角的身份"))
+                .andExpect(jsonPath("$.data.nextBeforeId").doesNotExist());
+        String other = tokenService.issue(USER_ID + 1, "other", "Other", Set.of(UserRole.ADMIN), null, false).accessToken();
+        mockMvc.perform(get(path).header("Authorization", "Bearer " + other)).andExpect(status().is4xxClientError());
     }
 
     @Test

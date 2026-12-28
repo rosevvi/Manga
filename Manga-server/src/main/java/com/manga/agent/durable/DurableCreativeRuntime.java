@@ -26,7 +26,7 @@ public class DurableCreativeRuntime implements CreativeRuntime {
     public CreativeRunStartResult start(StartCreativeRunCommand command) {
         var replay = admissionService.replayIfAdmitted(command);
         if (replay.isPresent()) { return replay.orElseThrow(); }
-        projectionBarrier.beforeStart(command.userId(), command.conversationId());
+        projectionBarrier.beforeStart(command);
         return admissionService.admit(command);
     }
 

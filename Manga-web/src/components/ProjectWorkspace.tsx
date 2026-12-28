@@ -13,6 +13,7 @@ import ProjectOverview from './ProjectOverview'
 import ProjectStudioHeader from './ProjectStudioHeader'
 import ScriptChapterSource from './ScriptChapterSource'
 import ScriptChapterWorkspace, { type ScriptView } from './ScriptChapterWorkspace'
+import StoryboardWorkspace from './StoryboardWorkspace'
 import { CREATIVE_PROJECT_CHANGED, notifyCreativeProjectChanged } from './creativeProjectEvents'
 import useUnsavedChanges, { useDiscardChangesConfirmation } from './useUnsavedChanges'
 import { useWorkspaceConfirm } from './WorkspaceConfirmDialog'
@@ -34,6 +35,7 @@ interface ProjectWorkspaceProps {
   projectId: number | string
   initialStage?: string
   initialChapterId?: number | null
+  storyboardChapterId?: number | null
   onBack?: () => void
   onNavigateStage?: (stage: string, search?: string) => void | Promise<boolean> | boolean
   onNavigateChapter?: (chapterId: number, search?: string) => Promise<boolean> | boolean
@@ -45,6 +47,7 @@ export default function ProjectWorkspace({
   projectId,
   initialStage = 'OVERVIEW',
   initialChapterId = null,
+  storyboardChapterId,
   onBack,
   onNavigateStage,
   onNavigateChapter,
@@ -81,6 +84,7 @@ export default function ProjectWorkspace({
   const stage = initialChapterId ? 'SCRIPT_CHAPTER' : initialStage
   const editorStage = stage === 'SCRIPT' || stage === 'SCRIPT_CHAPTER'
   const chapters: any[] = workspace?.script?.chapters || []
+  const boardChapter = chapters.find(item => item.id === storyboardChapterId) ?? chapters[0]
   const selectedChapterId = editorStage && !showImport ? initialChapterId ?? chapters[0]?.id : null
   const loadedChapter = chapter && String(chapter.id) === String(selectedChapterId) ? chapter : null
   const selectedChapter = loadedChapter || chapters.find((item) => String(item.id) === String(selectedChapterId))
@@ -300,6 +304,13 @@ export default function ProjectWorkspace({
 
   const hideDirectoryOnMobile = mobileView !== 'directory' ? 'hidden lg:flex' : 'flex'
   const hideContentOnMobile = mobileView !== 'content' ? 'hidden lg:flex' : 'flex'
+  const openBoard = (id: number) => onNavigateStage?.('STORYBOARD', `?chapter=${id}`)
+  const switchStage = (value: string) => {
+    if (value === stage) return
+    if (value === 'STORYBOARD' && selectedChapterId) void openBoard(selectedChapterId)
+    else if (stage === 'STORYBOARD' && value === 'SCRIPT' && boardChapter && onNavigateChapter) void onNavigateChapter(boardChapter.id)
+    else void onNavigateStage?.(value)
+  }
 
   return (
     <section className="flex w-full flex-col gap-2.5 text-[13px] lg:h-[var(--studio-viewport-height,100dvh)] lg:overflow-hidden">
@@ -310,10 +321,10 @@ export default function ProjectWorkspace({
         loading={loading}
         summary={[`${chapters.length} 章`, selectedChapter?.title].filter(Boolean).join(' · ')}
         onBack={onBack}
-        onNavigateStage={(value) => { if (value !== stage) void onNavigateStage?.(value) }}
+        onNavigateStage={switchStage}
       >
         {!editorStage && (
-          <Button size="sm" onClick={() => { void onNavigateStage?.('SCRIPT') }}>
+          <Button size="sm" onClick={() => switchStage('SCRIPT')}>
             <BookOpen size={14} />
             <span>进入剧本</span>
           </Button>
@@ -327,9 +338,14 @@ export default function ProjectWorkspace({
       )}
 
       {stage === 'STORYBOARD' ? (
-        <div className="grid min-h-48 flex-1 place-items-center rounded-xl border border-white/[0.08] bg-[#111113] text-sm text-zinc-500">
-          暂无分镜
-        </div>
+        boardChapter ? (
+          <StoryboardWorkspace key={boardChapter.id} accessToken={accessToken} projectId={projectId}
+            chapterId={boardChapter.id} chapters={chapters} onChapter={openBoard} />
+        ) : (
+          <div className="grid min-h-48 flex-1 place-items-center rounded-xl border border-white/[0.08] bg-[#111113] text-sm text-zinc-400">
+            {loading ? '正在加载章节…' : '请先在剧本页导入或新增章节。'}
+          </div>
+        )
       ) : !editorStage ? (
         <ProjectOverview
           accessToken={accessToken}

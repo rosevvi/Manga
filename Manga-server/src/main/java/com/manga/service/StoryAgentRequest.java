@@ -7,11 +7,14 @@ import com.manga.agent.profile.AgentProfileKey;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 
+import java.util.function.Consumer;
+
 /** 在一次调用中固定发布版本和模型。解密后的配置仅供调用线程使用，不进入工作流记录。 */
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class StoryAgentRequest {
     final AgentProfile profile;
     final ResolvedAiProviderConfig config;
+    Consumer<String> thoughts;
 
     public String model() {
         return config.defaultModel();

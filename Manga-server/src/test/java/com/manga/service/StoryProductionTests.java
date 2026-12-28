@@ -6,11 +6,13 @@ import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 import com.manga.agent.changeset.ScriptChangeSet;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.common.exception.BusinessException;
+import com.manga.dto.BoardPlanEdit;
 import com.manga.dto.ProductionScript;
 import com.manga.dto.ScreenplayEdit;
 import com.manga.dto.StoryFacts;
 import com.manga.dto.StoryOverviewEdit;
-import com.manga.mapper.StudioMapper;
+import com.manga.dto.StoryStage;
+import com.manga.repository.CreativeRunRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +23,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -38,9 +41,11 @@ class StoryProductionTests {
     @Autowired ProjectScriptService scripts;
     @Autowired ProjectRevisionService revisions;
     @Autowired StoryProduction production;
+    @Autowired StoryboardService boards;
+    @Autowired StoryboardProduction directing;
+    @Autowired CreativeRunRepository runs;
     @Autowired StoryOverviewService overview;
     @Autowired ScreenplayService screenplays;
-    @Autowired StudioMapper studio;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     @MockitoBean StoryAgentClient models;
@@ -75,6 +80,52 @@ class StoryProductionTests {
 
     private long add(int number, String title) {
         return scripts.createTaskChapter(project, title, null, "女子问：谁？", "TXT", number, 1, "test").getId();
+    }
+
+    private long currentTurn(long chapter) {
+        return db.queryForObject("SELECT turn_id FROM manga_story_chapter WHERE chapter_id=?", Long.class, chapter);
+    }
+
+    private List<String> stages(long turn) {
+        return db.queryForList("SELECT status FROM manga_project_turn_stage WHERE turn_id=? ORDER BY id", String.class, turn);
+    }
+
+    @Test
+    void restartClosesInterruptedStageAndSkipsPendingWriterInTheSameTurn() throws Exception {
+        long chapter = add(1, "问话");
+        long turn = currentTurn(chapter);
+        assertThat(stages(turn)).containsExactly("PENDING", "PENDING");
+        String log = json.writeValueAsString(new StoryStage(RUNNING, "模型 A", LocalDateTime.now(), null, null));
+        db.update("UPDATE manga_story_chapter SET analysis_status='RUNNING',analysis_log=? WHERE chapter_id=?", log, chapter);
+        assertThat(runs.hasRunningTask(1)).isTrue();
+        assertThat(runs.hasRunningTask(2)).isFalse();
+        production.resumeQueued();
+        assertThat(runs.hasRunningTask(1)).isFalse();
+        var analysis = screenplays.read(project, chapter, 1).analysis();
+        assertThat(analysis.status()).isEqualTo(FAILED);
+        assertThat(analysis.model()).isEqualTo("模型 A");
+        assertThat(analysis.finishedAt()).isNotNull();
+        assertThat(stages(turn)).containsExactly("FAILED", "SKIPPED");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void interruptedPlanIsReportedOnceAndDoesNotRepeatTheModelCall() throws Exception {
+        long chapter = add(1, "湖畔");
+        production.process(project);
+        boards.plan(project, chapter, 1, new BoardPlanEdit(0, "保留悬念", null));
+        var running = new StoryStage(RUNNING, "分镜模型", LocalDateTime.now(), null, null);
+        db.update("UPDATE manga_storyboard SET planning_log=? WHERE chapter_id=?", json.writeValueAsString(running), chapter);
+        long turn = db.queryForObject("SELECT turn_id FROM manga_storyboard WHERE chapter_id=?", Long.class, chapter);
+        assertThat(runs.hasRunningTask(1)).isTrue();
+        directing.resumeQueued();
+        directing.resumeQueued();
+        assertThat(stages(turn)).containsExactly("FAILED");
+        var plan = boards.read(project, chapter, 1).planning();
+        assertThat(plan.status()).isEqualTo(FAILED);
+        assertThat(plan.model()).isEqualTo("分镜模型");
+        assertThat(plan.error()).contains("服务中断");
+        assertThat(calls).hasSize(2);
     }
 
     @Test
@@ -132,7 +183,7 @@ class StoryProductionTests {
         var summary = scripts.findForUser(project, 1).chapters().getFirst();
         assertThat(summary.sceneCount()).isEqualTo(1);
         assertThat(summary.synopsis()).isEqualTo("试探");
-        scripts.applyApproved(project, 1, "test", new ScriptChangeSet(chapter, "改稿", null, "山中无人。", List.of()));
+        scripts.applyApproved(project, 1, "test", null, new ScriptChangeSet(chapter, "改稿", null, "山中无人。", List.of()));
         var changed = screenplays.read(project, chapter, 1);
         assertThat(changed.scriptCurrent()).isFalse();
         assertThat(changed.analysis().status()).isEqualTo(STALE);
@@ -162,7 +213,7 @@ class StoryProductionTests {
     }
 
     @Test
-    void researchNeedsBothSwitchesAndOnlyAppliesToAnalysis() throws Exception {
+    void usesModelResearchByDefaultOnlyForAnalysis() throws Exception {
         when(analyst.allowsResearch()).thenReturn(true);
         var result = json.readTree("""
                 {"overview":{"story":"湖畔","world":"古代","plot":"问话","characters":"女子","clues":"鉴子"},
@@ -171,15 +222,11 @@ class StoryProductionTests {
         when(models.complete(eq(analyst), anyString(), eq(true))).thenReturn(result);
         add(1, "初遇");
         production.process(project);
-        verify(models, never()).complete(any(), anyString(), anyBoolean());
-        studio.saveDraft(project, "adaptation", "{\"backgroundResearch\":true}");
-        add(2, "再访");
-        production.process(project);
         verify(models, times(1)).complete(eq(analyst), contains("\"backgroundResearch\":true"), eq(true));
         verify(models, never()).complete(eq(writer), anyString(), anyBoolean());
         assertThat(overview.read(project, 1).coverage()).contains("背景考据《湖畔》");
         when(analyst.allowsResearch()).thenReturn(false);
-        add(3, "离别");
+        add(2, "离别");
         production.process(project);
         verify(models, times(1)).complete(any(), anyString(), anyBoolean());
     }
@@ -187,8 +234,9 @@ class StoryProductionTests {
     @Test
     void editingTheSourceDuringGenerationRejectsTheLateReply() throws Exception {
         long chapter = add(1, "湖畔");
+        long originalTurn = currentTurn(chapter);
         doAnswer(invocation -> {
-            scripts.applyApproved(project, 1, "test", new ScriptChangeSet(chapter, "改稿", null, "林中无人。", List.of()));
+            scripts.applyApproved(project, 1, "test", null, new ScriptChangeSet(chapter, "改稿", null, "林中无人。", List.of()));
             return json.readTree("""
                     {"synopsis":"旧的故事","scenes":[{"title":"湖畔","realityMode":"PHYSICAL",
                     "content":[{"type":"ACTION","text":"旧的动作"}]}]}
@@ -200,23 +248,31 @@ class StoryProductionTests {
         assertThat(state.ready()).isFalse();
         assertThat(state.script()).isNull();
         assertThat(revisions.chapter(project, chapter).getRawContent()).isEqualTo("林中无人。");
+        assertThat(stages(originalTurn)).containsExactly("COMPLETED", "SKIPPED");
+        assertThat(currentTurn(chapter)).isNotEqualTo(originalTurn);
+        assertThat(stages(currentTurn(chapter))).containsExactly("COMPLETED");
     }
 
     @Test
-    void faithfulModeRejectsAddedDialogueAndRetriesOnlyWriting() {
-        studio.saveDraft(project, "adaptation", "{\"mode\":\"FAITHFUL\"}");
+    void incompleteScriptRetriesOnlyWritingWithFeedback() {
         long chapter = add(1, "湖畔");
-        scripts.applyApproved(project, 1, "test", new ScriptChangeSet(chapter, "湖畔", null, "水面一片平静。", List.of()));
-        screenplays.render(project, chapter, 1, new ScreenplayEdit(screenplays.read(project, chapter, 1).version(), null, null));
+        doThrow(BusinessException.conflict("剧本缺少场次")).doReturn(writer)
+                .when(models).prepare(AgentProfileKey.SCREENWRITER, 1);
         production.process(project);
         var failed = screenplays.read(project, chapter, 1);
-        assertThat(failed.writing().error()).contains("忠实");
+        assertThat(failed.writing().error()).contains("场次");
         assertThat(failed.script()).isNull();
-        studio.saveDraft(project, "adaptation", "{\"mode\":\"CINEMATIC\",\"instruction\":\"减慢节奏\"}");
+        long firstTurn = currentTurn(chapter);
         screenplays.render(project, chapter, 1, new ScreenplayEdit(failed.version(), "加强对话", null));
+        long retry = currentTurn(chapter);
+        assertThat(retry).isNotEqualTo(firstTurn);
+        assertThat(stages(firstTurn)).containsExactly("COMPLETED", "FAILED");
+        assertThat(stages(retry)).containsExactly("PENDING");
+        assertThat(db.queryForObject("SELECT content FROM manga_project_turn WHERE id=?", String.class, retry))
+                .contains("湖畔", "加强对话").doesNotContain("女子问");
         production.process(project);
-        assertThat(calls).hasSize(3);
-        assertThat(calls.getLast().toString()).contains("CINEMATIC", "减慢节奏", "加强对话");
+        verify(models, times(1)).complete(eq(analyst), anyString());
+        verify(models).complete(eq(writer), contains("加强对话"));
         assertThat(screenplays.read(project, chapter, 1).ready()).isTrue();
     }
 }

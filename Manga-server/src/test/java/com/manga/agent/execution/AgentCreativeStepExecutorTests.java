@@ -18,7 +18,6 @@ import com.manga.agent.domain.CreativeStepType;
 import com.manga.agent.domain.CreativeToolStatus;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.profile.AgentProfileKey;
-import com.manga.repository.CreativeStepRepository;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
@@ -99,7 +98,7 @@ class AgentCreativeStepExecutorTests {
                 mock(CreativeProgressMetrics.class),
                 scheduler,
                 Schedulers.immediate(), streamTimer,
-                objectMapper, approvals, mock(CreativeStepRepository.class), mock(ChapterAssetBlueprintPreparation.class));
+                objectMapper, approvals, mock(com.manga.service.ChapterAssetProduction.class));
 
         executor.execute(claimed);
 

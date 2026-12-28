@@ -3,7 +3,7 @@ package com.manga.agent.execution;
 import java.util.Set;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.manga.repository.CreativeStepRepository;
+import com.manga.service.ChapterAssetProduction;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.blueprint.AgentBlueprintCodec;
@@ -14,7 +14,6 @@ import com.manga.agent.config.CreativeExecutionProperties;
 import com.manga.agent.config.CreativeJournalProperties;
 import com.manga.agent.domain.CreativeErrorCode;
 import com.manga.agent.domain.CreativeOperationType;
-import com.manga.common.enums.ProjectAssetError;
 import com.manga.agent.domain.CreativeRuntimeMessages;
 import com.manga.agent.domain.CreativeStepInput;
 import com.manga.agent.domain.CreativeStepType;
@@ -59,8 +58,8 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
     private final Scheduler journalScheduler;
     private final Scheduler streamTimer;
     private final ChangeSetApprovalService approvals;
-    private final CreativeStepRepository steps;
-    private final ChapterAssetBlueprintPreparation assetPreparation;
+    private final ChapterAssetProduction assetProduction;
+
     @Autowired
     public AgentCreativeStepExecutor(
             AgentBlueprintCodec blueprintCodec,
@@ -74,7 +73,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             @Qualifier(AsyncConstants.MANGA_STREAM_TIMER) Scheduler streamTimer,
             ObjectMapper objectMapper,
             ChangeSetApprovalService approvals,
-            CreativeStepRepository steps, ChapterAssetBlueprintPreparation assetPreparation) {
+            ChapterAssetProduction assetProduction) {
         this.blueprintCodec = blueprintCodec;
         this.journalScheduler = journalScheduler;
         this.streamTimer = streamTimer;
@@ -86,8 +85,7 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
         this.taskScheduler = taskScheduler;
         this.objectMapper = objectMapper;
         this.approvals = approvals;
-        this.steps = steps;
-        this.assetPreparation = assetPreparation;
+        this.assetProduction = assetProduction;
     }
 
     @Override
@@ -107,13 +105,15 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
     /** 心跳覆盖预检、Kernel 获取、模型流和终态提交。 */
     private void executeOwned(ClaimedCreativeStep step, CreativeStepLeaseHeartbeat heartbeat) {
         CreativeStepInput input = readInput(step.inputJson());
-        boolean extracting = input.operationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS;
-        AgentBlueprint blueprint = extracting && step.blueprintSnapshotJson() == null
-                ? assetPreparation.freeze(step) : restoreBlueprint(step);
+        if (input.operationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS) {
+            String summary = assetProduction.execute(step, input.target().resourceId());
+            if (lifecycleService.canContinue(step)) lifecycleService.complete(step, write(new AgentStepResult(summary)));
+            else lifecycleService.acknowledgeCancellation(step);
+            return;
+        }
+        AgentBlueprint blueprint = restoreBlueprint(step);
         // 上次执行可能在草稿落库后进程退出；此时直接开放审批，不再次调用模型。
         if (approvals.hasDraft(step.stepId()) && approvals.suspendIfProposed(step)) return;
-        String submitted = extracting ? submitted(step.stepId()) : null;
-        if (Objects.nonNull(submitted)) { lifecycleService.complete(step, submitted); return; }
         AgentRuntimeContext context = runtimeContext(step);
         StringBuilder content = new StringBuilder();
         String instruction = input.instruction();
@@ -142,21 +142,11 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             lifecycleService.acknowledgeCancellation(step);
             return;
         }
-        if (extracting) {
-            String receipt = submitted(step.stepId());
-            if (receipt == null) throw new AgentRuntimeException(CreativeErrorCode.STEP_RESULT_REQUIRED,
-                    ProjectAssetError.EXTRACTION_NOT_SUBMITTED.message());
-            lifecycleService.complete(step, receipt);
-            return;
-        }
         lifecycleService.complete(step, write(new AgentStepResult(content.toString())));
     }
 
     /** 只有会提交检查点的工具才查数据库，读取工具结束不再触发三次额外查询。 */
     private boolean checkpointSubmitted(ClaimedCreativeStep step, String toolName) {
-        if (CapabilityName.REGISTER_CHAPTER_ASSETS.code().equals(toolName)) {
-            return Objects.nonNull(submitted(step.stepId()));
-        }
         return Set.of(CapabilityName.PROPOSE_SCRIPT_CHANGE.code(),
                 CapabilityName.PROPOSE_ASSET_EDIT.code(), CapabilityName.PROPOSE_PROJECT_EDIT.code(),
                 CapabilityName.START_PROJECT_TASK.code()).contains(toolName) && approvals.hasDraft(step.stepId());
@@ -269,9 +259,5 @@ public class AgentCreativeStepExecutor implements CreativeStepExecutor {
             throw new IllegalStateException(
                     CreativeRuntimeMessages.AGENT_STEP_OUTPUT_SERIALIZATION_FAILED, exception);
         }
-    }
-
-    private String submitted(String stepId) {
-        return steps.findByStepId(stepId).map(step -> step.getResultJson()).orElse(null);
     }
 }

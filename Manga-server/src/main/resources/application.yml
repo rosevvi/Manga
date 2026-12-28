@@ -235,6 +235,8 @@ manga:
       director-profile-version: 6
       # Director 单次调用允许的最大模型推理轮次，达到限制后失败。
       director-max-turns: 12
+      # 所有文本 Agent 共用的单次输出上限。0 表示沿用供应商默认，避免超出小模型支持范围。
+      max-output-tokens: ${MANGA_CREATIVE_AGENT_MAX_OUTPUT_TOKENS:0}
       # 模型上下文窗口，单位：token，最小值为 1024；Harness 在约 75% 窗口时执行语义压缩。
       context-window: ${MANGA_CREATIVE_AGENT_CONTEXT_WINDOW:32768}
       # 请求级 Harness 隔离、状态会话互斥及共享 Kernel 资源限制。

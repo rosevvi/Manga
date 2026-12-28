@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -76,6 +77,17 @@ public class StoryOverviewService {
         state.setThroughChapterId(latest.getChapterId());
         if (overviews.edit(state) == 0) throw conflict("项目概述已更新，请刷新后重试");
         return read(projectId, userId);
+    }
+
+    StoryFacts through(StoryChapter story) {
+        var analysis = workspace.analysis(story);
+        if (analysis == null) return null;
+        var prefix = new ArrayList<StoryChapter>();
+        for (var row : chapters.progress(story.getProjectId())) {
+            prefix.add(row);
+            if (row.getChapterId().equals(story.getChapterId())) break;
+        }
+        return context(analysis.overview(), story.getProjectId(), prefix);
     }
 
     /** 修改可能包含后续章节的揭示，重写早期章节时不能向前泄露。 */

@@ -5,7 +5,7 @@
 <mapper namespace="com.manga.mapper.ProjectAssetMapper">
 
     <select id="findByProjectAndIds" resultType="com.manga.entity.ProjectAsset">
-        SELECT id, project_id, asset_kind, display_name, overview, role_label,
+        SELECT id, project_id, asset_kind, display_name, aliases_json, scene_reality_type, role_importance, overview, role_label,
                identity_description, age_group, appearance_description, costume_description,
                location_description, environment_description, lighting_description, material_description,
                primary_visual_id, parent_asset_id, spatial_relation,
@@ -20,7 +20,7 @@
     </select>
 
     <select id="findByProjectAndKind" resultType="com.manga.entity.ProjectAsset">
-        SELECT id, project_id, asset_kind, display_name, overview, role_label,
+        SELECT id, project_id, asset_kind, display_name, aliases_json, scene_reality_type, role_importance, overview, role_label,
                identity_description, age_group, appearance_description, costume_description,
                location_description, environment_description, lighting_description, material_description,
                primary_visual_id, parent_asset_id, spatial_relation,
@@ -30,6 +30,12 @@
           AND asset_kind = #{assetKind}
         ORDER BY id ASC
     </select>
+
+    <update id="updateIdentity">
+        UPDATE manga_project_asset
+        SET aliases_json = #{aliasesJson}, scene_reality_type = #{sceneRealityType}, role_importance = #{roleImportance}
+        WHERE project_id = #{projectId} AND id = #{id}
+    </update>
 
     <update id="updateSceneTopology">
         UPDATE manga_project_asset

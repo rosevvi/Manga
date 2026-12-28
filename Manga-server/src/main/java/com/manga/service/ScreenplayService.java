@@ -24,6 +24,7 @@ import static com.manga.common.exception.BusinessException.conflict;
 public class ScreenplayService {
     private final ProjectService projects;
     private final StoryWorkspace workspace;
+    private final StoryIntake intake;
     private final StoryChapterMapper chapters;
     private final ScriptEditionMapper editions;
     private final ScriptEditor editor;
@@ -60,6 +61,7 @@ public class ScreenplayService {
         work.setWritingStatus(PENDING);
         work.setWritingLog(null);
         work.setProductionMode(null);
+        intake.render(work);
         workspace.advance(work);
         events.publishEvent(new StoryQueued(projectId));
         return read(projectId, chapterId, userId);
@@ -72,6 +74,7 @@ public class ScreenplayService {
         work.setWritingStatus(SKIPPED);
         work.setWritingLog(null);
         work.setFeedback(null);
+        intake.edited(work, "按原文制作", "制作来源已切换为章节原文");
         workspace.advance(work);
         return read(projectId, chapterId, userId);
     }
@@ -82,14 +85,16 @@ public class ScreenplayService {
         var edition = workspace.edition(work);
         if (work.getAnalysisStatus() != COMPLETED || !workspace.current(work, edition)) throw conflict("原文已变更，请先更新剧本");
         var previous = workspace.script(edition);
-        var current = editor.normalize(edit.script(), previous, edition.getRawContent(), true, false);
+        var current = editor.normalize(edit.script(), previous, edition.getRawContent(), true);
         work.setWritingLog(null);
         work.setFeedback(null);
         if (Objects.equals(current, previous)) {
             work.setProductionMode("OPTIMIZED");
             work.setWritingStatus(COMPLETED);
+            intake.edited(work, "使用优化剧本", "已切换到第 " + edition.getEditionNumber() + " 稿");
             workspace.advance(work);
         } else {
+            intake.edited(work, "手动编辑剧本", "已保存并使用新稿，共 " + current.scenes().size() + " 场戏");
             workspace.publish(work, current, edition.getRawContent(), null);
         }
         return read(projectId, chapterId, userId);
@@ -118,6 +123,7 @@ public class ScreenplayService {
         if (work.getAnalysisStatus() != COMPLETED || !workspace.current(work, version))
             throw conflict("原文已变更，旧稿仅可查看");
         work.setWritingLog(null);
+        intake.edited(work, "恢复历史剧本", "已从第 " + version.getEditionNumber() + " 稿恢复为新稿");
         workspace.publish(work, workspace.script(version), version.getRawContent(), null, editionId);
         return read(projectId, chapterId, userId);
     }

@@ -12,6 +12,7 @@ function baseOverview(): ProjectOverviewSnapshot {
     project: { id: 1, name: '玄鉴仙族' },
     workflowStage: 'SCRIPT',
     artStyle: null,
+    boards: { chapters: 0, beats: 0, scripts: 0, active: 0 },
     pipeline: {
       hasScript: true,
       scriptId: 10,
@@ -79,6 +80,14 @@ describe('projectOverviewHelpers', () => {
     expect(next.tone).toBe('amber')
     expect(next.primaryAction).toBe('open-approval')
     expect(next.targetRunId).toBe('run-wait')
+  })
+
+  it('tracks planning, direction and completion without requiring asset images', () => {
+    const overview = baseOverview()
+    overview.boards = { chapters: 1, beats: 3, scripts: 1, active: 1 }
+    expect(resolveNextBestAction(overview).primaryAction).toBe('storyboard')
+    overview.boards = { chapters: 1, beats: 3, scripts: 3, active: 0 }
+    expect(resolveNextBestAction(overview).tone).toBe('success')
   })
 
   it('guides chapter import, editing and asset completion', () => {

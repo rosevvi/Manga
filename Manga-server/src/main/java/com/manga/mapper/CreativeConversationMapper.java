@@ -10,6 +10,9 @@ import java.util.List;
  * 提供创作会话的所有权查询和基础持久化能力。
  */
 public interface CreativeConversationMapper extends BaseMapper<CreativeConversation> {
+    /** 查询当前用户在项目内持续使用的助手会话。 */
+    String projectConversationId(@Param("userId") long userId, @Param("projectId") long projectId);
+
     /** 加锁查询会话，串行生成状态代次与上下文摘要。 */
     CreativeConversation lockOwned(@Param("conversationId") String conversationId, @Param("userId") long userId);
     /** 按创建主键倒序分页查询用户会话，可按项目精确过滤。 */

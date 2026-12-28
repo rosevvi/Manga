@@ -16,7 +16,7 @@
 
     <update id="advance">
         UPDATE manga_story_chapter
-        SET version = version + 1, source_revision = #{sourceRevision},
+        SET version = version + 1, source_revision = #{sourceRevision}, turn_id = #{turnId},
             analysis_status = #{analysisStatus}, writing_status = #{writingStatus},
             analysis_log = #{analysisLog}, writing_log = #{writingLog}, analysis_json = #{analysisJson},
             scene_count = #{sceneCount}, current_synopsis = #{currentSynopsis},
@@ -24,11 +24,10 @@
         WHERE chapter_id = #{chapterId} AND version = #{version}
     </update>
 
-    <update id="interruptRunning">
-        UPDATE manga_story_chapter
-        SET analysis_status = CASE WHEN analysis_status = 'RUNNING' THEN 'FAILED' ELSE analysis_status END,
-            writing_status = CASE WHEN writing_status = 'RUNNING' THEN 'FAILED' ELSE writing_status END,
-            version = version + 1
+    <select id="running" resultType="com.manga.entity.StoryChapter">
+        SELECT chapter_id, turn_id, version, source_revision, analysis_status, writing_status,
+               analysis_log, writing_log, analysis_json, feedback, edition_id, scene_count, current_synopsis, production_mode
+        FROM manga_story_chapter
         WHERE analysis_status = 'RUNNING' OR writing_status = 'RUNNING'
-    </update>
+    </select>
 </mapper>

@@ -34,7 +34,6 @@ import { cancelCreativeRun } from '@/api/creativeRunApi'
 import {
   AGENT_AUDIT_PAGE_SIZE,
   AGENT_VERSION_STATUS,
-  IMPORT_ASSET_TOOLS,
   agentDisplayName,
   capabilityDisplayName,
   emptyAgentDefinition,
@@ -118,7 +117,6 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   const scope = useRef(0)
 
   const canEdit = version?.status === AGENT_VERSION_STATUS.DRAFT
-  const isAssetExtractor = definition.role === 'chapter_asset_extractor'
   const storyAgent = isStoryAgent(definition.role)
   const testInstruction = testInput ?? (storyAgent ? '' : t('adminAgents.test.defaultInstruction'))
   const defaultModelOnly = definition.model.selection === 'USER_DEFAULT'
@@ -404,10 +402,9 @@ export default function AdminAgentProfiles({ accessToken, projects = [] }: Admin
   }, [items, agentQuery])
 
   const eligibleCapabilities = useMemo(
-    () => options
-      .filter((item) => isAssetExtractor ? IMPORT_ASSET_TOOLS.has(item.name) : definition.role === 'manga_director' && !IMPORT_ASSET_TOOLS.has(item.name))
+    () => definition.role !== 'manga_director' ? [] : [...options]
       .sort((left, right) => capabilityDisplayName(left.name).localeCompare(capabilityDisplayName(right.name), 'zh-CN')),
-    [options, isAssetExtractor, definition.role],
+    [options, definition.role],
   )
 
   const enabledCapabilities = useMemo(

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.ScriptChapterAssetRefMapper">
+    <select id="findByChapter" resultType="com.manga.entity.ScriptChapterAssetRef">
+        SELECT id, chapter_id, project_asset_id, recognized, evidence_json
+        FROM manga_script_chapter_asset_ref WHERE chapter_id = #{chapterId}
+    </select>
+
+    <update id="keep">
+        UPDATE manga_script_chapter_asset_ref SET recognized = FALSE
+        WHERE chapter_id = #{chapterId} AND project_asset_id = #{assetId}
+    </update>
+
+    <update id="clearEvidence">
+        UPDATE manga_script_chapter_asset_ref SET evidence_json = NULL WHERE id = #{id}
+    </update>
+</mapper>

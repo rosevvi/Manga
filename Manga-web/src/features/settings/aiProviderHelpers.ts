@@ -39,7 +39,7 @@ export const MODEL_WEB_SEARCH_MODES: Array<[AiWebSearchMode, string]> = [
   ['ENABLE_SEARCH_FLAG', 'aiConfig.webSearch.enableSearch'],
 ]
 
-export const DEFAULT_MODEL_WEB_SEARCH_MODE: AiWebSearchMode = 'DISABLED'
+export const DEFAULT_MODEL_WEB_SEARCH_MODE: AiWebSearchMode = 'AUTO'
 
 export interface AiProviderFormState {
   name: string
@@ -154,7 +154,7 @@ export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigP
     providerType: form.providerType,
     modelType: form.modelType,
     callTimeout: form.callTimeout,
-    webSearchMode: form.modelType === 'TEXT' && form.providerType !== 'MINIMAX' ? form.webSearchMode : DEFAULT_MODEL_WEB_SEARCH_MODE,
+    webSearchMode: form.modelType === 'TEXT' && form.providerType !== 'MINIMAX' ? form.webSearchMode : 'DISABLED',
     baseUrl: form.baseUrl,
     defaultModel: form.defaultModel,
     apiKey: form.apiKey,

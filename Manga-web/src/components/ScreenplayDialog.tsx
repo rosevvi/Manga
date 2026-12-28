@@ -113,7 +113,7 @@ export default function ScreenplayDialog({ original, edit, busy, error, onChange
           <DialogTitle>{script ? '编辑优化剧本' : '优化剧本'}</DialogTitle>
           <DialogDescription>
             {script ? '保存后将使用这份优化稿制作，章节原文保持不变。'
-              : '可指定需要调整的场次、动作和对白。留空将按项目的改编设置优化。'}
+              : '可指定需要调整的场次、动作和对白。留空将按原文和项目概述优化。'}
           </DialogDescription>
         </DialogHeader>
         <form className="flex min-h-0 flex-col gap-3" onSubmit={e => { e.preventDefault(); submit() }}>

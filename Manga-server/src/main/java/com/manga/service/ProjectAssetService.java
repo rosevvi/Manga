@@ -11,10 +11,11 @@ import com.manga.dto.ProjectAssetContracts.Asset;
 import com.manga.dto.ProjectAssetContracts.AssetSummary;
 import com.manga.dto.ProjectAssetContracts.CreateAsset;
 import com.manga.dto.ProjectAssetContracts.Fields;
-import com.manga.dto.ProjectAssetContracts.RecognizedAsset;
+import com.manga.dto.AssetEvidence;
 import com.manga.dto.ProjectAssetContracts.SaveVisual;
 import com.manga.dto.ProjectAssetContracts.Visual;
 import com.manga.dto.ProjectReferenceVisualOption;
+import com.manga.entity.AssetVariant;
 import com.manga.entity.AssetVisual;
 import com.manga.entity.AssetVisualReference;
 import com.manga.entity.CreativeArtifact;
@@ -33,8 +34,6 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -55,6 +54,8 @@ public class ProjectAssetService {
     private final ProjectRepository projectRepository;
     private final AssetVisualReferenceResolver referenceResolver;
     private final AssetVisualGenerationSettingsBuilder generationSettingsBuilder;
+    private final AssetVariants variants;
+
     /** 查询项目级目录，供不同章节选择同一资产。 */
     @Transactional(readOnly = true)
     public List<AssetSummary> catalog(long projectId, long userId) {
@@ -82,7 +83,8 @@ public class ProjectAssetService {
     public List<Asset> chapter(long projectId, long chapterId, long userId) {
         projects.requireAccessibleProject(projectId, userId);
         revisions.chapter(projectId, chapterId);
-        List<ProjectAsset> assets = repository.findChapter(projectId, chapterId);
+        var sources = variants.evidence(chapterId);
+        List<ProjectAsset> assets = repository.findProjectAssetsByIds(projectId, sources.keySet());
         List<AssetVisual> visuals = repository.findVisuals(assets.stream().map(ProjectAsset::getId).toList());
         List<Long> visualIds = visuals.stream().map(AssetVisual::getId).toList();
         Map<Long, List<AssetVisualReference>> refsByVisual = repository.findReferences(visualIds).stream()
@@ -92,8 +94,14 @@ public class ProjectAssetService {
         var groups = visuals.stream().collect(Collectors.groupingBy(AssetVisual::getProjectAssetId,
                 Collectors.mapping(visual -> visualView(visual, refsByVisual.getOrDefault(visual.getId(), List.of()),
                         artifacts.get(visual.getCurrentArtifactId()), busy.contains(visual.getId())), Collectors.toList())));
-        return assets.stream().map(asset -> new Asset(asset.getId(), asset.getAssetKind(), fields(asset),
-                asset.getPrimaryVisualId(), groups.getOrDefault(asset.getId(), List.of()))).toList();
+        var states = variants.group(assets);
+        return assets.stream().map(asset -> {
+            var evidence = sources.getOrDefault(asset.getId(), AssetEvidence.EMPTY);
+            return new Asset(asset.getId(), asset.getAssetKind(), fields(asset),
+                    asset.getPrimaryVisualId(), groups.getOrDefault(asset.getId(), List.of()),
+                    variants.aliases(asset), asset.getSceneRealityType(), asset.getRoleImportance(), evidence.sourceClues(),
+                    states.getOrDefault(asset.getId(), List.of()).stream().map(variants::view).toList(), evidence.occurrences());
+        }).toList();
     }
 
     /** 可在同一事务中新建资产并加入当前章节。 */
@@ -102,44 +110,9 @@ public class ProjectAssetService {
         revisions.lock(projectId, userId);
         if (request.chapterId() != null) revisions.chapter(projectId, request.chapterId());
         ProjectAsset asset = insertAsset(projectId, userId, request.assetKind(), request.fields());
+        variants.add(asset.getId(), AssetVariant.BASE, null);
         if (request.chapterId() != null) link(request.chapterId(), asset.getId(), userId);
         return asset.getId();
-    }
-
-    /** 与手工编辑共用项目行锁，在多章并发识别时复用同名同类资产。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public int registerRecognized(long projectId, long chapterId, long userId, List<RecognizedAsset> recognized) {
-        revisions.lock(projectId, userId);
-        revisions.chapter(projectId, chapterId);
-        var byName = new HashMap<String, List<ProjectAsset>>();
-        var byId = new HashMap<Long, ProjectAsset>();
-        for (var asset : repository.findProject(projectId)) {
-            byId.put(asset.getId(), asset);
-            byName.computeIfAbsent(assetNameKey(asset.getAssetKind(), asset.getDisplayName()), key -> new ArrayList<>()).add(asset);
-        }
-        var linked = new HashSet<>(repository.chapterAssetIds(chapterId));
-        var additions = new ArrayList<ScriptChapterAssetRef>();
-        var recognizedIds = new HashSet<Long>();
-        for (RecognizedAsset item : recognized) {
-            String key = assetNameKey(item.assetKind(), item.fields().displayName());
-            var matches = byName.getOrDefault(key, List.of());
-            ProjectAsset asset;
-            if (item.existingAssetId() != null) {
-                asset = byId.get(item.existingAssetId());
-                if (asset == null || asset.getAssetKind() != item.assetKind()) throw new BusinessException(ProjectAssetError.INVALID_MATCH);
-            } else if (matches.isEmpty()) {
-                asset = insertAsset(projectId, userId, item.assetKind(), item.fields());
-                byName.put(key, List.of(asset));
-            } else if (matches.size() == 1) {
-                asset = matches.getFirst();
-            } else {
-                throw new BusinessException(ProjectAssetError.INVALID_MATCH);
-            }
-            recognizedIds.add(asset.getId());
-            if (linked.add(asset.getId())) additions.add(chapterLink(chapterId, asset.getId(), userId));
-        }
-        repository.linkAll(additions);
-        return recognizedIds.size();
     }
 
     /** 更新一份项目资产，所有引用它的章节看到相同资料。 */
@@ -147,7 +120,9 @@ public class ProjectAssetService {
     public void edit(long projectId, long assetId, long userId, Fields fields) {
         revisions.lock(projectId, userId);
         ProjectAsset asset = requireAsset(projectId, assetId);
+        String previous = asset.getDisplayName();
         applyFields(asset, fields, userId);
+        if (!previous.equals(asset.getDisplayName())) variants.mergeAliases(asset, previous, List.of());
         repository.updateAsset(asset);
     }
 
@@ -159,6 +134,7 @@ public class ProjectAssetService {
         requireAsset(projectId, assetId);
         if (!present) repository.unlink(chapterId, assetId);
         else if (!repository.linked(chapterId, assetId)) link(chapterId, assetId, userId);
+        else variants.keepLink(chapterId, assetId);
     }
 
     /** 同时保存图片设置和有序跨资产参考关系（含参考角色）；统一先锁项目再锁图片，消除与删除参考图之间的竞态。 */
@@ -168,18 +144,25 @@ public class ProjectAssetService {
         ProjectAsset asset = requireAsset(projectId, assetId);
         if (request.visualKind().getAssetKind() != asset.getAssetKind()) throw new BusinessException(ProjectAssetError.INVALID_VISUAL);
         AssetVisual visual = visualId == null ? new AssetVisual() : requireLockedVisual(assetId, visualId);
+        // 已选模板停用后仍可编辑原图片，仅切换模板或图片类型时要求模板可用。
+        if (request.viewTemplateId() != null && (!request.viewTemplateId().equals(visual.getViewTemplateId())
+                || request.visualKind() != visual.getVisualKind())
+                && !repository.templateEnabled(request.viewTemplateId(), request.visualKind())) {
+            throw BusinessException.conflict("请选择当前图片类型可用的视图模板");
+        }
+        if (request.variantId() != null) variants.require(assetId, request.variantId());
         List<AssetVisualReferenceItem> requestedRefs = referenceResolver.extractRequestedReferences(request);
         Long styleAnchorVisualId = resolveStyleAnchorVisualId(projectId, lockedProject);
         ValidatedAssetReferences validated = referenceResolver.validateReferences(
                 projectId, asset, visual, requestedRefs, styleAnchorVisualId);
         String actor = CreativeActor.user(userId);
-        String nextPrompt = value(request.prompt());
-        String nextNegativePrompt = value(request.negativePrompt());
         visual.setProjectAssetId(assetId);
         visual.setVisualKind(request.visualKind());
         visual.setDisplayName(StringUtils.hasText(request.displayName()) ? request.displayName().trim() : request.visualKind().getDisplayName());
-        visual.setPrompt(nextPrompt);
-        visual.setNegativePrompt(nextNegativePrompt);
+        visual.setViewTemplateId(request.viewTemplateId());
+        visual.setVariantId(request.variantId());
+        visual.setPrompt(Objects.toString(request.prompt(), ""));
+        visual.setNegativePrompt(value(request.negativePrompt()));
         visual.setImageWidth(request.imageWidth());
         visual.setImageHeight(request.imageHeight());
         visual.setProvider(request.provider());
@@ -261,7 +244,7 @@ public class ProjectAssetService {
     }
 
     /** 新建并落库单个项目资产实体。 */
-    private ProjectAsset insertAsset(long projectId, long userId, ProjectAssetKind kind, Fields fields) {
+    ProjectAsset insertAsset(long projectId, long userId, ProjectAssetKind kind, Fields fields) {
         ProjectAsset asset = new ProjectAsset();
         asset.setProjectId(projectId);
         asset.setAssetKind(kind);
@@ -269,11 +252,6 @@ public class ProjectAssetService {
         applyFields(asset, fields, userId);
         repository.insertAsset(asset);
         return asset;
-    }
-
-    /** 生成跨章节资产去重使用的稳定归一化键（类别 + 归一化名称）。 */
-    private static String assetNameKey(ProjectAssetKind kind, String name) {
-        return kind.name() + ":" + SceneTopologySupport.normalizeName(name);
     }
 
     /** 查找并校验属于当前项目的资产图片项。 */
@@ -290,7 +268,7 @@ public class ProjectAssetService {
     }
 
     /** 查找并校验归属当前项目的资产实体。 */
-    private ProjectAsset requireAsset(long projectId, long assetId) {
+    ProjectAsset requireAsset(long projectId, long assetId) {
         return repository.findAsset(projectId, assetId).orElseThrow(ProjectAssetService::notFound);
     }
 
@@ -336,7 +314,7 @@ public class ProjectAssetService {
     }
 
     /** 构造章节与资产的关联实体。 */
-    private ScriptChapterAssetRef chapterLink(long chapterId, long assetId, long userId) {
+    static ScriptChapterAssetRef chapterLink(long chapterId, long assetId, long userId) {
         var relation = new ScriptChapterAssetRef();
         relation.setChapterId(chapterId);
         relation.setProjectAssetId(assetId);
@@ -362,11 +340,11 @@ public class ProjectAssetService {
                 visual.getImageWidth(), visual.getImageHeight(), visual.getProvider(), visual.getModelConfigId(), visual.getModelName(),
                 refIds, refItems, visual.getCurrentArtifactId(),
                 artifact == null ? null : storage.previewAsset(artifact),
-                artifact == null ? null : artifact.getCreatedAt(), busy);
+                artifact == null ? null : artifact.getCreatedAt(), busy, visual.getViewTemplateId(), visual.getVariantId());
     }
 
     /** 将资产实体映射为包含场景空间拓扑在内的字段视图。 */
-    private Fields fields(ProjectAsset asset) {
+    Fields fields(ProjectAsset asset) {
         return new Fields(asset.getDisplayName(), asset.getOverview(), asset.getRoleLabel(), asset.getIdentityDescription(),
                 asset.getAgeGroup(), asset.getAppearanceDescription(), asset.getCostumeDescription(), asset.getLocationDescription(),
                 asset.getEnvironmentDescription(), asset.getLightingDescription(), asset.getMaterialDescription(),

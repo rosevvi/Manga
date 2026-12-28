@@ -17,6 +17,8 @@ public interface ProjectAssetMapper extends BaseMapper<ProjectAsset> {
     /** 按项目与资产类别查询资产清单（如拉取项目全部场景用于拓扑构建）。 */
     List<ProjectAsset> findByProjectAndKind(@Param("projectId") long projectId, @Param("assetKind") ProjectAssetKind assetKind);
 
+    void updateIdentity(ProjectAsset asset);
+
     /** 更新单个场景资产的归属母场景与空间方位描述。 */
     int updateSceneTopology(
             @Param("projectId") long projectId,

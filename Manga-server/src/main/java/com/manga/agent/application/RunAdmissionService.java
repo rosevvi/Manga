@@ -40,6 +40,7 @@ import com.manga.repository.CreativeDispatchOutboxRepository;
 import com.manga.repository.CreativeRunRepository;
 import com.manga.repository.CreativeStepRepository;
 import com.manga.service.ProjectRevisionService;
+import com.manga.service.ProjectTimeline;
 import com.manga.service.ProjectAssetService;
 import com.manga.service.ProjectService;
 import lombok.RequiredArgsConstructor;
@@ -76,6 +77,7 @@ public class RunAdmissionService {
 
     private final CreativeConversationRepository conversationRepository;
     private final CreativeRunRepository runRepository;
+    private final ChapterAssetExtraction extraction;
     private final CreativeStepRepository stepRepository;
     private final CreativeDispatchOutboxRepository dispatchOutboxRepository;
     private final CreativeEventService eventService;
@@ -89,6 +91,7 @@ public class RunAdmissionService {
     private final AgentStateSessionService stateSessions;
     private final ProjectRevisionService revisions;
     private final ProjectAssetService assets;
+    private final ProjectTimeline timeline;
 
     /**
      * 幂等受理会话或手动创作请求。新请求会原子创建 Run、READY 根 Step 和 Dispatch Outbox，
@@ -97,7 +100,17 @@ public class RunAdmissionService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CreativeRunStartResult admit(StartCreativeRunCommand command) {
-        return admitInternal(command, null);
+        return admitInternal(command, null, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CreativeRunStartResult admitChapterAssets(StartCreativeRunCommand command, Long turnId) {
+        return admitInternal(command, null, turnId);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CreativeRunStartResult admitFromAssistant(StartCreativeRunCommand command, String parentRunId) {
+        return admitInternal(command, null, timeline.chatTurnId(parentRunId));
     }
 
     /** 已受理请求只校验原请求指纹并返回回执，不重新解析可能已禁用或编辑的配置。 */
@@ -118,11 +131,12 @@ public class RunAdmissionService {
                 || command.permissionPolicy() != AgentPermissionPolicy.READ_ONLY) {
             throw new BusinessException(AgentProfileResponseCode.INVALID);
         }
-        return admitInternal(command, blueprint);
+        return admitInternal(command, blueprint, null);
     }
 
     /** 两类入口共享一份事务实现，沙箱没有额外后台执行管道。 */
-    private CreativeRunStartResult admitInternal(StartCreativeRunCommand command, CompiledAgentBlueprint sandbox) {
+    private CreativeRunStartResult admitInternal(StartCreativeRunCommand command, CompiledAgentBlueprint sandbox,
+                                                Long parentTurnId) {
         String requestFingerprint = requestFingerprint(command);
         CreativeRun existing = runRepository.findByRequestId(command.userId(), command.requestId()).orElse(null);
         if (Objects.nonNull(existing)) {
@@ -132,7 +146,7 @@ public class RunAdmissionService {
         if (Objects.nonNull(command.projectId())) {
             projectService.requireAccessibleProject(command.projectId(), command.userId());
         }
-        CreativeConversation conversation = resolveConversation(command);
+        CreativeConversation conversation = resolveConversation(command, sandbox != null);
         Long projectId = resolveProjectId(command, conversation);
         if (Objects.nonNull(projectId) && !projectId.equals(command.projectId())) {
             projectService.requireAccessibleProject(projectId, command.userId());
@@ -157,6 +171,8 @@ public class RunAdmissionService {
         } catch (DuplicateKeyException exception) {
             throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
         }
+        if (sandbox == null) timeline.admitted(run, command.instruction(), parentTurnId);
+        if (command.operationType() == CreativeOperationType.EXTRACT_CHAPTER_ASSETS) extraction.queue(run);
         CreativeStep rootStep = createRootStep(command, run, agentStep, executionInstruction);
         stepRepository.create(rootStep);
         if (Objects.nonNull(agentStep)) {
@@ -259,7 +275,7 @@ public class RunAdmissionService {
             if (latest.filter(run -> !run.getStatus().isTerminal()).isPresent()) {
                 throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
             }
-            // 手动识别沿用已有异步执行器，任务领取时解析模型配置。
+            // 章节生产沿用已有异步执行器，任务领取时解析模型配置。
             return null;
         }
         CompiledAgentBlueprint compiled = blueprintCompiler.compile(new AgentBlueprintCompileRequest(
@@ -293,46 +309,48 @@ public class RunAdmissionService {
         dispatch.run();
     }
 
-    /** 复用已有会话，或为新的会话触发请求创建会话。 */
-    private CreativeConversation resolveConversation(StartCreativeRunCommand command) {
+    /** 用户在同一项目持续对话，未绑定项目的会话和管理端沙箱单独创建。 */
+    private CreativeConversation resolveConversation(StartCreativeRunCommand command, boolean sandbox) {
         if (command.triggerSource() != CreativeRunTriggerSource.CONVERSATION) {
             return null;
         }
-        if (StringUtils.hasText(command.conversationId())) {
-            CreativeConversation conversation = conversationRepository
-                    .lockOwned(command.conversationId(), command.userId())
-                    .orElseThrow(() -> new BusinessException(CommonResponseCode.FORBIDDEN, HttpStatus.FORBIDDEN));
-            bindProjectIfNecessary(conversation, command.projectId(), command.userId());
-            return conversation;
+        if (!sandbox && StringUtils.hasText(command.conversationId())) {
+            var selected = requireAssistantChat(command.conversationId(), command.userId());
+            if (command.projectId() == null || command.projectId().equals(selected.getProjectId())) return selected;
+            if (selected.getProjectId() != null) {
+                throw new BusinessException(CommonResponseCode.VALIDATION_ERROR,
+                        CreativeRuntimeMessages.CONVERSATION_PROJECT_CONFLICT, HttpStatus.BAD_REQUEST);
+            }
+            // 从普通会话进入项目时只提交本轮指令，保留普通会话原有的历史和记忆。
+        }
+        if (!sandbox && command.projectId() != null) {
+            String id = conversationRepository.projectConversationId(command.userId(), command.projectId());
+            if (id != null) return requireAssistantChat(id, command.userId());
         }
         String actor = CreativeActor.user(command.userId());
-        return conversationRepository.create(CreativeConversation.builder()
+        CreativeConversation conversation = CreativeConversation.builder()
                 .conversationId(identifierGenerator.nextConversationId())
                 .userId(command.userId())
                 .projectId(command.projectId())
+                .assistantChat(sandbox ? null : Boolean.TRUE)
                 .title(title(command.instruction()))
                 .status(CreativeConversationStatus.ACTIVE)
                 .stateGeneration(1L)
                 .summarizedThroughMessageId(0L)
                 .createdBy(actor)
                 .updatedBy(actor)
-                .build());
+                .build();
+        try {
+            return conversationRepository.create(conversation);
+        } catch (DuplicateKeyException competingFirstMessage) {
+            throw new BusinessException(CreativeRuntimeResponseCode.ACTIVE_RUN_CONFLICT, HttpStatus.CONFLICT);
+        }
     }
 
-    /** 首次显式绑定项目时更新会话，拒绝把已有会话切换到其他项目。 */
-    private void bindProjectIfNecessary(CreativeConversation conversation, Long requestedProjectId, long userId) {
-        if (Objects.isNull(requestedProjectId)) {
-            return;
-        }
-        if (Objects.nonNull(conversation.getProjectId()) && !requestedProjectId.equals(conversation.getProjectId())) {
-            throw new BusinessException(CommonResponseCode.VALIDATION_ERROR,
-                    CreativeRuntimeMessages.CONVERSATION_PROJECT_CONFLICT, HttpStatus.BAD_REQUEST);
-        }
-        if (Objects.isNull(conversation.getProjectId())) {
-            conversation.setProjectId(requestedProjectId);
-            conversation.setUpdatedBy(CreativeActor.user(userId));
-            conversationRepository.update(conversation);
-        }
+    private CreativeConversation requireAssistantChat(String id, long userId) {
+        return conversationRepository.lockOwned(id, userId)
+                .filter(item -> Boolean.TRUE.equals(item.getAssistantChat()))
+                .orElseThrow(() -> new BusinessException(CommonResponseCode.FORBIDDEN, HttpStatus.FORBIDDEN));
     }
 
     /** 解析本次 Run 最终绑定的项目主键。 */

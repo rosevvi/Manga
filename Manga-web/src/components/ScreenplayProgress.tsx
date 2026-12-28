@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Check, ChevronDown, CircleAlert, LoaderCircle } from 'lucide-react'
+import type { ChapterAssetAttempt } from '@/api/projectAssetApi'
+import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import type { ChapterProduction, ScreenplayStage } from '@/api/screenplayApi'
 import { cn } from '@/lib/utils'
 import { screenplayStatus, stageDuration, stageLabels } from './screenplayState'
 
-function Stage({ title, stage }: { title: string; stage: ScreenplayStage }) {
+export function Stage({ title, stage }: { title: string; stage: ScreenplayStage }) {
   const running = stage.status === 'RUNNING'
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -35,7 +37,15 @@ function Stage({ title, stage }: { title: string; stage: ScreenplayStage }) {
   )
 }
 
-export default function ScreenplayProgress({ state }: { state: ChapterProduction }) {
+export default function ScreenplayProgress({ state, attempt }: {
+  state: ChapterProduction
+  attempt?: ChapterAssetAttempt | null
+}) {
+  const work = attempt?.progress?.storyVersion === state.version ? attempt.progress : null
+  const active = !!attempt && !CREATIVE_TERMINAL_STATUSES.has(attempt.status)
+  const failed = attempt?.status === 'FAILED'
+  const assetStatus: ScreenplayStage['status'] = active ? 'RUNNING' : failed ? 'FAILED' : 'SKIPPED'
+  const showAssets = !!work && (!!work.startedAt || active || failed)
   const status = screenplayStatus(state)
   const done = status === 'COMPLETED'
   const warning = state.analysis.error || state.writing.error
@@ -43,7 +53,7 @@ export default function ScreenplayProgress({ state }: { state: ChapterProduction
     || (status === 'BLOCKED' && '请先处理前面章节的未完成任务。')
   return (
     <section aria-label="剧本制作进度" className="min-w-0 text-xs">
-      <details key={status} open={!done} className="group rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5">
+      <details key={status + (showAssets && (active || failed) ? 'assets' : '')} open={!done || (showAssets && (active || failed))} className="group rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5">
         <summary className={cn('flex cursor-pointer list-none items-center gap-2 text-zinc-300 [&::-webkit-details-marker]:hidden',
           !state.ready && 'hidden')}>
           <Check size={14} className="text-emerald-300" />
@@ -57,6 +67,26 @@ export default function ScreenplayProgress({ state }: { state: ChapterProduction
         <div className={cn('grid gap-3 sm:grid-cols-2', state.ready && 'mt-2.5 border-t border-white/[0.06] pt-2.5')}>
           <Stage title="项目解析" stage={state.analysis} />
           <Stage title="剧本编剧" stage={state.writing} />
+          {showAssets && (
+            <>
+              <Stage title={work.identifiedAt ? '资产识别 · ' + work.assetCount + ' 项' : '资产识别'}
+                stage={{
+                  status: work.identifiedAt ? 'COMPLETED' : work.startedAt || failed ? assetStatus : 'PENDING',
+                  model: work.recognitionModel ?? null, error: null,
+                  startedAt: work.startedAt ?? null, finishedAt: work.identifiedAt ?? null,
+                }} />
+              <div className="min-w-0 space-y-1">
+                <Stage title={work.designTotal ? '视觉设定 · ' + work.designDone + '/' + work.designTotal : '视觉设定'}
+                  stage={{
+                    status: work.finishedAt ? work.designTotal ? 'COMPLETED' : 'SKIPPED' :
+                      work.identifiedAt ? assetStatus : active ? 'PENDING' : 'SKIPPED',
+                    model: work.designModel ?? null, error: null,
+                    startedAt: work.designStartedAt ?? null, finishedAt: work.finishedAt ?? null,
+                  }} />
+                {work.targetLabel && <p className="truncate text-[11px] text-zinc-400" title={work.targetLabel}>{work.targetLabel}</p>}
+              </div>
+            </>
+          )}
         </div>
         {warning && (
           <p role="alert" className="mt-2 flex items-start gap-1.5 break-all leading-relaxed text-amber-200/90">

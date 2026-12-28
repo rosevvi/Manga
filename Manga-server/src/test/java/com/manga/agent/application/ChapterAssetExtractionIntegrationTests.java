@@ -3,9 +3,7 @@ package com.manga.agent.application;
 import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.manga.agent.blueprint.AgentBlueprint;
-import com.manga.agent.blueprint.AgentBlueprintPreflight;
 import com.manga.agent.capability.*;
 import com.manga.agent.changeset.ApprovalDecision;
 import com.manga.agent.changeset.ApprovalStatus;
@@ -19,6 +17,7 @@ import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.agent.domain.CreativeRunTriggerSource;
 import com.manga.agent.harness.MangaAgentInvoker;
+import com.manga.agent.operations.CreativeAuditArchiveService;
 import com.manga.agent.profile.AgentProfileKey;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.security.AuthenticatedUser;
@@ -27,10 +26,18 @@ import com.manga.repository.AiProviderConfigRepository;
 import com.manga.service.ProjectAssetService;
 import com.manga.service.ScreenplayService;
 import com.manga.dto.ScreenplayEdit;
+import com.manga.dto.ChapterAssetAttempt;
+import com.manga.dto.AssetVariantEdit;
+import com.manga.service.AssetDesignService;
+import com.manga.service.ProjectTimelineQuery;
+import com.manga.entity.ProjectTurnStage;
+import com.manga.common.enums.ProjectTurnKind;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeResourceType;
 import com.manga.common.enums.StoryStatus;
 import com.manga.service.ProjectModelClient;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import com.manga.service.ProjectScriptService;
 import com.manga.service.ScriptTaskService;
@@ -54,6 +61,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,7 +83,9 @@ class ChapterAssetExtractionIntegrationTests {
     @MockitoBean ProjectModelClient stories;
     @Autowired ChapterAssetExtraction extraction;
     @Autowired CapabilityRegistry tools;
-    @Autowired AgentBlueprintPreflight preflight;
+    @Autowired AssetDesignService designs;
+    @Autowired ProjectTimelineQuery timeline;
+    @Autowired CreativeAuditArchiveService archives;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
     @Autowired RunAdmissionService admission;
@@ -84,41 +95,132 @@ class ChapterAssetExtractionIntegrationTests {
     @MockitoBean MangaAgentInvoker model;
     @MockitoBean AiProviderConfigRepository configs;
 
+    private static final String RECOGNIZED = """
+            {"assets":[{"assetKind":"PROP","displayName":"铜铃","overview":"渡口的旧铃",
+            "sourceClues":["铜铃"],"occurrences":[{"stateName":"常态","quote":"阿宁在渡口拾起铜铃。"}]}]}
+            """;
+    private final AtomicInteger recognitions = new AtomicInteger();
+    private final AtomicInteger designsCalled = new AtomicInteger();
+    private String detected = RECOGNIZED;
+    private int failOnDesign;
+    private final CountDownLatch recognizing = new CountDownLatch(1);
+    private CountDownLatch waitForEdit;
+
     @Test
-    void importsReuseAssetsAcrossChaptersAndPreserveExistingDetails() {
-        long project = project();
+    void changingProductionSourceRejectsTheLateRecognitionAndManualRetryUsesTheNewVersion() throws Exception {
         configureModel();
-        when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
-            preflight.validate(call.getArgument(0, AgentBlueprint.class));
-            AgentRuntimeContext context = call.getArgument(1);
-            var source = tools.require(CapabilityName.READ_CHAPTER_ASSET_CONTEXT)
-                    .execute(new CapabilityCommand(json.createObjectNode()), context).data();
-            ObjectNode input = json.createObjectNode().put("revision", source.get("revision").asLong())
-                    .put("synopsis", "阿宁在渡口找到铜铃。");
-            var found = input.putArray("assets");
-            found.addObject().put("assetKind", "CHARACTER").putObject("fields").put("displayName", "阿宁")
-                    .put("roleLabel", "主角").put("overview", source.get("title").asText());
-            found.addObject().put("assetKind", "SCENE").putObject("fields").put("displayName", "渡口");
-            found.addObject().put("assetKind", "PROP").putObject("fields").put("displayName", "铜铃").put("materialDescription", "铜");
-            var register = tools.require(CapabilityName.REGISTER_CHAPTER_ASSETS);
-            register.execute(new CapabilityCommand(input), context);
-            register.execute(new CapabilityCommand(input), context);
-            return Flux.empty();
-        }));
+        waitForEdit = new CountDownLatch(1);
+        long project = project();
+        long chapter = single(project);
+        try {
+            assertThat(recognizing.await(12, TimeUnit.SECONDS)).isTrue();
+            var state = screenplay.read(project, chapter, USER);
+            screenplay.original(project, chapter, USER, new ScreenplayEdit(state.version(), null, null));
+        } finally {
+            waitForEdit.countDown();
+        }
+        assertThat(timeline.read(project, USER, null).items()).hasSize(2);
+        var failed = waitFor(project, chapter, CreativeRunStatus.FAILED);
+        assertThat(failed.errorMessage()).contains("制作稿已变更");
+        assertThat(assets.catalog(project, USER)).isEmpty();
+        admission.admit(StartCreativeRunCommand.manual(USER, "original-" + chapter, project,
+                CreativeOperationType.EXTRACT_CHAPTER_ASSETS, new CreativeResourceReference(CreativeResourceType.CHAPTER, chapter),
+                AgentPermissionPolicy.AUTOMATION, "按原文识别"));
+        var complete = waitFor(project, chapter, CreativeRunStatus.COMPLETED);
+        assertThat(complete.progress().getStoryVersion()).isGreaterThan(failed.progress().getStoryVersion());
+        var occurrence = assets.chapter(project, chapter, USER).getFirst().occurrences().getFirst();
+        assertThat(occurrence.editionId()).isNull();
+        assertThat(occurrence.start()).isZero();
+        assertThat(recognitions.get()).isEqualTo(2);
+    }
+
+    @Test
+    void firstScriptProducesDesignsAndReusesEditedVariantsWithoutGeneratingImages() {
+        configureModel();
+        long project = project();
         long first = single(project);
-        identify(project, first);
-        waitFor(project, first, CreativeRunStatus.COMPLETED);
-        long second = scripts.createTaskChapter(project, "再访", "手写摘要", "阿宁重回渡口，铜铃还在。", "TXT", 2, USER, ACTOR).getId();
-        identify(project, second);
+        var work = waitFor(project, first, CreativeRunStatus.COMPLETED).progress();
+        var turn = timeline.read(project, USER, null).items().getFirst();
+        assertThat(turn.getKind()).isEqualTo(ProjectTurnKind.CHAPTER);
+        var thoughts = timeline.thoughts(project, USER, turn.getId());
+        assertThat(thoughts).hasSize(4).allSatisfy(item -> assertThat(item.getText()).isEqualTo("观察依据"));
+        assertThat(thoughts.stream().map(item -> item.getStageId()).toList())
+                .isEqualTo(turn.getStages().stream().map(ProjectTurnStage::getId).toList());
+        assertThat(thoughts.getLast().getLabel()).isEqualTo("铜铃 · 常态");
+        assertThat(timeline.thoughts(project(), USER, turn.getId())).isEmpty();
+        assertThat(turn.getContent()).contains("初遇").doesNotContain("拾起铜铃");
+        assertThat(turn.getStages()).extracting(ProjectTurnStage::getAgent)
+                .containsExactly("剧本解析", "剧本编剧", "章节资产识别师", "资产视觉设定师");
+        assertThat(turn.getStages()).allSatisfy(stage -> {
+            assertThat(stage.getStatus()).isEqualTo("COMPLETED");
+            assertThat(stage.getChapterTitle()).isEqualTo("初遇");
+            assertThat(stage.getModel()).isEqualTo("test-model");
+            assertThat(stage.getStartedAt()).isNotNull();
+            assertThat(stage.getFinishedAt()).isNotNull();
+            assertThat(stage.getSummary()).isNotBlank();
+        });
+        assertThat(turn.getStages().getLast().getRunId()).isEqualTo(work.getRunId());
+        assertThat(archives.archive(work.getRunId(), ACTOR).getPayloadJson()).contains(work.getRunId()).doesNotContain("观察依据");
+        assertThat(work.getAssetCount()).isOne();
+        assertThat(work.getDesignDone()).isOne();
+        assertThat(work.getRecognitionModel()).isEqualTo("test-model");
+        assertThat(work.getDesignModel()).isEqualTo("test-model");
+        var asset = assets.chapter(project, first, USER).getFirst();
+        assertThat(asset.visuals()).isEmpty();
+        assertThat(asset.occurrences().getFirst().blockId()).isNotNull();
+        var variant = asset.variants().getFirst();
+        designs.edit(project, asset.id(), variant.id(), USER, new AssetVariantEdit(variant.revision(),
+                "手改的青铜小铃", List.of("红绳"), "系在腰间", "摇动"));
+        long second = single(project);
         waitFor(project, second, CreativeRunStatus.COMPLETED);
-        var firstAssets = assets.chapter(project, first, USER);
-        var secondAssets = assets.chapter(project, second, USER);
-        assertThat(assets.catalog(project, USER)).hasSize(3);
-        assertThat(secondAssets).isEqualTo(firstAssets);
-        assertThat(secondAssets.getFirst().fields().overview()).isEqualTo("初遇");
-        assertThat(secondAssets.getLast().fields().materialDescription()).isEqualTo("铜");
-        assertThat(scripts.findChapterForUser(project, first, USER).synopsis()).isEqualTo("阿宁在渡口找到铜铃。");
-        assertThat(scripts.findChapterForUser(project, second, USER).synopsis()).isEqualTo("手写摘要");
+        var next = assets.chapter(project, second, USER).getFirst();
+        assertThat(next.id()).isEqualTo(asset.id());
+        assertThat(next.variants().getFirst().description()).isEqualTo("手改的青铜小铃");
+        assertThat(recognitions.get()).isEqualTo(2);
+        assertThat(designsCalled.get()).isOne();
+    }
+
+    @Test
+    void partialDesignFailureKeepsTheFirstAndRetriesOnlyTheMissingOne() {
+        detected = """
+                {"assets":[{"assetKind":"PROP","displayName":"铜铃","occurrences":[{"quote":"铜铃"}]},
+                {"assetKind":"CHARACTER","displayName":"阿宁","occurrences":[{"quote":"阿宁"}]}]}
+                """;
+        failOnDesign = 2;
+        configureModel();
+        long project = project();
+        long chapter = single(project);
+        var attempt = waitFor(project, chapter, CreativeRunStatus.FAILED);
+        var failure = timeline.read(project, USER, null).items().getFirst();
+        assertThat(failure.getStatus()).isEqualTo("FAILED");
+        assertThat(failure.getStages().getLast().getErrorMessage()).isNotBlank();
+        assertThat(attempt.progress().getDesignDone()).isOne();
+        assertThat(attempt.progress().getDesignTotal()).isEqualTo(2);
+        admission.admit(StartCreativeRunCommand.manual(USER, "resume-" + chapter, project,
+                CreativeOperationType.EXTRACT_CHAPTER_ASSETS, new CreativeResourceReference(CreativeResourceType.CHAPTER, chapter),
+                AgentPermissionPolicy.AUTOMATION, "继续设定"));
+        var complete = waitFor(project, chapter, CreativeRunStatus.COMPLETED);
+        var turns = timeline.read(project, USER, null).items();
+        assertThat(turns).hasSize(2);
+        assertThat(turns.getFirst().getStatus()).isEqualTo("FAILED");
+        assertThat(turns.getLast().getStatus()).isEqualTo("COMPLETED");
+        assertThat(turns.getLast().getContent()).contains("继续设定");
+        assertThat(turns.getLast().getStages().getFirst().getSummary()).contains("沿用上次识别");
+        assertThat(complete.progress().getDesignDone()).isEqualTo(2);
+        assertThat(complete.errorMessage()).isNull();
+        assertThat(recognitions.get()).isOne();
+        assertThat(designsCalled.get()).isEqualTo(3);
+    }
+
+    @Test
+    void rejectsInventedEvidenceWithoutPublishingAssets() {
+        detected = RECOGNIZED.replace("阿宁在渡口拾起铜铃。", "这句话没有出现在剧本里。");
+        configureModel();
+        long project = project();
+        long chapter = single(project);
+        waitFor(project, chapter, CreativeRunStatus.FAILED);
+        assertThat(assets.catalog(project, USER)).isEmpty();
+        assertThat(designsCalled.get()).isZero();
     }
 
     @Test
@@ -153,8 +255,6 @@ class ChapterAssetExtractionIntegrationTests {
                 } else {
                     resumed.set(call.getArgument(2));
                 }
-            } else {
-                saveBell(context);
             }
             return Flux.empty();
         }));
@@ -177,32 +277,39 @@ class ChapterAssetExtractionIntegrationTests {
         await().atMost(Duration.ofSeconds(15)).until(() -> runs.findOwned(parent.runId(), USER).status(),
                 status -> status == CreativeRunStatus.COMPLETED);
         assertThat(resumed.get()).contains("<project_task_result>", "本章已识别 1 项资产");
+        var turns = timeline.read(project, USER, null).items();
+        assertThat(turns).extracting(turn -> turn.getKind())
+                .containsExactly(ProjectTurnKind.CHAPTER, ProjectTurnKind.EDIT, ProjectTurnKind.ASSISTANT_CHAT);
+        assertThat(turns.getLast().getRunId()).isEqualTo(parent.runId());
+        assertThat(turns.getLast().getStages()).hasSize(2).allSatisfy(stage ->
+                assertThat(stage.getRunId()).isEqualTo(approval.taskRunId()));
     }
 
     @Test
-    void applyingAnApprovedNewChapterStartsScriptProductionBeforeManualExtraction() {
+    void applyingAnApprovedNewChapterProducesAssetsAutomatically() {
         configureModel();
-        when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
-            saveBell(call.getArgument(1));
-            return Flux.empty();
-        }));
         long project = project();
-        long chapter = scripts.applyApproved(project, USER, ACTOR,
+        when(model.invokeUntil(any(), any(), any(), any())).thenReturn(Flux.empty());
+        var parent = admission.admit(new StartCreativeRunCommand(USER, UUID.randomUUID().toString(),
+                CreativeRunTriggerSource.CONVERSATION, CreativeOperationType.ASSISTANT_CHAT, null, project, null,
+                AgentPermissionPolicy.PROPOSE_CHANGES, "新增初遇这一章"));
+        var turn = timeline.read(project, USER, null).items().getFirst();
+        assertThat(turn.getRunId()).isEqualTo(parent.runId());
+        long chapter = scripts.applyApproved(project, USER, ACTOR, turn.getId(),
                 new ScriptChangeSet(null, "初遇", null, "阿宁在渡口拾起铜铃。", List.of()));
-        identify(project, chapter);
         waitFor(project, chapter, CreativeRunStatus.COMPLETED);
         assertThat(assets.chapter(project, chapter, USER)).hasSize(1);
+        assertThat(timeline.read(project, USER, null).items()).singleElement().satisfies(item -> {
+            assertThat(item.getContent()).isEqualTo("新增初遇这一章");
+            assertThat(item.getStages()).extracting(ProjectTurnStage::getAgent)
+                    .containsExactly("剧本解析", "剧本编剧", "章节资产识别师", "资产视觉设定师");
+        });
     }
 
     @Test
-    void uploadedFileProducesEachChapterAndAllowsManualExtractionWithEmptyResults() {
+    void uploadedFileProducesEachChapterAndAllowsEmptyResults() {
+        detected = "{\"assets\":[]}";
         configureModel();
-        when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
-            AgentRuntimeContext context = call.getArgument(1);
-            var source = extraction.read(context, 0);
-            extraction.register(context, new ChapterAssetExtraction.Submission(source.revision(), "单章摘要", List.of()));
-            return Flux.empty();
-        }));
         long project = project();
         var file = new MockMultipartFile("file", "章节.md", "text/markdown",
                 "# 第1章 开篇\n天亮了。\n## 第2章 夜幕\n风停了。".getBytes(StandardCharsets.UTF_8));
@@ -214,73 +321,54 @@ class ChapterAssetExtractionIntegrationTests {
         var chapters = scripts.findForUser(project, USER).chapters();
         assertThat(chapters).extracting(chapter -> chapter.title()).containsExactly("第1章 开篇", "第2章 夜幕");
         for (var chapter : chapters) {
-            identify(project, chapter.id());
             waitFor(project, chapter.id(), CreativeRunStatus.COMPLETED);
         }
         assertThat(assets.catalog(project, USER)).isEmpty();
-    }
-
-    @Test
-    void textOnlyAnswerCannotCompleteExtraction() {
-        configureModel();
-        when(model.invokeUntil(any(), any(), any(), any())).thenReturn(Flux.empty());
-        long project = project();
-        long chapter = single(project);
-        identify(project, chapter);
-        assertThat(waitFor(project, chapter, CreativeRunStatus.FAILED).errorMessage()).contains("未提交");
-        assertThat(assets.catalog(project, USER)).isEmpty();
-    }
-
-    @Test
-    void invalidExistingIdRollsBackTheEntireBatch() {
-        configureModel();
-        when(model.invokeUntil(any(), any(), any(), any())).thenAnswer(call -> Flux.defer(() -> {
-            AgentRuntimeContext context = call.getArgument(1);
-            ObjectNode input = json.createObjectNode().put("revision", extraction.read(context, 0).revision()).put("synopsis", "待验证摘要");
-            var found = input.putArray("assets");
-            found.addObject().put("assetKind", "CHARACTER").putObject("fields").put("displayName", "阿宁");
-            found.addObject().put("assetKind", "PROP").put("existingAssetId", Long.MAX_VALUE)
-                    .putObject("fields").put("displayName", "铜铃");
-            tools.require(CapabilityName.REGISTER_CHAPTER_ASSETS).execute(new CapabilityCommand(input), context);
-            return Flux.empty();
-        }));
-        long project = project();
-        long chapter = single(project);
-        identify(project, chapter);
-        waitFor(project, chapter, CreativeRunStatus.FAILED);
-        assertThat(assets.catalog(project, USER)).isEmpty();
-        assertThat(scripts.findChapterForUser(project, chapter, USER).synopsis()).isNull();
-    }
-
-    private void identify(long project, long chapter) {
-        var state = await().atMost(Duration.ofSeconds(15)).until(() -> screenplay.read(project, chapter, USER),
-                view -> view.ready() || view.analysis().status() == StoryStatus.FAILED || view.writing().status() == StoryStatus.FAILED);
-        assertThat(state.ready()).as("%s %s", state.analysis(), state.writing()).isTrue();
-        assertThat(extraction.latest(project, chapter, USER)).isNull();
-        admission.admit(StartCreativeRunCommand.manual(USER, "manual-" + chapter, project,
-                CreativeOperationType.EXTRACT_CHAPTER_ASSETS, new CreativeResourceReference(CreativeResourceType.CHAPTER, chapter),
-                AgentPermissionPolicy.AUTOMATION, "识别本章资产"));
+        var turns = timeline.read(project, USER, null).items();
+        assertThat(turns).hasSize(1);
+        var turn = turns.getFirst();
+        assertThat(turn.getContent()).isEqualTo("导入剧本《章节.md》");
+        assertThat(turn.getStatus()).isEqualTo("COMPLETED");
+        assertThat(turn.getStages()).hasSize(9);
+        assertThat(turn.getStages().subList(1, 5)).extracting(ProjectTurnStage::getChapterId).containsOnly(chapters.getFirst().id());
+        assertThat(turn.getStages().subList(5, 9)).extracting(ProjectTurnStage::getChapterId).containsOnly(chapters.getLast().id());
+        assertThat(turn.getStages().getFirst().getSummary()).contains("2/2");
+        for (var chapter : chapters) {
+            assertThat(turn.getStages()).filteredOn(row -> Long.valueOf(chapter.id()).equals(row.getChapterId()))
+                    .extracting(ProjectTurnStage::getAgent)
+                    .containsExactly("剧本解析", "剧本编剧", "章节资产识别师", "资产视觉设定师");
+        }
     }
 
     private void configureModel() {
-        when(stories.complete(any(), any(), anyDouble())).thenAnswer(call -> json.readTree(
-                call.getArgument(2, Double.class) < 0.2 ? """
+        when(stories.complete(any(), any(), anyDouble(), anyBoolean(), any())).thenAnswer(call -> {
+            java.util.function.Consumer<String> thought = call.getArgument(4);
+            thought.accept("观察");
+            thought.accept("依据");
+            var input = json.readTree(json.valueToTree(call.getArgument(1)).path(1).path("content").asText());
+            if (input.has("catalog")) {
+                recognitions.incrementAndGet();
+                recognizing.countDown();
+                if (waitForEdit != null && !waitForEdit.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("等待改稿超时");
+                return json.readTree(detected);
+            }
+            if (input.has("asset")) {
+                if (designsCalled.incrementAndGet() == failOnDesign) throw new IllegalStateException("test");
+                return json.readTree("""
+                        {"description":"【器型】铜制铃身，边沿有凹痕。","anchors":["铜质","凹痕"]}
+                        """);
+            }
+            return json.readTree(input.has("backgroundResearch") ? """
                 {"overview":{"story":"渡口","world":"古代","plot":"拾铃","characters":"阿宁","clues":"铃"},
                  "summary":"渡口拾铃","ending":"离去"}
                 """ : """
                 {"synopsis":"章节梗概","scenes":[{"title":"渡口","realityMode":"PHYSICAL",
                 "content":[{"type":"ACTION","text":"阿宁在渡口拾起铜铃。"}]}]}
-                """));
+                """);
+        });
         when(configs.findDefaultOwnedBy(USER)).thenReturn(Optional.of(AiProviderConfig.builder()
                 .id(1L).enabled(true).providerType(AiProviderType.OPENAI_COMPATIBLE)
                 .baseUrl("https://example.invalid/v1").defaultModel("test-model").build()));
-    }
-
-    private void saveBell(AgentRuntimeContext context) {
-        var source = extraction.read(context, 0);
-        ObjectNode input = json.createObjectNode().put("revision", source.revision()).put("synopsis", "阿宁拾起铜铃。");
-        input.putArray("assets").addObject().put("assetKind", "PROP").putObject("fields").put("displayName", "铜铃");
-        tools.require(CapabilityName.REGISTER_CHAPTER_ASSETS).execute(new CapabilityCommand(input), context);
     }
 
     private long project() {
@@ -299,7 +387,7 @@ class ChapterAssetExtractionIntegrationTests {
         }
     }
 
-    private ChapterAssetExtraction.Attempt waitFor(long project, long chapter, CreativeRunStatus expected) {
+    private ChapterAssetAttempt waitFor(long project, long chapter, CreativeRunStatus expected) {
         var result = await().atMost(Duration.ofSeconds(15)).until(() -> extraction.latest(project, chapter, USER),
                 attempt -> attempt != null && attempt.status().isTerminal());
         assertThat(result.status()).as(result.errorMessage()).isEqualTo(expected);

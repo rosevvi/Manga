@@ -59,8 +59,6 @@ public class CreativeStep {
     private String blueprintFingerprint;
     /** AgentScope 状态恢复使用的会话标识。 */
     private String stateSessionId;
-    /** 章节资产写入后的可重放收据。 */
-    private String resultJson;
     /** 成功时固化的输出 JSON。 */
     private String outputJson;
     /** 失败错误机器编码。 */

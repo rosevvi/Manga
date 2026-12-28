@@ -36,15 +36,17 @@ public class AgentProfileManagementService {
     private final BuiltInAgentProfileSource builtIns;
     private final CapabilityRegistry capabilities;
 
-    /** 仅为缺失内置身份建立初始发布版，不覆盖管理员后续修改。幂等插入锁串行化多实例初始化。 */
+    /** 首次发布或升级仍由系统维护的创作岗位。管理员的草稿、发布和回滚优先。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void initializeBuiltIns() {
         String actor = SystemActor.CREATIVE_RUNTIME.code();
         for (AgentProfileKey key : AgentProfileKey.values()) {
             profiles.seed(key.code(), actor);
             AgentProfileRecord record = profiles.lock(key.code());
-            if (record.getLastVersion() > 0) continue;
             AgentProfile builtIn = builtIns.require(key);
+            Long previous = record.getActiveVersion();
+            if (record.getLastVersion() > 0 && (!key.isStoryAgent() || record.getLastVersion() >= builtIn.version()
+                    || !actor.equals(record.getUpdatedBy()) || !record.getLastVersion().equals(previous))) continue;
             AgentModelSelection selection = key == AgentProfileKey.MANGA_DIRECTOR
                     ? AgentModelSelection.USER_SELECTABLE : AgentModelSelection.USER_DEFAULT;
             AgentProfileDefinition definition = new AgentProfileDefinition(AgentProfileContracts.SCHEMA_VERSION, key,
@@ -57,7 +59,7 @@ public class AgentProfileManagementService {
             profiles.create(version);
             record.setLastVersion(version.getVersionNo()); record.setActiveVersion(version.getVersionNo());
             changed(record, actor);
-            audit(record, version, AgentProfileAction.INITIALIZED, null, actor, null);
+            audit(record, version, AgentProfileAction.INITIALIZED, previous, actor, null);
         }
     }
 
@@ -156,7 +158,6 @@ public class AgentProfileManagementService {
     /** 仅暴露可供管理员选择的现有业务能力，不允许配置平台内部结果提交工具。 */
     public List<AgentProfileApi.CapabilityOption> capabilities() {
         var names = java.util.EnumSet.copyOf(CapabilityName.directorCapabilities());
-        names.addAll(CapabilityName.chapterAssetCapabilities());
         return capabilities.descriptors(names).stream().map(value ->
                 new AgentProfileApi.CapabilityOption(
                         value.name(),

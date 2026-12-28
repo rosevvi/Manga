@@ -41,7 +41,7 @@ class StoryAgentClientTests {
         var messages = List.of(Map.of("role", "system", "content", "改编本章"),
                 Map.of("role", "user", "content", "输入材料"));
         var response = JsonNodeFactory.instance.objectNode().put("synopsis", "本章");
-        when(models.complete(config, messages, 0.3)).thenReturn(response);
+        when(models.complete(config, messages, 0.3, false, null)).thenReturn(response);
         assertThat(client.complete(request, "输入材料")).isSameAs(response);
         verify(profiles).require(AgentProfileKey.SCREENWRITER);
         verify(configs).resolveDefault(7L);

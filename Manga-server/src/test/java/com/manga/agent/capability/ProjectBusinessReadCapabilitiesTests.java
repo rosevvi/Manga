@@ -50,11 +50,14 @@ class ProjectBusinessReadCapabilitiesTests {
                 new Fields("青岚", null, null, null, null, null, null, null, null, null, null), 12L,
                 List.of(new Visual(12, AssetVisualKind.FRONT, "正面设定", "古装人物", null,
                         1024, 1024, GenerationProviderKey.OPENAI, 2L, "gpt-image-2", List.of(), List.of(), ARTIFACT_ID,
-                        PREVIEW_URL, null, false)))));
+                        PREVIEW_URL, null, false, 17L, 19L)),
+                List.of(), null, null, List.of(), List.of(), List.of())));
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var tool = new ListProjectAssetsCapability(projects(), mapper, assets, new ChangeSetCodec(mapper, factory.getValidator()));
             var payload = tool.execute(new CapabilityCommand(mapper.createObjectNode().put("chapterId", CHAPTER_ID)), context).data();
             assertThat(payload.at("/items/0/visuals/0/currentArtifactId").longValue()).isEqualTo(ARTIFACT_ID);
+            assertThat(payload.at("/items/0/visuals/0/viewTemplateId").longValue()).isEqualTo(17L);
+            assertThat(payload.at("/items/0/visuals/0/variantId").longValue()).isEqualTo(19L);
             assertThat(payload.toString()).doesNotContain("previewUrl", PREVIEW_URL);
         }
     }

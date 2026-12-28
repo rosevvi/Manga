@@ -26,21 +26,13 @@ public class AgentProfileDefinitionValidator {
         AgentProfileDefinition definition = codec.normalize(input);
         if (!key.matches(AgentProfileContracts.KEY_PATTERN)) invalid();
         if (definition.role() != AgentProfileKey.fromCode(key)) invalid();
-        switch (definition.role()) {
-            case STORY_ANALYST, SCREENWRITER -> {
-                if (definition.permissionPolicy() != AgentPermissionPolicy.READ_ONLY
-                        || definition.model().selection() != AgentModelSelection.USER_DEFAULT
-                        || !definition.capabilities().isEmpty() || definition.maxTurns() != 1) invalid();
-            }
-            case CHAPTER_ASSET_EXTRACTOR -> {
-                if (definition.permissionPolicy() != AgentPermissionPolicy.AUTOMATION
-                        || definition.model().selection() != AgentModelSelection.USER_DEFAULT
-                        || !definition.capabilities().equals(CapabilityName.chapterAssetCapabilities())) invalid();
-            }
-            case MANGA_DIRECTOR -> {
-                if (!AgentPermissionPolicy.PROPOSE_CHANGES.allows(definition.permissionPolicy())
-                        || !CapabilityName.directorCapabilities().containsAll(definition.capabilities())) invalid();
-            }
+        if (definition.role().isStoryAgent()) {
+            if (definition.permissionPolicy() != AgentPermissionPolicy.READ_ONLY
+                    || definition.model().selection() != AgentModelSelection.USER_DEFAULT
+                    || !definition.capabilities().isEmpty() || definition.maxTurns() != 1) invalid();
+        } else if (!AgentPermissionPolicy.PROPOSE_CHANGES.allows(definition.permissionPolicy())
+                || !CapabilityName.directorCapabilities().containsAll(definition.capabilities())) {
+            invalid();
         }
         for (var name : definition.capabilities()) {
             var descriptor = capabilities.require(name).descriptor();

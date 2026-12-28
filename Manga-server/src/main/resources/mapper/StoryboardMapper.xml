@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.StoryboardMapper">
+    <select id="progress" resultType="com.manga.dto.BoardProgress">
+        SELECT COUNT(c.chapter_id) AS chapters,
+               COALESCE(SUM(CASE WHEN c.chapter_id IS NOT NULL THEN b.beat_count END), 0) AS beats,
+               COALESCE(SUM(CASE WHEN c.chapter_id IS NOT NULL THEN b.script_count END), 0) AS scripts,
+               COUNT(b.job_json) AS active
+        FROM manga_storyboard b
+        LEFT JOIN manga_story_chapter c ON c.chapter_id = b.chapter_id AND c.version = b.story_version
+        WHERE b.project_id = #{projectId}
+    </select>
+
+    <select id="active" resultType="com.manga.entity.StoryboardWork">
+        SELECT * FROM manga_storyboard WHERE job_json IS NOT NULL
+    </select>
+
+    <update id="advance">
+        UPDATE manga_storyboard
+        SET version = version + 1, turn_id = #{turnId}, job_json = #{jobJson},
+            planning_log = #{planningLog}, directing_log = #{directingLog},
+            current_beat_id = #{currentBeatId}, completed = #{completed}, total = #{total},
+            story_version = #{storyVersion}, source_revision = #{sourceRevision}, edition_id = #{editionId},
+            beat_count = #{beatCount}, script_count = #{scriptCount},
+            source_json = #{sourceJson}, plan_json = #{planJson}, scripts_json = #{scriptsJson}
+        WHERE chapter_id = #{chapterId} AND version = #{version}
+    </update>
+</mapper>

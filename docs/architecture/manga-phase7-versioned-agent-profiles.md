@@ -7,16 +7,17 @@
 | `manga_director` | `ASSISTANT_CHAT` | 项目管理助手，可读项目、查询任务、提出变更和调用允许的业务工具 |
 | `story_analyst` | 剧本解析 | 用户默认文本模型，单轮只读，逐章更新故事概述 |
 | `screenwriter` | 剧本编剧 | 用户默认文本模型，单轮只读，按场次生成优化稿 |
-| `chapter_asset_extractor` | `EXTRACT_CHAPTER_ASSETS` | 读取章节与资产目录，登记角色、场景和道具 |
+| `chapter_asset_extractor` | `EXTRACT_CHAPTER_ASSETS` | 按制作稿和已有目录识别主体、形态及出场依据 |
+| `asset_visual_designer` | `EXTRACT_CHAPTER_ASSETS` | 逐个补齐缺失的形态设定与辨识特征 |
 
-剧本渲染由 `ScreenplayService` 直接调用默认文本模型。资产生图由独立的图片作业执行。
+剧本与资产生产通过 `StoryAgentClient` 调用默认文本模型。资产生图由独立的图片作业执行。
 
 ## 配置约束
 
 `AgentProfileDefinitionValidator` 校验身份和角色一致性，以及能力白名单、权限和模型选择策略。
 
 - 项目管理助手最高权限为 `PROPOSE_CHANGES`，模型策略可选择用户默认或用户可选。
-- 章节资产识别师使用 `AUTOMATION` 和用户默认模型，固定使用 `read_chapter_asset_context`、`register_chapter_assets`。
+- 解析、编剧、识别和设定统一使用 `READ_ONLY`、单轮、用户默认模型，不注册业务工具。资产任务由服务端在 `AUTOMATION` 权限下校验版本并保存结果。
 
 ## 管理操作
 

@@ -1,147 +1,113 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle, RotateCcw, ScanText } from 'lucide-react'
-import { getChapterExtraction } from '@/api/projectAssetApi'
+import { getChapterExtraction, type ChapterAssetAttempt } from '@/api/projectAssetApi'
 import { createManualRun } from '@/api/creativeRunApi'
 import { CREATIVE_OPERATION, CREATIVE_PERMISSION, CREATIVE_RESOURCE } from '@/constants/creative'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { notifyCreativeProjectChanged } from './creativeProjectEvents'
-import { CHAPTER_EXTRACTION_STARTED, openCreativeTask } from './creativeTaskEvents'
-import { queryClient, queryKeys } from '@/lib/queryClient'
+import { CHAPTER_EXTRACTION_STARTED } from './creativeTaskEvents'
+import { toast } from '@/stores/toastStore'
+import { queryKeys } from '@/lib/queryClient'
 import { getErrorCode, getErrorMessage, getErrorStatus } from '@/lib/errors'
 import { Button } from './ui/button'
 
-const STATUS_POLL_INTERVAL_MS = 3000
-const STATUS_RETRY_INTERVAL_MS = 5000
-const STATUS_RETRY_LIMIT = 3
+const active = (attempt?: ChapterAssetAttempt | null) => !!attempt && !CREATIVE_TERMINAL_STATUSES.has(attempt.status)
 
-interface ChapterAssetExtractionStatusProps {
-  accessToken: string
-  projectId: number | string
-  chapterId: number | string
-  disabled?: boolean
-  onComplete: () => void | Promise<void>
-}
-
-/** 跟踪本章持久化识别任务，在提交完成后刷新资产和章节摘要（按钮高度严格控制在 28px 以适配紧凑头部）。 */
-export default function ChapterAssetExtractionStatus({
-  accessToken,
-  projectId,
-  chapterId,
-  disabled,
-  onComplete,
-}: ChapterAssetExtractionStatusProps) {
-  const initialCached = queryClient.getQueryData<any>(queryKeys.projects.chapterExtraction(projectId, chapterId))
-  const [attempt, setAttempt] = useState<any>(() => initialCached ?? null)
-  const [loading, setLoading] = useState(() => initialCached === undefined)
-  const [starting, setStarting] = useState(false)
-  const [error, setError] = useState('')
-  const [reload, setReload] = useState(0)
-  const completed = useRef<string | null>(initialCached?.status === 'COMPLETED' ? initialCached.runId : null)
-  const sawActive = useRef<boolean>(Boolean(initialCached && !CREATIVE_TERMINAL_STATUSES.has(initialCached.status)))
-
+export function useChapterExtraction(
+  accessToken: string, projectId: number | string, chapterId: number | string,
+  ready: boolean, onComplete: () => void | Promise<void>,
+) {
+  const client = useQueryClient()
+  const key = queryKeys.projects.chapterExtraction(projectId, chapterId)
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => getChapterExtraction(accessToken, projectId, chapterId),
+    refetchOnMount: 'always',
+    refetchInterval: ({ state }) => state.status !== 'error' && active(state.data) ? 3000 : false,
+    retry: (count, error) => {
+      const status = getErrorStatus(error) ?? 0
+      return count < 3 && (error instanceof TypeError || status === 429 || status >= 500)
+    },
+  })
+  const { refetch, data: attempt } = query
+  // 首稿和识别任务同时提交，编剧完成时重新读取，即使之前缓存的是空值。
+  useEffect(() => {
+    if (ready) void refetch()
+  }, [ready, refetch])
   useEffect(() => {
     const onRetry = (event: Event) => {
       const detail = (event as CustomEvent).detail
-      if (String(detail?.projectId) === String(projectId) && String(detail?.chapterId) === String(chapterId)) {
-        sawActive.current = true
-        setReload((value) => value + 1)
-      }
+      if (String(detail?.projectId) === String(projectId) && String(detail?.chapterId) === String(chapterId)) void refetch()
     }
     window.addEventListener(CHAPTER_EXTRACTION_STARTED, onRetry)
     return () => window.removeEventListener(CHAPTER_EXTRACTION_STARTED, onRetry)
-  }, [projectId, chapterId])
+  }, [projectId, chapterId, refetch])
 
+  const lastCheckpoint = useRef('')
   useEffect(() => {
-    let active = true
-    let timer: number | undefined
-    let failedReads = 0
+    if (!attempt || (!attempt.progress?.identifiedAt && attempt.status !== 'COMPLETED')) return
+    const checkpoint = [attempt.runId, attempt.status, attempt.progress?.designDone].join('/')
+    if (lastCheckpoint.current === checkpoint) return
+    lastCheckpoint.current = checkpoint
+    void onComplete()
+    if (attempt.status === 'COMPLETED') notifyCreativeProjectChanged(projectId)
+  }, [attempt, onComplete, projectId])
 
-    async function check(force = false) {
-      try {
-        const latest = await queryClient.fetchQuery({
-          queryKey: queryKeys.projects.chapterExtraction(projectId, chapterId),
-          queryFn: () => getChapterExtraction(accessToken, projectId, chapterId),
-          ...(force ? { staleTime: 0 } : {}),
-        })
-        if (!active) return
-        failedReads = 0
-        setAttempt(latest)
-        setError('')
-        if (latest && !CREATIVE_TERMINAL_STATUSES.has(latest.status)) {
-          sawActive.current = true
-          timer = window.setTimeout(() => { void check(true) }, STATUS_POLL_INTERVAL_MS)
-        } else if (latest?.status === 'COMPLETED') {
-          const shouldRefresh = sawActive.current && completed.current !== latest.runId
-          sawActive.current = false
-          completed.current = latest.runId
-          if (shouldRefresh) {
-            void onComplete()
-            notifyCreativeProjectChanged(projectId)
-          }
-        }
-      } catch (failure: unknown) {
-        if (!active) return
-        const status = getErrorStatus(failure) ?? 0
-        const transient = failure instanceof TypeError || status === 429 || status >= 500
-        if (transient && failedReads < STATUS_RETRY_LIMIT) {
-          failedReads += 1
-          setError('暂时无法读取识别状态，正在重试。')
-          timer = window.setTimeout(() => { void check(true) }, STATUS_RETRY_INTERVAL_MS)
-        } else {
-          setError(getErrorMessage(failure))
-        }
-      } finally {
-        if (active) setLoading(false)
-      }
-    }
-
-    void check(reload > 0 || sawActive.current)
-    return () => { active = false; window.clearTimeout(timer) }
-  }, [accessToken, projectId, chapterId, reload, onComplete])
-
-  async function start() {
-    setStarting(true)
-    setError('')
-    try {
-      const run = await createManualRun(accessToken, {
-        projectId,
-        requestId: globalThis.crypto.randomUUID(),
-        operationType: CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS,
-        permissionPolicy: CREATIVE_PERMISSION.AUTOMATION,
-        target: { resourceType: CREATIVE_RESOURCE.CHAPTER, resourceId: chapterId },
-        instruction: '识别当前章节资产并登记。',
-      })
-      sawActive.current = true
-      queryClient.setQueryData(queryKeys.projects.chapterExtraction(projectId, chapterId), run)
-      setAttempt(run)
-      setReload((value) => value + 1)
-    } catch (failure: unknown) {
-      if (getErrorCode(failure) === 'ACTIVE_RUN_CONFLICT') {
-        sawActive.current = true
-        setReload((value) => value + 1)
-      }
-      else setError(getErrorMessage(failure))
-    } finally {
-      setStarting(false)
-    }
+  const submit = useMutation({
+    mutationFn: () => createManualRun(accessToken, {
+      projectId,
+      requestId: globalThis.crypto.randomUUID(),
+      operationType: CREATIVE_OPERATION.EXTRACT_CHAPTER_ASSETS,
+      permissionPolicy: CREATIVE_PERMISSION.AUTOMATION,
+      target: { resourceType: CREATIVE_RESOURCE.CHAPTER, resourceId: chapterId },
+      instruction: '识别当前章节资产并补充视觉设定。',
+    }),
+    onSuccess: run => {
+      client.setQueryData(key, { runId: run.runId, status: run.status || 'PENDING' })
+      void refetch()
+    },
+    onError: failure => {
+      if (getErrorCode(failure) === 'ACTIVE_RUN_CONFLICT') void refetch()
+      else toast.error(getErrorMessage(failure))
+    },
+  })
+  return {
+    attempt, running: submit.isPending || active(attempt), loading: query.isPending,
+    unavailable: query.isError,
+    refresh: refetch,
+    start: () => submit.mutate(),
   }
+}
 
-  const running = starting || Boolean(attempt && !CREATIVE_TERMINAL_STATUSES.has(attempt.status))
+export default function ChapterAssetExtractionStatus({ task, disabled, version }: {
+  task: ReturnType<typeof useChapterExtraction>
+  disabled: boolean
+  version: number
+}) {
+  const { attempt, running } = task
+  if (task.unavailable) {
+    return (
+      <Button variant="secondary" size="sm" onClick={() => void task.refresh()}>
+        <RotateCcw size={14} />刷新状态
+      </Button>
+    )
+  }
+  const progress = attempt?.progress
+  const stale = progress && progress.storyVersion !== version
+  const identified = progress?.identifiedAt && !stale
+  const resume = identified && !progress.finishedAt && !running
   return (
     <>
-      <Button variant="secondary" size="sm" disabled={disabled || loading || running} aria-busy={running}
-        title={disabled ? '请先完成剧本优化或选择按原文制作' : undefined}
-        onClick={() => { void start() }}>
+      <Button variant="secondary" size="sm" disabled={disabled || task.loading || running} aria-busy={running}
+        title={disabled ? '请先完成剧本优化或选择按原文制作' : undefined} onClick={task.start}>
         {running ? <LoaderCircle size={14} className="animate-spin" /> :
           attempt ? <RotateCcw size={14} /> : <ScanText size={14} />}
-        {running ? '识别中' : attempt ? '重新识别' : '识别资产'}
+        {running ? identified ? '设定中' : '识别中' : resume ? '继续设定' : attempt ? '重新识别' : '识别资产'}
       </Button>
-      {!running && (error || attempt?.errorMessage) && (
-        <button type="button" role="alert" className="text-xs text-red-300"
-          onClick={() => error ? setReload(value => value + 1) : openCreativeTask(attempt.runId, projectId)}>
-          {error || attempt.errorMessage} · {error ? '刷新状态' : '查看任务'}
-        </button>
-      )}
+      {stale && !disabled && !running ? (
+        <span className="text-xs text-zinc-400">制作稿已更新，可重新识别</span>
+      ) : null}
     </>
   )
 }

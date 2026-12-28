@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Compass, Image as ImageIcon, UserRound, X } from 'lucide-react'
-import { useQueryClient } from '@tanstack/react-query'
+import { Compass, UserRound, X } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { resolveMediaUrl } from '@/api/mediaUrl'
 import { studioApi, type StyleEdition, type StyleSample } from '@/api/studioApi'
 import AssetVersions from './AssetVersions'
 import { confirmedSamples, slotFor, writeReferenceHints } from './imageStyle'
-import { useStyleBoard } from './useImagePrompt'
+import { composeImageViewPrompt, defaultVariant, readImageRequest, writeImageRequest } from './imageViewPrompt'
+import { useStudioStyleQuery, useStyleBoard } from './useImagePrompt'
+import { getImageViewPresets } from '@/api/systemConfigApi'
 import { listProjectReferenceVisuals } from '@/api/projectAssetApi'
 import { getWorldVisualBible, setProjectStyleAnchor } from '@/api/worldVisualBibleApi'
 import { getErrorMessage } from '@/lib/errors'
@@ -50,7 +52,10 @@ import { Input } from '@/components/ui/input'
 
 interface AssetDraftFormState {
   label: string
-  prompt: string
+  prompt?: string
+  request: string
+  variantId?: number | null
+  viewTemplateId?: number | null
   model: string
   size: string
   references: AssetVisualReferenceItem[]
@@ -59,12 +64,16 @@ interface AssetDraftFormState {
 const modelKey = (model: { provider?: string | null; configId?: number | null; model?: string | null }) =>
   `${model.provider}:${model.configId || ''}:${model.model}`
 
+const referenceLimit = (model?: ImageGenerationModelOption) =>
+  model?.supportsReferences && model.referenceSizes?.length ? model.maxReferenceImages ?? 0 : 0
+
 interface ScriptAssetDrawerProps {
   asset: ChapterAssetView
   group: ChapterImageGroup
   image?: ChapterVisualItem | null
   trialSamples?: StyleEdition['samples']
   initialVisualKind?: string
+  initialVariantId?: number
   initialLabel?: string
   assets: ChapterAssetView[]
   projectAspectRatio?: string | null
@@ -92,6 +101,7 @@ export default function ScriptAssetDrawer({
   image,
   trialSamples,
   initialVisualKind,
+  initialVariantId,
   initialLabel,
   assets,
   projectAspectRatio,
@@ -123,7 +133,10 @@ export default function ScriptAssetDrawer({
         }))
     return {
       label: image?.displayName || initialLabel || '',
-      prompt: image?.prompt || '',
+      prompt: image ? image.prompt ?? '' : undefined,
+      request: '',
+      variantId: image ? image.variantId ?? null : initialVariantId,
+      viewTemplateId: image ? image.viewTemplateId ?? null : undefined,
       model: image?.provider
         ? modelKey({ provider: image.provider, configId: image.modelConfigId, model: image.modelName })
         : '',
@@ -133,19 +146,35 @@ export default function ScriptAssetDrawer({
   })
 
   const [projectRefOptions, setProjectRefOptions] = useState<ProjectReferenceVisualOption[]>([])
-  const [guides, setGuides] = useState<Record<string, AssetArtGuide | undefined>>({})
+  const [guides, setGuides] = useState<Record<string, AssetArtGuide | undefined>>()
   const [styleAnchorVisualId, setStyleAnchorVisualId] = useState<number | null>(null)
   const [selecting, setSelecting] = useState(false)
   const [previewExpanded, setPreviewExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
-  const pausedRefs = useRef<AssetVisualReferenceItem[]>([])
 
   const creating = !savedId
   const owner = assets.find((item) => item.id === ownerId) || asset
   const groups = flattenChapterImageGroups(owner.groups)
-  const types = groups.flatMap((item) => item.types.map((type) => ({ ...type, icon: ImageIcon })))
+  const types = groups.flatMap(item => item.types)
+  const art = useStudioStyleQuery(accessToken, projectId, !readOnly)
+  const views = useQuery({
+    queryKey: ['image-view-presets', accessToken],
+    queryFn: () => getImageViewPresets(accessToken),
+  })
+  const templates = (views.data ?? []).filter(item => item.visualKind === kind)
+  const variant = draft.variantId === undefined ? defaultVariant(owner) : owner.variants.find(item => item.id === draft.variantId)
+  const template = draft.viewTemplateId === undefined ? templates[0] : templates.find(item => item.id === draft.viewTemplateId)
+  const templateId = template?.id ?? draft.viewTemplateId ?? null
+  const guide = guides?.[owner.assetKind ?? '']
+  const loadingPreset = views.isPending || art.isPending || !guides
+  const activePromptText = composeImageViewPrompt({
+    prompt: draft.prompt, request: draft.request,
+    asset: owner, variant, style: art.data?.style, instruction: guide?.instruction ?? undefined, framing: template?.prompt,
+  })
+  const request = readImageRequest(activePromptText)
+  const overLimit = activePromptText.length > CHAPTER_IMAGE_LIMITS.prompt
 
   // 1. 初始化项目级跨资产参考图与画风锚点（仅在项目或凭证变化时拉取一次，切换图片类型/所属对象绝不重复请求）
   useEffect(() => {
@@ -200,17 +229,12 @@ export default function ScriptAssetDrawer({
     [draft.references, optionByVisualId],
   )
 
-  const referenceVisualIds = useMemo(
-    () => draft.references.map((item) => item.referenceVisualId),
-    [draft.references],
-  )
-
   const matchingModels = modelOptions.filter(item => !!item.configId)
   const selected = matchingModels.find((item) => modelKey(item) === draft.model)
 
-  const sizes = (draft.references.length ? selected?.referenceSizes : selected?.sizes) ?? []
-  const limit = selected?.maxReferenceImages ?? 0
-  const guide = guides[owner.assetKind ?? '']
+  const limit = referenceLimit(selected)
+  const references = selected && !limit ? [] : draft.references
+  const sizes = (references.length ? selected?.referenceSizes : selected?.sizes) ?? []
   const board = useStyleBoard(accessToken, projectId)
   const slot = slotFor(owner.assetKind, kind)
   const samples = confirmedSamples(board.data)
@@ -242,14 +266,19 @@ export default function ScriptAssetDrawer({
     && draft.references.length < limit
     && optionByVisualId.has(styleAnchorVisualId),
   )
-  const activePromptText = draft.prompt.trim()
-
   const dismiss = () => {
     if (!busy) onClose?.(!image && savedId ? owner.id : null)
   }
 
   const changeDraft = (patch: Partial<AssetDraftFormState>) =>
     setDraft((current) => ({ ...current, ...patch }))
+
+  const refill = async () => {
+    if (activePromptText.trim() && !await confirm({
+      title: '按设定重填提示词？', message: '将按当前画风、形态和视图模板替换原文，保留补充要求。', confirmLabel: '重填提示词',
+    })) return
+    changeDraft({ prompt: undefined, request })
+  }
 
   const updateReferences = (next: AssetVisualReferenceItem[]) => {
     if (next.length > limit && next.length >= draft.references.length) {
@@ -289,6 +318,10 @@ export default function ScriptAssetDrawer({
 
   const submit = async (generate: boolean, upload?: File) => {
     if (!onSave) return
+    if (overLimit) {
+      toast.warning('提示词已超出长度限制，请先精简内容')
+      return
+    }
     setBusy(true)
     setError('')
     setStatus('')
@@ -296,7 +329,9 @@ export default function ScriptAssetDrawer({
       const model = selected || modelOptions.find((item) => modelKey(item) === draft.model)
       const result = await onSave(owner.id, savedId, {
         visualKind: kind,
-        displayName: draft.label,
+        variantId: variant?.id ?? null,
+        viewTemplateId: templateId,
+        displayName: draft.label || template?.name || '',
         prompt: activePromptText,
         negativePrompt: '',
         provider: model?.provider ?? image?.provider ?? null,
@@ -304,10 +339,11 @@ export default function ScriptAssetDrawer({
         modelName: model?.model ?? image?.modelName ?? null,
         imageWidth: imageWidth || null,
         imageHeight: imageHeight || null,
-        referenceVisualIds,
-        references: draft.references,
+        referenceVisualIds: references.map(item => item.referenceVisualId),
+        references,
       })
       setSavedId(result.id)
+      changeDraft({ prompt: activePromptText, variantId: variant?.id ?? null, viewTemplateId: templateId })
       if (upload) {
         await studioApi(accessToken, projectId).upload(result.id, upload)
         await client.invalidateQueries({ queryKey: ['visual-versions', projectId, result.id] })
@@ -415,7 +451,7 @@ export default function ScriptAssetDrawer({
         }}
       >
         <DrawerContent hideClose className="max-w-[660px] gap-0 p-0">
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
             <div className="flex items-center gap-2">
               <DialogTitle className="text-[15px] font-semibold text-zinc-50">
                 {creating ? t('assetDrawer.title.create') : t('assetDrawer.title.detail')}
@@ -428,6 +464,15 @@ export default function ScriptAssetDrawer({
               )}
             </div>
             <div className="flex items-center gap-2">
+              {!readOnly && onSave && <label className="inline-flex h-8 cursor-pointer items-center rounded-md border border-white/10 px-2.5 text-xs hover:bg-white/5 focus-within:ring-1">
+                上传候选图
+                <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={waiting}
+                  onChange={e => {
+                    const file = e.target.files?.[0]
+                    if (file) void submit(false, file)
+                    e.target.value = ''
+                  }} />
+              </label>}
               {!readOnly && !creating && (
                 <Button variant="secondary" size="sm" disabled={waiting} onClick={() => { void submit(false) }}>
                   {t('assetDrawer.saveSettings')}
@@ -452,19 +497,10 @@ export default function ScriptAssetDrawer({
               onExpandPreview={() => setPreviewExpanded(true)}
             />
 
-            {!readOnly && onSave && <label className="inline-flex cursor-pointer items-center rounded-md border border-white/10 px-3 py-2 text-xs hover:bg-white/5">
-              上传候选图
-              <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" disabled={waiting}
-                onChange={e => {
-                  const file = e.target.files?.[0]
-                  if (file) void submit(false, file)
-                  e.target.value = ''
-                }} />
-            </label>}
             {savedId && <AssetVersions token={accessToken} project={projectId} id={savedId} slot={slot} waiting={waiting}
               readOnly={readOnly} onUsePrompt={prompt => changeDraft({ prompt })} onAdopt={() => onClose?.(owner.id)} />}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 max-sm:[&>*:last-child]:col-span-full">
               <AssetField label={t('assetDrawer.field.visualKind')}>
                 {readOnly ? (
                   <span className="text-xs text-zinc-200">{types.find((type) => type.value === kind)?.label ?? '—'}</span>
@@ -474,7 +510,10 @@ export default function ScriptAssetDrawer({
                     value={kind}
                     options={types}
                     disabled={!creating || waiting}
-                    onChange={(val) => setKind(String(val))}
+                    onChange={(val) => {
+                      setKind(val)
+                      changeDraft({ viewTemplateId: undefined })
+                    }}
                   />
                 )}
               </AssetField>
@@ -488,8 +527,15 @@ export default function ScriptAssetDrawer({
                     options={assets.map((item) => ({ value: item.id, label: item.name, icon: UserRound }))}
                     disabled={!creating || waiting}
                     onChange={(id) => {
-                      setOwnerId(Number(id))
-                      changeDraft({ references: [] })
+                      const next = assets.find(item => item.id === id)
+                      if (!next) return
+                      setOwnerId(next.id)
+                      const nextTypes = flattenChapterImageGroups(next.groups).flatMap(item => item.types)
+                      if (!nextTypes.some(item => item.value === kind)) {
+                        setKind(nextTypes[0].value)
+                        changeDraft({ viewTemplateId: undefined })
+                      }
+                      changeDraft({ references: [], variantId: undefined })
                     }}
                   />
                 )}
@@ -503,33 +549,63 @@ export default function ScriptAssetDrawer({
                     maxLength={120}
                     disabled={waiting}
                     value={draft.label}
-                    placeholder={types.find((type) => type.value === kind)?.label}
+                    placeholder={template?.name || types.find((type) => type.value === kind)?.label}
                     onChange={(event) => changeDraft({ label: event.target.value })}
                   />
                 )}
               </AssetField>
             </div>
 
-            {guide?.instruction && (
-              <details className="text-xs leading-relaxed text-zinc-400">
-                <summary className="cursor-pointer hover:text-zinc-200">分类画法参考</summary>
-                <p className="mt-1 whitespace-pre-wrap break-words">{guide.instruction}</p>
-              </details>
+            <div className="grid grid-cols-2 gap-3">
+              <AssetField label="资产形态">
+                <WorkspaceSelect<number | string> label="资产形态" value={variant?.id ?? ''}
+                  options={[{ value: '', label: '基础设定' }, ...owner.variants.map(item => ({ value: item.id, label: item.stateName }))]}
+                  disabled={readOnly || waiting || !owner.variants.length}
+                  onChange={id => changeDraft({ variantId: id ? Number(id) : null })} />
+              </AssetField>
+              <AssetField label="视图模板">
+                <WorkspaceSelect<number | string> label="视图模板" value={templateId ?? ''}
+                  options={[
+                    { value: '', label: views.isPending ? '正在加载模板…' : '不使用模板' },
+                    ...templates.map(item => ({ value: item.id, label: item.name })),
+                    ...(templateId && !template ? [{ value: templateId, label: views.isPending ? '正在加载模板…' : '原模板不可用' }] : []),
+                  ]}
+                  disabled={readOnly || waiting || views.isPending || (!templates.length && !templateId)}
+                  onChange={id => changeDraft({ viewTemplateId: id ? Number(id) : null })} />
+              </AssetField>
+            </div>
+            {!readOnly && (
+              <div className="space-y-2">
+                <AssetField label="补充要求">
+                  <Input aria-label="补充要求" value={request} placeholder="可选，直接写入下方提示词" disabled={waiting}
+                    onChange={e => changeDraft(draft.prompt === undefined
+                      ? { request: e.target.value } : { prompt: writeImageRequest(draft.prompt, e.target.value) })} />
+                </AssetField>
+                <div className="flex items-center justify-between gap-2 text-[11px] leading-relaxed text-zinc-400">
+                  <span>{draft.prompt !== undefined
+                    ? '已保留原文，重填后才会套用新设定。'
+                    : loadingPreset ? '正在读取画风与设定…' : '已按设定填写，手动编辑后保留原文。'}</span>
+                  <Button size="sm" variant="secondary" disabled={waiting || loadingPreset || draft.prompt === undefined}
+                    onClick={() => void refill()}>按设定重填</Button>
+                </div>
+                {(art.isError || views.isError) && <p className="text-xs text-amber-200" role="alert">
+                  {art.isError && '项目画风加载失败。'}{views.isError && '视图模板加载失败。'}仍可手写完整提示词。
+                </p>}
+              </div>
             )}
             <ModularVisualPromptEditor
               key={kind}
               label={t('assetDrawer.field.prompt')}
               required
-              value={draft.prompt}
+              value={activePromptText}
               limit={CHAPTER_IMAGE_LIMITS.prompt}
-              accessToken={accessToken}
-              projectId={projectId}
+              style={art.data?.style}
               visualKind={kind}
               disabled={waiting}
               readOnly={readOnly}
               onChange={(prompt) => changeDraft({ prompt })}
             />
-            <p className="text-[11px] text-zinc-400">画风锁定时首行与正文一起提交。保留模块标题，提交时不追加内容。</p>
+            <p className="text-[11px] text-zinc-400">生成时按完整原文发送，包含已锁定的画风首行。</p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <AssetField label={t('assetDrawer.field.model')}>
@@ -548,16 +624,12 @@ export default function ScriptAssetDrawer({
                     disabled={waiting || !matchingModels.length}
                     onChange={async (model) => {
                       const option = matchingModels.find(item => modelKey(item) === String(model))
-                      if (option?.supportsReferences && draft.references.length > (option.maxReferenceImages ?? 0)) {
+                      const nextLimit = referenceLimit(option)
+                      if (nextLimit && draft.references.length > nextLimit) {
                         if (!await confirm({ title: '需要调整参考图', message: '保留现有图片，减少到新模型上限后才能生成。', confirmLabel: '切换模型' })) return
                       }
-                      if (draft.references.length && !option?.supportsReferences) {
+                      if (references.length && !nextLimit) {
                         if (!await confirm({ title: '切换为纯文字生成', message: '已选参考图将暂停使用，切回后可恢复。', confirmLabel: '切换模型' })) return
-                        pausedRefs.current = draft.references
-                        updateReferences([])
-                      } else if (!selected?.supportsReferences && option?.supportsReferences && pausedRefs.current.length) {
-                        changeDraft({ references: pausedRefs.current })
-                        pausedRefs.current = []
                       }
                       changeDraft({ model: String(model) })
                     }}
@@ -580,7 +652,7 @@ export default function ScriptAssetDrawer({
             </div>
 
             {selected && !sizes.length && <p className="text-xs text-amber-200">当前生成方式没有可用尺寸，请检查所选模型的能力限定。</p>}
-            {selected && draft.references.length > limit &&
+            {selected && references.length > limit &&
               <p className="text-xs text-amber-200">该模型最多支持 {limit} 张参考图，请调整已选图片或切换模型。</p>}
             {modelError && (
               <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
@@ -591,7 +663,7 @@ export default function ScriptAssetDrawer({
               <p className="text-xs text-zinc-400">{t('assetDrawer.selectRefModelHint')}</p>
             )}
 
-            {selected?.supportsReferences && !readOnly && suggested.length > 0 && !draft.references.length &&
+            {limit > 0 && !readOnly && suggested.length > 0 && !draft.references.length &&
               <div className="flex items-center gap-2">
                 {suggested.map(item => {
                   const option = optionByVisualId.get(item.referenceVisualId)
@@ -604,7 +676,7 @@ export default function ScriptAssetDrawer({
                   {suggested[0].referenceVisualId === sampleId ? '使用画风样板' : suggested[0].referenceVisualId === guideId ? '使用分类参考图' : '使用推荐参考图'} · {suggested.length} 张
                 </Button>
               </div>}
-            {(selected?.supportsReferences || readOnly && draft.references.length > 0) && <ScriptAssetReferencesSection
+            {(limit > 0 || readOnly && draft.references.length > 0) && <ScriptAssetReferencesSection
               references={resolvedReferences}
               readOnly={readOnly}
               waiting={waiting}
@@ -615,7 +687,7 @@ export default function ScriptAssetDrawer({
               onRemoveReference={removeReference}
               onOpenPicker={() => setSelecting(true)}
             />}
-            {selected?.supportsReferences && !readOnly && draft.references.length > 0 && (
+            {limit > 0 && !readOnly && draft.references.length > 0 && (
               <Button type="button" size="sm" variant="secondary" className="text-xs" disabled={waiting}
                 onClick={appendReferenceHints}>将参考图用途写入提示词</Button>
             )}
@@ -627,7 +699,8 @@ export default function ScriptAssetDrawer({
               waiting={waiting}
               hasPreview={Boolean(image?.preview)}
               hasDeleteHandler={Boolean(onDelete)}
-              canGenerate={Boolean(selected && size && draft.references.length <= limit)}
+              canGenerate={Boolean(selected && size && references.length <= limit && activePromptText.trim()
+                && !overLimit && (!loadingPreset || draft.prompt !== undefined))}
               activePromptText={activePromptText}
               isCurrentStyleAnchor={isCurrentStyleAnchor}
               isCurrentPrimary={owner.primaryVisualId === savedId}
@@ -672,7 +745,7 @@ export default function ScriptAssetDrawer({
 
 function AssetField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <span className="block text-[11px] font-medium text-zinc-400">{label}</span>
       <div>{children}</div>
     </div>

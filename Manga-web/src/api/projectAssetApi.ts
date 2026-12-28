@@ -6,6 +6,7 @@ import type {
   ProjectAssetListItem,
 } from '@/types/project'
 import type { ProjectReferenceVisualOption } from '@/types/worldVisualBible'
+import type { AssetVariant } from '@/components/scriptChapterAssetImages'
 
 const assetsPath = (projectId: string | number): string => `${projectEndpoint(projectId)}/assets`
 const chapterAssetsPath = (projectId: string | number, chapterId: string | number): string =>
@@ -36,13 +37,35 @@ export function listChapterAssets(
   return authorizedRequest(token, chapterAssetsPath(projectId, chapterId))
 }
 
-/** 获取当前章节最近一次手动识别任务。 */
-export function getChapterExtraction(
+export interface ChapterAssetAttempt {
+  runId: string
+  status: string
+  errorMessage?: string
+  progress?: {
+    storyVersion: number
+    recognitionModel?: string
+    designModel?: string
+    startedAt?: string
+    identifiedAt?: string
+    designStartedAt?: string
+    finishedAt?: string
+    assetCount: number
+    designTotal: number
+    designDone: number
+    targetLabel?: string
+  }
+}
+
+/** 未发起过识别时，服务端会省略 data，查询缓存用 null 表示暂无任务。 */
+export async function getChapterExtraction(
   token: string,
   projectId: string | number,
   chapterId: string | number,
 ) {
-  return authorizedRequest(token, `${chapterAssetsPath(projectId, chapterId)}/extraction`)
+  const attempt = await authorizedRequest<ChapterAssetAttempt | undefined>(
+    token, `${chapterAssetsPath(projectId, chapterId)}/extraction`,
+  )
+  return attempt ?? null
 }
 
 export function createProjectAsset(
@@ -109,4 +132,11 @@ export function deleteAssetVisual(
   return authorizedRequest<void>(token, `${assetsPath(projectId)}/${assetId}/visuals/${visualId}`, {
     method: 'DELETE',
   })
+}
+
+export function updateAssetVariant(token: string, projectId: string | number, assetId: number, variant: AssetVariant) {
+  const { id, revision, description, anchors, relation, actions } = variant
+  return authorizedRequest<AssetVariant>(token, `${assetsPath(projectId)}/${assetId}/variants/${id}`, json('PUT', {
+    expectedRevision: revision, description, anchors, relation, actions,
+  }))
 }

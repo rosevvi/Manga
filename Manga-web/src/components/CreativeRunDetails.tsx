@@ -135,8 +135,10 @@ interface CreativeRunDetailsProps {
   onChanged?: (run: any) => void
   onRegenerate?: (prompt: string) => void
   conversationView?: boolean
+  expandThoughts?: boolean
   taskView?: boolean
   stopInComposer?: boolean
+  embedded?: boolean
   onOpenTask?: (runId: string) => void
 }
 
@@ -149,8 +151,10 @@ export default function CreativeRunDetails({
   onChanged,
   onRegenerate,
   conversationView = false,
+  expandThoughts = false,
   taskView = false,
   stopInComposer = false,
+  embedded = false,
   onOpenTask,
 }: CreativeRunDetailsProps) {
   const [busy, setBusy] = useState(false)
@@ -255,6 +259,7 @@ export default function CreativeRunDetails({
             events={events}
             run={run}
             persistedAnswer={assistantFallback}
+            expandThoughts={expandThoughts}
             loadingText={taskView && !run ? '正在读取…' : undefined}
             onOpenTask={onOpenTask}
           />
@@ -301,5 +306,5 @@ export default function CreativeRunDetails({
     </section>
   )
 
-  return <ConversationAssistantTurn>{detail}</ConversationAssistantTurn>
+  return embedded ? detail : <ConversationAssistantTurn>{detail}</ConversationAssistantTurn>
 }

@@ -154,10 +154,6 @@ public class CreativeStepRepository {
         return mapper.countCancelled(runId);
     }
 
-    public boolean saveResult(String stepId, String owner, long epoch, String result, String actor) {
-        return mapper.saveResult(stepId, owner, epoch, result, actor) == 1;
-    }
-
     public void replaceSession(String stepId, String sessionId, String actor) {
         mapper.replaceSession(stepId, sessionId, actor);
     }

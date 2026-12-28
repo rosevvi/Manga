@@ -15,7 +15,6 @@ import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -38,24 +37,15 @@ public class OpenAiCompatibleChatModelProvider implements AgentChatModelProvider
             AiProviderType.CUSTOM
     );
 
-    /** 供应商级联网搜索请求体参数解析器。 */
-    private final ModelWebSearchParameterResolver webSearchParameterResolver;
+    private final AgentChatParameters parameters;
 
-    /**
-     * 使用默认内置联网策略构造协议适配器，兼容直接实例化的单元测试。
-     */
     public OpenAiCompatibleChatModelProvider() {
-        this(ModelWebSearchParameterResolver.defaults());
+        this(new AgentChatParameters(ModelWebSearchParameterResolver.defaults(), 0));
     }
 
-    /**
-     * 注入可扩展的联网搜索参数解析器。
-     *
-     * @param webSearchParameterResolver 联网搜索参数解析器
-     */
     @Autowired
-    public OpenAiCompatibleChatModelProvider(ModelWebSearchParameterResolver webSearchParameterResolver) {
-        this.webSearchParameterResolver = Objects.requireNonNull(webSearchParameterResolver);
+    public OpenAiCompatibleChatModelProvider(AgentChatParameters parameters) {
+        this.parameters = parameters;
     }
 
     /** 返回当前协议适配器支持的服务商类型集合。 */
@@ -82,16 +72,9 @@ public class OpenAiCompatibleChatModelProvider implements AgentChatModelProvider
                 .contextWindowSize(snapshot.contextWindow())
                 .nativeStructuredOutputWithTools(true)
                 .stream(true);
-        Map<String, Object> webSearchBodyParams = webSearchParameterResolver.resolveBodyParams(
-                snapshot.providerType(), snapshot.webSearchMode());
-        if (snapshot.providerType() == AiProviderType.MINIMAX) {
-            // 分离思考与正文，避免结构化草稿混入 <think> 文本。
-            builder.generateOptions(GenerateOptions.builder()
-                    .additionalBodyParams(Map.of("reasoning_split", true)).build());
-        } else if (!webSearchBodyParams.isEmpty()) {
-            builder.generateOptions(GenerateOptions.builder()
-                    .additionalBodyParams(webSearchBodyParams)
-                    .build());
+        var body = parameters.resolve(snapshot.providerType(), snapshot.webSearchMode());
+        if (!body.isEmpty()) {
+            builder.generateOptions(GenerateOptions.builder().additionalBodyParams(body).build());
         }
         ProxyConfig proxy = proxy(config, proxyPassword);
         if (Objects.nonNull(proxy)) {

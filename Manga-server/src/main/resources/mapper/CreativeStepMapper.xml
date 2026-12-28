@@ -20,7 +20,6 @@
         <result property="blueprintSnapshotJson" column="blueprint_snapshot_json"/>
         <result property="blueprintFingerprint" column="blueprint_fingerprint"/>
         <result property="stateSessionId" column="state_session_id"/>
-        <result property="resultJson" column="result_json"/>
         <result property="outputJson" column="output_json"/>
         <result property="errorCode" column="error_code"/>
         <result property="errorMessage" column="error_message"/>
@@ -42,7 +41,6 @@
         SELECT id, step_id, run_id, step_type, status, schedule_version,
                owner_instance_id, owner_epoch, lease_until, attempt_no, max_attempts,
                input_json, base_project_revision, approval_result_json, generation_result_json, blueprint_snapshot_json, blueprint_fingerprint, state_session_id,
-               result_json,
                output_json, error_code, error_message, started_at, finished_at,
                created_at, updated_at, created_by, updated_by
         FROM manga_creative_step
@@ -53,7 +51,6 @@
         SELECT id, step_id, run_id, step_type, status, schedule_version,
                owner_instance_id, owner_epoch, lease_until, attempt_no, max_attempts,
                input_json, base_project_revision, approval_result_json, generation_result_json, blueprint_snapshot_json, blueprint_fingerprint, state_session_id,
-               result_json,
                output_json, error_code, error_message, started_at, finished_at,
                created_at, updated_at, created_by, updated_by
         FROM manga_creative_step
@@ -65,7 +62,6 @@
         SELECT id, step_id, run_id, step_type, status, schedule_version,
                owner_instance_id, owner_epoch, lease_until, attempt_no, max_attempts,
                input_json, base_project_revision, approval_result_json, generation_result_json, blueprint_snapshot_json, blueprint_fingerprint, state_session_id,
-               result_json,
                output_json, error_code, error_message, started_at, finished_at,
                created_at, updated_at, created_by, updated_by
         FROM manga_creative_step
@@ -78,7 +74,6 @@
         SELECT id, step_id, run_id, step_type, status, schedule_version,
                owner_instance_id, owner_epoch, lease_until, attempt_no, max_attempts,
                input_json, base_project_revision, approval_result_json, generation_result_json, blueprint_snapshot_json, blueprint_fingerprint, state_session_id,
-               result_json,
                output_json, error_code, error_message, started_at, finished_at,
                created_at, updated_at, created_by, updated_by
         FROM manga_creative_step
@@ -172,7 +167,6 @@
             error_code = #{errorCode}, error_message = #{errorMessage}, updated_by = #{updatedBy}
         WHERE step_id = #{stepId} AND status = 'RUNNING'
           AND owner_epoch = #{ownerEpoch} AND lease_until &lt;= #{now}
-          AND result_json IS NULL
           AND generation_result_json IS NULL
           AND EXISTS (SELECT 1 FROM manga_model_call_ledger c
                       WHERE c.step_id = #{stepId} AND c.owner_epoch = #{ownerEpoch})
@@ -242,11 +236,6 @@
             updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP
         WHERE step_id = #{stepId} AND status = 'WAITING_JOB' AND generation_result_json IS NULL
           AND owner_instance_id IS NULL AND lease_until IS NULL
-    </update>
-    <update id="saveResult">
-        UPDATE manga_creative_step SET result_json = #{result}, updated_by = #{actor}, updated_at = CURRENT_TIMESTAMP
-        WHERE step_id = #{stepId} AND status = 'RUNNING' AND owner_instance_id = #{owner} AND owner_epoch = #{epoch}
-          AND lease_until &gt; CURRENT_TIMESTAMP AND result_json IS NULL
     </update>
     <update id="replaceSession">
         UPDATE manga_creative_step SET state_session_id = #{sessionId}, updated_at = CURRENT_TIMESTAMP, updated_by = #{actor}

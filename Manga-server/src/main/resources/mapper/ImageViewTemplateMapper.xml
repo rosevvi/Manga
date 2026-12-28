@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.manga.mapper.ImageViewTemplateMapper">
+    <select id="listOrdered" resultType="com.manga.entity.ImageViewTemplate">
+        SELECT id, visual_kind, name, prompt, sort_order, enabled
+        FROM manga_image_view_template
+        <if test="enabledOnly">WHERE enabled = TRUE</if>
+        ORDER BY sort_order, id
+    </select>
+</mapper>

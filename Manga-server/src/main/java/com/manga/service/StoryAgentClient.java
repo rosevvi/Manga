@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Map;
 
-/** 剧本任务只进行一轮结构化文本生成，只有项目和模型都开启时才允许解析阶段考据。 */
+/** 剧本任务只进行一轮结构化文本生成，解析阶段按模型配置考据公开背景。 */
 @Service
 @RequiredArgsConstructor
 public class StoryAgentClient {
@@ -41,10 +41,8 @@ public class StoryAgentClient {
     public JsonNode complete(StoryAgentRequest request, String input, boolean research) {
         var messages = List.of(Map.of("role", "system", "content", request.profile.systemPrompt()),
                 Map.of("role", "user", "content", input));
-        if (research && request.allowsResearch()) {
-            return client.complete(request.config, messages, ANALYSIS_TEMPERATURE, true);
-        }
-        return client.complete(request.config, messages,
-                request.profile.key() == AgentProfileKey.STORY_ANALYST ? ANALYSIS_TEMPERATURE : WRITING_TEMPERATURE);
+        double temperature = request.profile.key() == AgentProfileKey.STORY_ANALYST
+                ? ANALYSIS_TEMPERATURE : WRITING_TEMPERATURE;
+        return client.complete(request.config, messages, temperature, research && request.allowsResearch(), request.thoughts);
     }
 }

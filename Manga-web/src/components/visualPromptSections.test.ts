@@ -56,4 +56,8 @@ describe('visualPromptSections', () => {
     const { values, extras } = parseModularPrompt(SAMPLE_ZH + '\n【外观补充】镜缘有裂痕。', 'FRONT')
     expect(serializeModularPrompt(values, 'FRONT', extras)).toContain('【外观补充】镜缘有裂痕。')
   })
+
+  it('keeps free-form leading lines in raw mode when tagged sections follow', () => {
+    expect(parseModularPrompt('保留这一行。\n' + SAMPLE_ZH, 'FRONT').structured).toBe(false)
+  })
 })

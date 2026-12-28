@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useId, useMemo, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, Check, Copy, FileCode2, Save, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Check, Save, ShieldCheck } from 'lucide-react'
 import {
   AGENT_MODEL_SELECTION_LABEL,
   AGENT_PERMISSION_LABEL,
@@ -9,15 +9,13 @@ import {
   isStoryAgent,
 } from '@/constants/agentProfile'
 import type { AgentCapabilityOption, AgentDefinitionDraft } from '@/types/agentProfile'
-import { toast } from '@/stores/toastStore'
 import WorkspaceSelect from '@/components/WorkspaceSelect'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-
-const COPY_FEEDBACK_MS = 1600
+import AdminAgentPrompt from './AdminAgentPrompt'
 
 interface AdminAgentConfigFormProps {
   canEdit: boolean
@@ -56,28 +54,16 @@ export default function AdminAgentConfigForm({
   onSubmit,
 }: AdminAgentConfigFormProps) {
   const { t } = useTranslation()
-  const [copiedPrompt, setCopiedPrompt] = useState(false)
-  const copyTimerRef = useRef<number | null>(null)
-
-  const isAssetExtractor = definition.role === 'chapter_asset_extractor'
+  const formId = useId()
   const storyAgent = isStoryAgent(definition.role)
-
-  useEffect(() => () => {
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current)
-    }
-  }, [])
 
   const permissionOptions = useMemo(() => {
     const list = [{ value: 'READ_ONLY', label: AGENT_PERMISSION_LABEL.READ_ONLY }]
-    if (isAssetExtractor) {
-      list.push({ value: 'AUTOMATION', label: t('adminAgents.config.automationPermission') })
-    }
     if (definition.role === 'manga_director') {
       list.push({ value: 'PROPOSE_CHANGES', label: AGENT_PERMISSION_LABEL.PROPOSE_CHANGES })
     }
     return list
-  }, [isAssetExtractor, definition.role, t])
+  }, [definition.role])
 
   const modelSelectionOptions = useMemo(
     () => Object.entries(AGENT_MODEL_SELECTION_LABEL)
@@ -85,25 +71,8 @@ export default function AdminAgentConfigForm({
     [],
   )
 
-  const copyPrompt = async () => {
-    if (!definition.systemPrompt) return
-    try {
-      await navigator.clipboard.writeText(definition.systemPrompt)
-      setCopiedPrompt(true)
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current)
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedPrompt(false)
-        copyTimerRef.current = null
-      }, COPY_FEEDBACK_MS)
-    } catch {
-      toast.error(t('adminAgents.config.copyFailed'))
-    }
-  }
-
   return (
-    <form onSubmit={onSubmit} className="space-y-4">
+    <form id={formId} onSubmit={onSubmit} className="space-y-4">
       <div className="space-y-4">
         {/* 基础信息 */}
         <section className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
@@ -139,7 +108,7 @@ export default function AdminAgentConfigForm({
               <Label>{t('adminAgents.config.permissionPolicy')}</Label>
               <WorkspaceSelect
                 label={t('adminAgents.config.permissionPolicy')}
-                disabled={busy || !canEdit || isAssetExtractor || storyAgent}
+                disabled={busy || !canEdit || storyAgent}
                 value={definition.permissionPolicy}
                 options={permissionOptions}
                 onChange={(val) => {
@@ -208,7 +177,7 @@ export default function AdminAgentConfigForm({
             </button>
           </div>
 
-          {!canEdit || isAssetExtractor ? (
+          {!canEdit || storyAgent ? (
             enabledCapabilities.length === 0 ? (
               <p className="text-xs text-zinc-500">{t('adminAgents.config.noCapabilities')}</p>
             ) : (
@@ -271,37 +240,16 @@ export default function AdminAgentConfigForm({
           )}
         </section>}
 
-        {/* 系统提示词 */}
-        <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#111113] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <FileCode2 size={14} className="text-zinc-400" />
-              <h3 className="text-xs font-semibold text-zinc-200">{t('adminAgents.config.systemPrompt')}</h3>
-              <span className="text-[11px] tabular-nums text-zinc-500">
-                {(definition.systemPrompt || '').length} / 24000
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => { void copyPrompt() }}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:border-white/[0.16] hover:text-zinc-100"
-            >
-              {copiedPrompt ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
-              <span>{copiedPrompt ? t('adminAgents.config.copied') : t('adminAgents.config.copy')}</span>
-            </button>
-          </div>
-          <Textarea
-            aria-label={t('adminAgents.config.systemPrompt')}
-            required
-            readOnly={!canEdit}
-            disabled={busy}
-            rows={11}
-            maxLength={24000}
-            value={definition.systemPrompt}
-            onChange={(event) => { if (canEdit) onUpdateField('systemPrompt', event.target.value) }}
-            className={cn('bg-[#0c0c0f] font-mono text-xs leading-relaxed', !canEdit && 'text-zinc-300')}
-          />
-        </section>
+        <AdminAgentPrompt
+          key={[definition.role, versionNumber, canEdit].join('-')}
+          formId={formId}
+          agentName={definition.displayName}
+          value={definition.systemPrompt}
+          canEdit={canEdit}
+          busy={busy}
+          unsaved={hasUnsavedDraftChanges}
+          onChange={value => onUpdateField('systemPrompt', value)}
+        />
 
         {/* 模型策略与预算上限 */}
         <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -312,7 +260,7 @@ export default function AdminAgentConfigForm({
                 <Label>{t('adminAgents.config.modelSelection')}</Label>
                 <WorkspaceSelect
                   label={t('adminAgents.config.modelSelection')}
-                  disabled={busy || !canEdit || isAssetExtractor || storyAgent}
+                  disabled={busy || !canEdit || storyAgent}
                   value={definition.model.selection}
                   options={modelSelectionOptions}
                   onChange={(val) => onUpdateField('model', { ...definition.model, selection: String(val) })}

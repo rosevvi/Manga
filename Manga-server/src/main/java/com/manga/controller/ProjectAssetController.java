@@ -3,6 +3,7 @@ package com.manga.controller;
 import com.manga.common.api.ApiResponse;
 import com.manga.agent.application.ChapterAssetExtraction;
 import com.manga.common.security.SecurityUtils;
+import com.manga.dto.ChapterAssetAttempt;
 import com.manga.dto.ProjectAssetContracts.*;
 import com.manga.dto.ProjectReferenceVisualOption;
 import com.manga.service.ProjectAssetService;
@@ -23,9 +24,9 @@ public class ProjectAssetController {
     private final ProjectAssetService assets;
     private final ChapterAssetExtraction extraction;
 
-    /** 查看最近一次手动识别的进度和错误。 */
+    /** 查看最近一次识别与视觉设定的进度和错误。 */
     @GetMapping("/script/chapters/{chapterId}/assets/extraction")
-    public ApiResponse<ChapterAssetExtraction.Attempt> extraction(@PathVariable long projectId, @PathVariable long chapterId) {
+    public ApiResponse<ChapterAssetAttempt> extraction(@PathVariable long projectId, @PathVariable long chapterId) {
         return ApiResponse.success(extraction.latest(projectId, chapterId, userId()));
     }
 

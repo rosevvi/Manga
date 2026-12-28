@@ -25,7 +25,7 @@ export function screenplayPolling(state?: ChapterProduction) {
   return status === 'RUNNING' || status === 'PENDING' ? 2500 : false
 }
 
-export function stageDuration(stage: ScreenplayStage, now: number) {
+export function stageDuration(stage: Pick<ScreenplayStage, 'startedAt' | 'finishedAt' | 'status'>, now: number) {
   const end = stage.finishedAt ? Date.parse(stage.finishedAt) : stage.status === 'RUNNING' ? now : NaN
   if (!stage.startedAt || !Number.isFinite(end)) return ''
   const elapsed = Math.max(0, Math.floor((end - Date.parse(stage.startedAt)) / 1000))

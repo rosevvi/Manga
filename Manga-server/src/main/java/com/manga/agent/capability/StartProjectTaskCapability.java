@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class StartProjectTaskCapability implements MangaAgentCapability {
 
-    private static final String DESCRIPTION = "调度当前项目任务。EXTRACT_CHAPTER_ASSETS 传章节 ID，批准后由章节资产识别师登记资产。"
+    private static final String DESCRIPTION = "调度当前项目任务。EXTRACT_CHAPTER_ASSETS 传章节 ID，批准后登记资产并补全缺失的视觉设定。"
             + "GENERATE_ASSET_IMAGE 传已保存生成设置的资产图片项 ID。使用 get_project_task 核对实际结果。";
 
     private final DirectorProjectTaskService tasks;
