@@ -71,11 +71,12 @@ export default function ProjectTaskConversation({
       <CreativeRunDetails
         key={runId} embedded accessToken={accessToken} runId={runId}
         conversationView={chat} stopInComposer={chat} taskView={!chat}
+        awaitingVerification={turn?.stages.some(stage => stage.runId === runId && stage.status === 'UNKNOWN')}
         expandThoughts={chat && !!turn && !isProcessing(turn.status)}
         assistantFallback={chat ? turn?.answer : undefined} onRegenerate={onRegenerate}
         onOpenTask={onSelect} onRetried={onRetried}
         onChanged={run => {
-          if (!isProcessing(run.status) && (!turn || isProcessing(turn.status))) void timeline.refetch()
+          if (!isProcessing(run.status) && (!turn || isProcessing(turn.status) || turn.status === 'UNKNOWN')) void timeline.refetch()
         }}
       />
     )
@@ -178,7 +179,7 @@ export default function ProjectTaskConversation({
 function StatusText({ status }: { status: string }) {
   return (
     <span className={cn('text-[11px] text-zinc-400', status === 'FAILED' && 'text-red-300',
-      status === 'COMPLETED' && 'text-emerald-300', isProcessing(status) && 'text-amber-200')}>
+      status === 'COMPLETED' && 'text-emerald-300', (isProcessing(status) || status === 'UNKNOWN') && 'text-amber-200')}>
       {RUN_STATUS_LABEL[status] || status}
     </span>
   )
@@ -198,7 +199,7 @@ function AgentStages({ stages }: { stages: ProjectTurnStage[] }) {
       {stages.map((stage, index) => {
         const running = isProcessing(stage.status) && !!stage.startedAt
         const Icon = running ? LoaderCircle : stage.status === 'COMPLETED' ? Check :
-          stage.status === 'FAILED' ? CircleAlert : isProcessing(stage.status) ? Circle : Minus
+          ['FAILED', 'UNKNOWN'].includes(stage.status) ? CircleAlert : isProcessing(stage.status) ? Circle : Minus
         const duration = stageDuration({
           startedAt: stage.startedAt ?? null, finishedAt: stage.finishedAt ?? null,
           status: running ? 'RUNNING' : 'COMPLETED',
@@ -208,7 +209,7 @@ function AgentStages({ stages }: { stages: ProjectTurnStage[] }) {
             {index < stages.length - 1 && <span className="absolute top-5 bottom-0 left-[8px] w-px bg-white/10" />}
             <Icon size={14} aria-hidden="true" className={cn('mt-0.5 ml-0.5 text-zinc-500',
               running && 'animate-spin text-amber-200', stage.status === 'COMPLETED' && 'text-emerald-300',
-              stage.status === 'FAILED' && 'text-red-300')} />
+              stage.status === 'UNKNOWN' && 'text-amber-200', stage.status === 'FAILED' && 'text-red-300')} />
             <div className="min-w-0 space-y-1 text-xs">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 leading-5">
                 <strong className="font-medium text-zinc-100">{stage.agent}</strong>

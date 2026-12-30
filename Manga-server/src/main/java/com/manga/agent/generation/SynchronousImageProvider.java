@@ -88,8 +88,7 @@ abstract class SynchronousImageProvider implements GenerationProvider {
                     }).block(requestTimeout);
         } catch (GenerationException exception) { throw exception; }
         catch (RuntimeException exception) {
-            throw new GenerationException(GenerationError.SUBMISSION_UNKNOWN,
-                    GenerationErrorFormatter.fromThrowable(exception));
+            throw GenerationException.submissionFailure(exception);
         }
         if (Objects.isNull(result) || Objects.isNull(result.data()) || result.data().size() != 1
                 || Objects.isNull(result.data().getFirst())) {

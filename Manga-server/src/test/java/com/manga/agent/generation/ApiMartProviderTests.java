@@ -27,6 +27,8 @@ import jakarta.validation.Validation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.imageio.ImageIO;
 import java.awt.Color;
@@ -34,6 +36,9 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -46,6 +51,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -222,6 +228,43 @@ class ApiMartProviderTests {
         assertThat(provider.submit(job).snapshot().status()).isEqualTo(GenerationJobStatus.CANCELLED);
         assertThat(uploads.get()).isOne();
         assertThat(requestLog).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void connectionRefusalFailsSubmitButOnlyDefersQuery(boolean useProxy) {
+        var config = useProxy
+                ? new ResolvedAiProviderConfig(3L, AiProviderType.APIMART, "https://apimart.invalid",
+                        "gpt-image-2-official", "apimart-key", AiProxyType.HTTP, "127.0.0.1", server.getAddress().getPort(), null, null)
+                : resolvedConfig(AiModelType.IMAGE, "gpt-image-2-official");
+        when(configService.resolveOwned(7L, 3L, AiModelType.IMAGE)).thenReturn(Optional.of(config));
+        var snapshot = GenerationConfigSnapshot.from(config);
+        var input = new ImageGenerationChange(GenerationProviderKey.APIMART, 3L, config.defaultModel(),
+                "角色正面全身", 1024, 1536, snapshot);
+        var job = GenerationJob.builder().jobId("job-refusal").userId(7L).provider(input.provider()).configId(3L)
+                .configSnapshotJson(codec.write(snapshot)).requestJson(codec.write(input))
+                .status(GenerationJobStatus.SUBMITTING).build();
+        var provider = new ApiMartImageProvider(imageConfigs, clients, generationProperties, codec,
+                mediaStorage, uploadClient, mock(GenerationCancellationChecker.class));
+        server.stop(0);
+        server = null;
+        assertThatThrownBy(() -> provider.submit(job)).isInstanceOfSatisfying(GenerationException.class,
+                failure -> assertThat(failure.error()).isEqualTo(GenerationError.CONNECTION_FAILED));
+        job.setProviderJobId("task_img_001");
+        job.setStatus(GenerationJobStatus.SUBMITTED);
+        assertThatThrownBy(() -> provider.query(job)).isInstanceOfSatisfying(GenerationException.class,
+                failure -> assertThat(failure.error()).isEqualTo(GenerationError.TRANSIENT));
+    }
+
+    @Test
+    void distinguishesDnsErrorsFromPotentiallyAcceptedRequests() {
+        var unresolved = GenerationException.submissionFailure(new RuntimeException(new UnknownHostException("private-host")));
+        assertThat(unresolved.error()).isEqualTo(GenerationError.CONNECTION_FAILED);
+        assertThat(unresolved.displayMessage()).doesNotContain("private-host");
+        assertThat(GenerationException.submissionFailure(new SocketTimeoutException()).error())
+                .isEqualTo(GenerationError.SUBMISSION_UNKNOWN);
+        assertThat(GenerationException.submissionFailure(new SocketException("reset")).error())
+                .isEqualTo(GenerationError.SUBMISSION_UNKNOWN);
     }
 
     private GenerationJob imageJobWithReferences() throws Exception {

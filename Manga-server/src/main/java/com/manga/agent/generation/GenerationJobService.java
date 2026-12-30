@@ -106,13 +106,23 @@ public class GenerationJobService {
         CreativeRun run = runs.lockByRunId(candidate.getRunId());
         GenerationJob job = jobs.lock(id);
         LocalDateTime now = LocalDateTime.now();
-        if (job.getStatus().isTerminal() || job.getStatus() == GenerationJobStatus.UNKNOWN
-                || job.getNextActionAt().isAfter(now)
+        if (job.getStatus().isTerminal() || job.getNextActionAt().isAfter(now)
                 || Objects.nonNull(job.getLeaseUntil()) && job.getLeaseUntil().isAfter(now)) return null;
         long previous = job.getOwnerEpoch();
         if (run.getStatus().isTerminal() || run.getStatus() == CreativeRunStatus.CANCEL_REQUESTED) job.setCancelRequested(true);
+        if (job.getStatus() == GenerationJobStatus.UNKNOWN) {
+            // 仅检查本地等待期限。取消信号可能提前唤醒，绝不把未知订单交给供应商执行器。
+            LocalDateTime deadline = verificationDeadline(job);
+            if (deadline.isAfter(now)) {
+                job.setNextActionAt(deadline);
+                jobs.save(job, previous);
+            } else {
+                closeUnknown(job, actor(), "已超过模型等待时限，已结束本地等待。供应商是否受理仍需核对，系统未重发请求");
+            }
+            return null;
+        }
         if (job.getStatus() == GenerationJobStatus.SUBMITTING && !providers.require(job).idempotentSubmission()) {
-            unknownSubmission(job);
+            unknownSubmission(job, null);
             jobs.save(job, previous);
             emit(job, CreativeEventType.JOB_PROGRESS);
             return null;
@@ -217,11 +227,16 @@ public class GenerationJobService {
                 .createdBy(actor()).updatedBy(actor()).build());
     }
 
-    private void unknownSubmission(GenerationJob job) {
+    private LocalDateTime verificationDeadline(GenerationJob job) {
+        return job.getSubmittedAt().plus(resolveMaxWait(job));
+    }
+
+    private void unknownSubmission(GenerationJob job, String detail) {
         transition(job, GenerationJobStatus.UNKNOWN);
         job.setErrorCode(GenerationError.SUBMISSION_UNKNOWN.code());
-        job.setErrorMessage("提交状态不明，请核对供应商订单，系统不会重复提交");
+        job.setErrorMessage(resolveMessage(GenerationError.SUBMISSION_UNKNOWN, detail));
         release(job);
+        job.setNextActionAt(verificationDeadline(job));
         jobs.submission(job.getJobId(), SubmissionStatus.UNKNOWN, actor());
     }
 
@@ -240,7 +255,7 @@ public class GenerationJobService {
         if (job.getStatus() == GenerationJobStatus.SUBMITTING
                 && (error == GenerationError.SUBMISSION_UNKNOWN || error == GenerationError.TIMEOUT
                 || error == GenerationError.TRANSIENT || error == GenerationError.DATABASE_BUSY)) {
-            unknownSubmission(job);
+            unknownSubmission(job, error == GenerationError.SUBMISSION_UNKNOWN ? detail : null);
         } else if (job.getStatus() == GenerationJobStatus.SUBMITTING) {
             terminal(job, GenerationJobStatus.FAILED, error, detail);
             jobs.submission(job.getJobId(), SubmissionStatus.DONE, actor());
@@ -279,9 +294,15 @@ public class GenerationJobService {
         if (Objects.nonNull(job.getReconciledAt())) return;
         if (job.getStatus() != GenerationJobStatus.UNKNOWN) throw new BusinessException(GenerationError.STATE);
         job.setReconciledBy(userId); job.setReconciledAt(LocalDateTime.now()); job.setReconciliationNote(note.trim());
-        terminal(job, GenerationJobStatus.FAILED, GenerationError.SUBMISSION_UNKNOWN);
-        job.setUpdatedBy(CreativeActor.user(userId)); jobs.save(job, job.getOwnerEpoch());
-        jobs.submission(id, SubmissionStatus.DONE, job.getUpdatedBy()); finish(job);
+        closeUnknown(job, CreativeActor.user(userId), "已核对订单并结束本地等待，系统未重发请求");
+    }
+
+    private void closeUnknown(GenerationJob job, String actor, String message) {
+        terminal(job, GenerationJobStatus.FAILED, GenerationError.SUBMISSION_UNKNOWN, message);
+        job.setUpdatedBy(actor);
+        jobs.save(job, job.getOwnerEpoch());
+        jobs.submission(job.getJobId(), SubmissionStatus.DONE, actor);
+        finish(job);
     }
 
     /** 在 Run 锁下取消图片发布；正在执行的 worker 继续收集事实，不能绕过未知提交核对。 */
@@ -401,7 +422,7 @@ public class GenerationJobService {
     }
     /** 系统异步操作的审计身份。 */
     private String actor() { return SystemActor.CREATIVE_RUNTIME.code(); }
-    /** 所有状态写入共用有限状态机，不能绕过未知提交的人工核对分支。 */
+    /** 所有状态写入共用有限状态机，未知提交不能回到待提交状态。 */
     private void transition(GenerationJob job, GenerationJobStatus target) {
         GenerationJobStateMachine.requireTransition(job.getStatus(), target); job.setStatus(target);
     }

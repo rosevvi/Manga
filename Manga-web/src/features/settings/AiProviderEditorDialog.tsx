@@ -842,6 +842,9 @@ export default function AiProviderEditorDialog({
                         </div>
                       </div>
                     </div>
+                    {['localhost', '127.0.0.1', '::1', '[::1]'].includes(form.proxyHost.trim().toLowerCase()) && (
+                      <p className="text-[11px] leading-relaxed text-amber-200">{t('aiConfig.proxy.loopback')}</p>
+                    )}
                     {editingConfig?.hasProxyPassword && (
                       <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground">
                         <input

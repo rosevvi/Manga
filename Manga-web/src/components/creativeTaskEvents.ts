@@ -15,6 +15,7 @@ export const RUN_STATUS_LABEL: Readonly<Record<string, string>> = Object.freeze(
   QUEUED: '等待执行',
   ACTIVE: '运行中',
   WAITING: '等待中',
+  UNKNOWN: '待核对',
   COMPLETED: '已完成',
   FAILED: '失败',
   CANCELLED: '已停止',

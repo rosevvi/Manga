@@ -252,9 +252,11 @@ public class ApiMartImageProvider implements GenerationProvider {
         } catch (GenerationException exception) {
             throw exception;
         } catch (RuntimeException exception) {
+            GenerationException failure = submitting ? GenerationException.submissionFailure(exception)
+                    : new GenerationException(fallback, GenerationErrorFormatter.fromThrowable(exception));
             log.warn("APIMart image {} interrupted jobId={} exceptionType={} error={}",
-                    action, jobId, exception.getClass().getSimpleName(), fallback.code());
-            throw new GenerationException(fallback, GenerationErrorFormatter.fromThrowable(exception));
+                    action, jobId, exception.getClass().getSimpleName(), failure.error().code());
+            throw failure;
         }
         throw new GenerationException(fallback, "APIMart 返回空响应，未收到有效图片任务结果");
     }

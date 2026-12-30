@@ -13,5 +13,6 @@ public interface ProjectTurnMapper extends BaseMapper<ProjectTurn> {
     Long chatTurnId(String runId);
     List<ProjectTurn> page(long projectId, long userId, Long beforeId, int limit);
     List<MangaTask> imports(long projectId, long userId, List<Long> ids);
+    List<String> unconfirmedImageRuns(long projectId, long userId, Collection<String> ids);
     List<CreativeRun> runs(long projectId, long userId, Collection<String> ids);
 }

@@ -10,7 +10,7 @@ import { CREATIVE_PROJECT_CHANGED } from './creativeProjectEvents'
 import {
   GENERATION_PAGE_SIZE,
   GENERATION_POLL_MS,
-  GENERATION_TERMINAL,
+  isGenerating,
 } from '@/constants/generation'
 import { Button } from '@/components/ui/button'
 
@@ -66,7 +66,7 @@ export default function GenerationJobsPanel({
           setJobs(result); setError('')
           const shouldContinue =
             (pendingRef.current && !result.length)
-            || result.some((job: any) => !GENERATION_TERMINAL.has(job.status))
+            || result.some((job: any) => isGenerating(job.status))
           if (shouldContinue) {
             timer = window.setTimeout(update, GENERATION_POLL_MS)
           }
@@ -116,7 +116,7 @@ export default function GenerationJobsPanel({
           && !seenErrors.has(normalizedError),
       )
       if (showJobError) seenErrors.add(normalizedError)
-      const inProgress = !GENERATION_TERMINAL.has(job.status)
+      const inProgress = isGenerating(job.status)
       const hasVisibleContent = Boolean(
         inProgress
           || showJobError
@@ -188,7 +188,7 @@ function GenerationResultItem({
     finally { setBusy(false) }
   }
 
-  const inProgress = !GENERATION_TERMINAL.has(job.status)
+  const inProgress = isGenerating(job.status)
   if (inProgress) {
     return (
       <div className="space-y-2">
@@ -224,7 +224,11 @@ function GenerationResultItem({
 
       {job.status === 'UNKNOWN' && (
         <div className="flex max-w-[460px] flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-          <p className="text-amber-200">供应商尚未返回明确的提交结果。请先核对订单，确认后关闭本地等待。</p>
+          <div className="min-w-0 space-y-1 break-words leading-relaxed">
+            <strong className="font-medium text-amber-200">待核对供应商订单</strong>
+            {job.errorMessage && <p className="text-zinc-300">{job.errorMessage}</p>}
+            <p className="text-zinc-400">到达模型时限后会自动结束本地等待。关闭等待不会取消供应商订单或重新提交。</p>
+          </div>
           <Button
             variant="secondary"
             size="sm"

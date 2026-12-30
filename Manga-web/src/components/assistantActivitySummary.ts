@@ -117,7 +117,7 @@ export function mediaJobLoadingLabel(
   status?: string | null,
 ): string {
   if (status === 'MATERIALIZING') return '正在保存图像'
-  if (status === 'QUEUED' || status === 'SUBMITTING') return '正在排队创建图像'
+  if (status === 'QUEUED' || status === 'PENDING_SUBMISSION' || status === 'SUBMITTING') return '正在排队创建图像'
   return '正在创建图像'
 }
 

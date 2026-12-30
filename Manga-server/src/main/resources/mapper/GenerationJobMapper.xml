@@ -32,7 +32,7 @@
     </select>
     <select id="findDue" resultType="string">
         SELECT job_id FROM manga_generation_job
-        WHERE status IN ('PENDING_SUBMISSION', 'SUBMITTING', 'SUBMITTED', 'RUNNING', 'MATERIALIZING')
+        WHERE status IN ('PENDING_SUBMISSION', 'SUBMITTING', 'SUBMITTED', 'RUNNING', 'MATERIALIZING', 'UNKNOWN')
           AND next_action_at &lt;= #{now} AND (lease_until IS NULL OR lease_until &lt;= #{now})
         ORDER BY next_action_at, id LIMIT #{limit}
     </select>

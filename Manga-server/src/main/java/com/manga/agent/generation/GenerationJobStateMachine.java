@@ -3,7 +3,7 @@ package com.manga.agent.generation;
 import java.util.Map;
 import java.util.Set;
 
-/** 外部作业状态单向推进；UNKNOWN 只能人工核对后关闭，不能返回提交队列。 */
+/** 外部作业状态单向推进；UNKNOWN 只能在核对或超时后关闭，不能返回提交队列。 */
 public final class GenerationJobStateMachine {
     /** 每个阶段允许的后继状态，SUCCEEDED 仅由转存事务写入。 */
     private static final Map<GenerationJobStatus, Set<GenerationJobStatus>> TRANSITIONS = Map.of(

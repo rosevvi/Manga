@@ -15,6 +15,10 @@ import com.manga.agent.domain.CreativeOperationType;
 import com.manga.agent.domain.CreativeResourceReference;
 import com.manga.agent.domain.CreativeResourceType;
 import com.manga.agent.domain.CreativeRunStatus;
+import com.manga.agent.generation.FakeImageProvider;
+import com.manga.agent.generation.GenerationError;
+import com.manga.agent.generation.GenerationException;
+import com.manga.agent.generation.GenerationJobService;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.state.AgentStateSessionService;
 import com.manga.common.enums.UserRole;
@@ -52,6 +56,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
@@ -68,6 +73,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -112,6 +121,10 @@ class MangaApplicationTests {
     private AssetImageHistoryService images;
     @Autowired
     private ProjectTimelineQuery timeline;
+    @MockitoSpyBean
+    private FakeImageProvider imageProvider;
+    @Autowired
+    private GenerationJobService generationJobs;
     @Autowired
     private ScreenplayService screenplay;
     @Autowired
@@ -160,6 +173,47 @@ class MangaApplicationTests {
         assertThat(turns.getFirst().getRunId()).isEqualTo(started.runId());
         assertThat(turns.getFirst().getStages().getFirst().getStatus()).isEqualTo("COMPLETED");
         assertThat(turns.getFirst().getStages().getFirst().getModel()).isNotBlank();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void closesUnknownSubmissionWithoutResubmission(boolean manual) throws Exception {
+        doThrow(new GenerationException(GenerationError.SUBMISSION_UNKNOWN, "未收到响应")).when(imageProvider).submit(any());
+        long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
+        String name = "unknown-image-" + UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO manga_project (owner_user_id, name, created_by, updated_by) VALUES (?, ?, 'test', 'test')", userId, name);
+        long projectId = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name = ?", Long.class, name);
+        String runId = creativeRuntime.start(StartCreativeRunCommand.manual(userId, UUID.randomUUID().toString(),
+                projectId, CreativeOperationType.GENERATE_ASSET_IMAGE,
+                new CreativeResourceReference(CreativeResourceType.ASSET_VISUAL, createVisual(projectId)),
+                AgentPermissionPolicy.PROPOSE_CHANGES, "生成设定图", true, true)).runId();
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            var turn = timeline.read(projectId, userId, null).items().getFirst();
+            assertThat(turn.getStatus()).isEqualTo("UNKNOWN");
+            assertThat(turn.getStages().getFirst().getStatus()).isEqualTo("UNKNOWN");
+        });
+        String jobId = jdbcTemplate.queryForObject("""
+                SELECT job_id FROM manga_generation_job WHERE run_id = ? AND error_message = '未收到响应'
+                AND next_action_at > CURRENT_TIMESTAMP
+                """, String.class, runId);
+        if (manual) {
+            generationJobs.acknowledgeUnknown(jobId, userId, "已核对");
+        } else {
+            jdbcTemplate.update("""
+                    UPDATE manga_generation_job SET submitted_at = DATEADD('DAY', -2, CURRENT_TIMESTAMP),
+                    next_action_at = CURRENT_TIMESTAMP WHERE job_id = ?
+                    """, jobId);
+        }
+        awaitRunStatus(runId, CreativeRunStatus.FAILED, 10000L);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT reconciled_at IS NOT NULL FROM manga_generation_job WHERE job_id = ? AND status = 'FAILED'
+                AND attempts = 1 AND finished_at IS NOT NULL AND error_code = 'GENERATION_SUBMISSION_UNKNOWN'
+                """, Boolean.class, jobId)).isEqualTo(manual);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM manga_generation_submission_outbox WHERE job_id = ?",
+                String.class, jobId)).isEqualTo("DONE");
+        assertThat(timeline.read(projectId, userId, null).items().getFirst().getStatus()).isEqualTo("FAILED");
+        verify(imageProvider).submit(any());
+        verify(imageProvider, never()).query(any());
     }
 
     private long createVisual(long project) {

@@ -138,6 +138,7 @@ interface CreativeRunDetailsProps {
   expandThoughts?: boolean
   taskView?: boolean
   stopInComposer?: boolean
+  awaitingVerification?: boolean
   embedded?: boolean
   onOpenTask?: (runId: string) => void
 }
@@ -154,6 +155,7 @@ export default function CreativeRunDetails({
   expandThoughts = false,
   taskView = false,
   stopInComposer = false,
+  awaitingVerification = false,
   embedded = false,
   onOpenTask,
 }: CreativeRunDetailsProps) {
@@ -198,7 +200,7 @@ export default function CreativeRunDetails({
 
   const { approval, media } = taskActionSequences(events)
   const canRetry = isRetryableCreativeRun(run)
-  const showInlineStop = !conversationView && !stopInComposer && Boolean(run && !terminal)
+  const showInlineStop = !awaitingVerification && !conversationView && !stopInComposer && Boolean(run && !terminal)
   const showBottomRetry = canRetry && !run?.errorMessage
 
   const mediaOutput = run?.projectId ? (
@@ -207,7 +209,7 @@ export default function CreativeRunDetails({
       projectId={run.projectId}
       runId={runId}
       wakeSequence={media}
-      pendingImage={isDirectMediaTask && !terminal}
+      pendingImage={isDirectMediaTask && !terminal && !awaitingVerification}
       runErrorMessage={run?.errorMessage}
     />
   ) : null

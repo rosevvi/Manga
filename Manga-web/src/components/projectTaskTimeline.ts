@@ -19,7 +19,7 @@ export function hasRun(turn: ProjectTurn, runId?: string | null) {
 }
 
 export function isProcessing(status: string) {
-  return !CREATIVE_TERMINAL_STATUSES.has(status) && !['SKIPPED', 'STALE', 'BLOCKED'].includes(status)
+  return !CREATIVE_TERMINAL_STATUSES.has(status) && !['SKIPPED', 'STALE', 'BLOCKED', 'UNKNOWN'].includes(status)
 }
 
 export interface TurnDetail {

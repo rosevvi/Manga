@@ -81,6 +81,9 @@ public class ProjectTimelineQuery {
         }
         Map<String, CreativeRun> linked = runIds.isEmpty() ? Collections.emptyMap() :
                 turns.runs(projectId, userId, runIds).stream().collect(Collectors.toMap(CreativeRun::getRunId, Function.identity()));
+        var waiting = linked.values().stream().filter(run -> run.getStatus() == CreativeRunStatus.WAITING)
+                .map(CreativeRun::getRunId).toList();
+        var unconfirmed = waiting.isEmpty() ? List.<String>of() : turns.unconfirmedImageRuns(projectId, userId, waiting);
         for (var turn : page) {
             if (turn.getTaskId() != null) {
                 // 文件导入按章节依次落库，异步接手的岗位仍在本章下展示。
@@ -91,7 +94,7 @@ public class ProjectTimelineQuery {
                 var run = linked.get(stage.getRunId());
                 if (run == null || !List.of("RUNNING", "PENDING").contains(stage.getStatus())) continue;
                 if ("image".equals(stage.getStageKey())) {
-                    stage.setStatus(run.getStatus().name());
+                    stage.setStatus(unconfirmed.contains(run.getRunId()) ? "UNKNOWN" : run.getStatus().name());
                     stage.setStartedAt(run.getStartedAt());
                     stage.setFinishedAt(run.getFinishedAt());
                     stage.setErrorMessage(run.getErrorMessage());
@@ -109,7 +112,7 @@ public class ProjectTimelineQuery {
             }
             var run = linked.get(turn.getRunId());
             if (run != null) {
-                turn.setStatus(run.getStatus().name());
+                turn.setStatus(unconfirmed.contains(run.getRunId()) ? "UNKNOWN" : run.getStatus().name());
                 turn.setErrorMessage(run.getErrorMessage());
             } else {
                 turn.setStatus(overall(turn.getStages()));
@@ -118,7 +121,7 @@ public class ProjectTimelineQuery {
     }
 
     private String overall(List<ProjectTurnStage> rows) {
-        for (var status : List.of("FAILED", "RUNNING", "PENDING", "CANCELLED")) {
+        for (var status : List.of("FAILED", "UNKNOWN", "RUNNING", "PENDING", "CANCELLED")) {
             if (rows.stream().anyMatch(row -> status.equals(row.getStatus()))) return status;
         }
         return "COMPLETED";

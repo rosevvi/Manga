@@ -285,6 +285,25 @@ const api = http.createServer(async (req, res) => {
     } else response(res, { runId: turn.runId, status: turn.status, throughSequence: turn.id === 5 ? 2 : 1, operationType: turn.kind, projectId: 1 })
     return
   }
+  if (url.pathname.endsWith('/generation-jobs/unknown-job/acknowledge-unknown')) {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    observed.verifiedOrder = JSON.parse(body)
+    response(res, {}); return
+  }
+  if (url.pathname.endsWith('/generation-jobs') && url.searchParams.get('runId') === 'unknown-image') {
+    response(res, [{ jobId: 'unknown-job', status: observed.verifiedOrder ? 'FAILED' : 'UNKNOWN',
+      errorMessage: observed.verifiedOrder ? '已结束本地等待' : '未收到响应' }]); return
+  }
+  if (url.pathname.includes('/creative-runs/unknown-image')) {
+    if (url.pathname.endsWith('/events')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' }); res.end()
+    } else if (url.pathname.endsWith('/timeline')) {
+      response(res, { items: [], throughSequence: 0, hasMore: false })
+    } else response(res, { runId: 'unknown-image', projectId: 1, status: 'WAITING', throughSequence: 0,
+      operationType: 'GENERATE_ASSET_IMAGE' })
+    return
+  }
   if (url.pathname.includes('/creative-runs/assets-')) {
     const id = url.pathname.includes('/assets-a') ? 'assets-a' : 'assets-b'
     if (url.pathname.endsWith('/events')) {
@@ -546,6 +565,21 @@ try {
   await page.locator('.task-center-scroll').evaluate(element => { element.scrollTop = element.scrollHeight })
   await page.getByRole('button', { name: '返回最新' }).waitFor({ state: 'hidden' })
   await page.screenshot({ path: resolve(output, 'project-assistant-mobile.png'), fullPage: true })
+  projectTurns[1].push({ id: 10, kind: 'GENERATE_ASSET_IMAGE', content: '生成角色正面图', status: 'UNKNOWN',
+    createdAt: at, runId: 'unknown-image', stages: [{ id: 31, stageKey: 'image', startedAt: at,
+      agent: '图片生成', status: 'UNKNOWN', runId: 'unknown-image' }] })
+  await page.getByRole('button', { name: '关闭助手' }).click()
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('manga:open-creative-task', {
+    detail: { projectId: 1, runId: 'unknown-image' },
+  })))
+  const unconfirmed = projectTaskList.getByRole('article', { name: '项目管理助手' }).filter({ hasText: '待核对供应商订单' })
+  await unconfirmed.getByText('未收到响应', { exact: true }).waitFor()
+  assert.doesNotMatch(await unconfirmed.innerText(), /正在创建图像|已等待|正在排队/)
+  assert.equal(await unconfirmed.getByRole('button', { name: '停止', exact: true }).count(), 0)
+  assert.equal(await projectTaskList.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true)
+  await unconfirmed.getByRole('button', { name: '已核对，关闭等待' }).click()
+  await projectTaskList.getByText('已结束本地等待', { exact: true }).waitFor()
+  assert.equal(observed.verifiedOrder.checkedSupplier, true)
   await page.setViewportSize({ width: 1440, height: 1000 })
 
   await page.goto(origin + '/test/fixtures/creative-process.html?view=script-chapter&overview', { waitUntil: 'networkidle' })

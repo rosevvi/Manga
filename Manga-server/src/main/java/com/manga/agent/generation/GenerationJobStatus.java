@@ -10,6 +10,6 @@ public enum GenerationJobStatus {
     /** 明确失败。 */ FAILED,
     /** 已取消，禁止回调复活。 */ CANCELLED,
     /** 提交或执行结果待人工对账。 */ UNKNOWN;
-    /** 判断业务终态；UNKNOWN 必须继续占用风险容量直到对账。 */
+    /** 判断业务终态；UNKNOWN 在核对或超时前继续占用容量。 */
     public boolean isTerminal() { return this == SUCCEEDED || this == FAILED || this == CANCELLED; }
 }

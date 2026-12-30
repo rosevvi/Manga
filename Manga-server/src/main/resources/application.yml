@@ -177,7 +177,7 @@ manga:
       poll-interval: 10s
       # 查询或转存故障的最大退避时间，不重复提交生成请求。
       max-backoff: 5m
-      # 最长监测时间，超时进入 UNKNOWN，不能假定供应商已停止。
+      # 模型未设时限时的最长等待时间，包含待核对作业。超时只结束本地等待。
       max-age: 24h
       # Fake 模拟器完成时间，必须大于零。
       fake-duration: 15s
