@@ -34,23 +34,23 @@ class StoryAgentClientTests {
     @Test
     void usesThePublishedPromptAndModelShownAtTheStartOfTheStage() {
         publish(AgentProfileKey.SCREENWRITER, Set.of("test-model"));
-        when(configs.resolveDefault(7L)).thenReturn(Optional.of(config));
+        when(configs.resolveForAgent(7L, AgentProfileKey.SCREENWRITER)).thenReturn(Optional.of(config));
         var request = client.prepare(AgentProfileKey.SCREENWRITER, 7L);
         assertThat(request.model()).isEqualTo("test-model");
         assertThat(request.profileVersion()).isEqualTo(3L);
         var messages = List.of(Map.of("role", "system", "content", "改编本章"),
                 Map.of("role", "user", "content", "输入材料"));
         var response = JsonNodeFactory.instance.objectNode().put("synopsis", "本章");
-        when(models.complete(config, messages, 0.3, false, null)).thenReturn(response);
+        when(models.complete(config, messages, 0.3, false, null, null)).thenReturn(response);
         assertThat(client.complete(request, "输入材料")).isSameAs(response);
         verify(profiles).require(AgentProfileKey.SCREENWRITER);
-        verify(configs).resolveDefault(7L);
+        verify(configs).resolveForAgent(7L, AgentProfileKey.SCREENWRITER);
     }
 
     @Test
     void rejectsDisallowedModelsAndNonStoryRolesBeforeSendingTheChapter() {
         publish(AgentProfileKey.STORY_ANALYST, Set.of("another-model"));
-        when(configs.resolveDefault(7L)).thenReturn(Optional.of(config));
+        when(configs.resolveForAgent(7L, AgentProfileKey.STORY_ANALYST)).thenReturn(Optional.of(config));
         assertThatThrownBy(() -> client.prepare(AgentProfileKey.STORY_ANALYST, 7L)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> client.prepare(AgentProfileKey.MANGA_DIRECTOR, 7L)).isInstanceOf(BusinessException.class);
         verifyNoInteractions(models);
@@ -58,6 +58,8 @@ class StoryAgentClientTests {
 
     @ParameterizedTest
     @CsvSource({
+            "AGNES,      https://example.invalid,              https://example.invalid/v1",
+            "AGNES,      https://example.invalid/proxy/v1/,    https://example.invalid/proxy/v1",
             "DASHSCOPE,  https://example.invalid,              https://example.invalid/compatible-mode/v1",
             "VOLCENGINE, https://example.invalid,              https://example.invalid/api/v3",
             "MINIMAX,    https://example.invalid/proxy/v2/,    https://example.invalid/proxy/v1",

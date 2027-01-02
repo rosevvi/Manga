@@ -19,6 +19,7 @@ interface ImageInputProps {
   /** 可选内联标签，设置后与「上传 / 链接」模式切换合并到同一行，节省纵向空间。 */
   label?: ReactNode
   compact?: boolean
+  uploadOnly?: boolean
   onUploadingChange?: (uploading: boolean) => void
   onError?: (message: string) => void
 }
@@ -35,6 +36,7 @@ export default function ImageInput({
   previewClassName = '',
   label,
   compact = false,
+  uploadOnly = false,
   onUploadingChange,
   onError,
 }: ImageInputProps) {
@@ -58,8 +60,9 @@ export default function ImageInput({
     onUploadingChange?.(true)
     try {
       const result = await uploadProjectImage(accessToken, file, uploadSubDir)
-      setUploaded(result)
-      onChange(result.url)
+      const url = uploadOnly ? result.path : result.url
+      setUploaded({ url, previewUrl: result.previewUrl })
+      onChange(url)
     } catch (requestError) {
       reportError(requestError instanceof Error ? requestError.message : String(requestError))
     } finally {
@@ -93,7 +96,7 @@ export default function ImageInput({
     if (nextValue !== value) onChange(nextValue)
   }
 
-  const modeToggle = (
+  const modeToggle = !uploadOnly && (
     <div
       role="group"
       aria-label={t('common.imageInputMode')}
@@ -148,7 +151,7 @@ export default function ImageInput({
           <MediaImage
             src={(uploaded?.url === value ? uploaded.previewUrl : previewUrl) || value}
             showErrorText
-            className="absolute inset-0 h-full w-full object-cover"
+            className={cn('absolute inset-0 h-full w-full', uploadOnly ? 'object-contain' : 'object-cover')}
           />
           <button
             type="button"

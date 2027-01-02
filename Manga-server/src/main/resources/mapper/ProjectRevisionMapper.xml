@@ -3,7 +3,7 @@
 <mapper namespace="com.manga.mapper.ProjectRevisionMapper">
     <select id="lockOwned" resultType="com.manga.entity.MangaProject">
         SELECT id, owner_user_id, revision, name, description, genre, visual_theme, aspect_ratio,
-               art_style, art_style_description, art_style_image_prompt,
+               art_style, art_style_description, art_style_image_prompt, art_style_image_url,
                world_visual_bible_json, style_anchor_visual_id
         FROM manga_project
         WHERE id = #{projectId} AND owner_user_id = #{userId} FOR UPDATE

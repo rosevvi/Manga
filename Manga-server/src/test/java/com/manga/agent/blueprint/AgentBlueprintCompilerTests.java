@@ -33,6 +33,8 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -125,6 +127,17 @@ class AgentBlueprintCompilerTests {
     }
 
     @Test
+    void explicitConversationModelOverridesAgentPreferenceForThisRunOnly() {
+        var compiler = compiler(modelConfig("assigned", API_KEY_CIPHERTEXT));
+        var selected = new AgentBlueprintCompileRequest(USER_ID, AgentProfileKey.MANGA_DIRECTOR,
+                AgentPermissionPolicy.READ_ONLY, 123L, Map.of());
+        var inherited = new AgentBlueprintCompileRequest(USER_ID, AgentProfileKey.MANGA_DIRECTOR,
+                AgentPermissionPolicy.READ_ONLY, null, Map.of());
+        assertThat(compiler.compile(selected).blueprint().model().modelName()).isEqualTo("override");
+        assertThat(compiler.compile(inherited).blueprint().model().modelName()).isEqualTo("assigned");
+    }
+
+    @Test
     void shouldRejectTamperedPersistedSnapshot() {
         CompiledAgentBlueprint compiled = compiler(modelConfig("model-a", API_KEY_CIPHERTEXT))
                 .compile(new AgentBlueprintCompileRequest(
@@ -154,7 +167,8 @@ class AgentBlueprintCompilerTests {
         AgentProfileSource profileSource = key -> profile;
         CapabilityRegistry registry = new CapabilityRegistry(capabilities(), new InMemoryCapabilitySchemaStore(), objectMapper);
         AiProviderConfigRepository repository = mock(AiProviderConfigRepository.class);
-        when(repository.findDefaultOwnedBy(USER_ID)).thenReturn(Optional.of(config));
+        when(repository.findForAgent(eq(USER_ID), any())).thenReturn(Optional.of(config));
+        when(repository.findOwnedById(123L, USER_ID)).thenReturn(Optional.of(modelConfig("override", API_KEY_CIPHERTEXT)));
         CreativeAgentProperties properties = new CreativeAgentProperties(
                 "classpath:unused", 1, 12,
                 32768);

@@ -60,9 +60,9 @@ const projectTurns = {
 }
 const timelineReads = []
 const thoughtReads = []
-const chapterFixture = { id: 5, title: '初入', chapterNumber: 1, revision: 2, sourceType: 'MANUAL',
+const chapterFixture = { id: 5, analysisStatus: 'COMPLETED', writingStatus: 'COMPLETED', productionMode: 'OPTIMIZED', sceneCount: 1, rawContentLength: 18, title: '初入', chapterNumber: 1, revision: 2, sourceType: 'MANUAL',
   rawContent: '庭院里的灯火亮了。\n有人推开了院门。', synopsis: '主角回到庭院。' }
-const nextChapterFixture = { id: 6, title: '夜色', chapterNumber: 2, synopsis: '夜幕降临。' }
+const nextChapterFixture = { id: 6, productionMode: 'ORIGINAL', writingStatus: 'SKIPPED', sceneCount: 1, rawContentLength: 82, title: '夜色', chapterNumber: 2, synopsis: '夜幕降临。' }
 const chapterScript = { synopsis: '道人推开院门。', scenes: [{
   id: 'scene-a', title: '夜归', location: '庭院', time: '深夜', realityMode: 'PHYSICAL',
   source: '有人推开了院门。', addition: '用落叶衔接脚步。', content: [
@@ -89,6 +89,12 @@ const chapterAssetsFixture = [
   { id: 13, assetKind: 'PROP', fields: { displayName: '古剑', materialDescription: '青铜' }, visuals: [] },
 ]
 
+const maskedDesign = [
+  '【身份与体态】身形颀长。', '【五官与神态】眉眼平静。', '【发型与发饰】黑巾束发。',
+  '【服饰与配饰】黑布遮面，外披灰斗篷。衣领缀青铜扣。', '【配色与材质】靛蓝细麻衬里。',
+  '【姿态与动作】双臂自然下垂。', '【光影与构图】正面全身，背景简洁。',
+].join('\n')
+const modelPrompt = '【题材风格】仙侠｜斗篷暗纹如云气流转，青铜扣收束宽大的领口。\n' + maskedDesign
 const imageViews = [
   { id: 1, name: '正面全身', visualKind: 'FRONT', prompt: '正面全身，留出完整鞋履。', sortOrder: 1, enabled: true },
   { id: 2, name: '正面半身', visualKind: 'FRONT', prompt: '正面半身，肩膀入镜。', sortOrder: 2, enabled: true },
@@ -100,11 +106,83 @@ const api = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS')
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
   const url = new URL(req.url, 'http://fixture')
+  if (url.pathname.endsWith('/projects/presets/art-styles')) {
+    response(res, ['2D 手绘', '3D 动画', '2D 水墨', '2D 赛璐璐', '3D 卡通', '3D 电影 CG', '写实电影', '2D 漫画', '2.5D 半写实绘景']
+      .map((name, i) => ({ key: 'preset-' + i, name, enabled: true, imagePromptZh: name + '，以形状、明暗层次和笔触表现体积与空间，保留远近虚实。',
+        description: '造型由线条、色块和笔触表现。角色、场景与道具可分别指定表现手法。',
+        previewUrl: i ? '' : '/assets/art-styles/anime_cn.jpg', negativePromptZh: '摄影质感、过度锐化' })))
+    return
+  }
+  if (url.pathname.endsWith('/uploads/images')) {
+    req.resume()
+    response(res, { url: 'https://test.invalid/art.jpg', path: '/uploads/art-style-references/1/art.jpg',
+      previewUrl: '/assets/art-styles/cg.jpg' }); return
+  }
+  if (url.pathname.endsWith('/ai-provider-configs/models')) {
+    req.resume()
+    response(res, [{ id: 'agnes-image-custom', name: 'agnes-image-custom' }]); return
+  }
+  if (url.pathname.endsWith('/ai-provider-configs/7') && req.method === 'PUT') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    observed.updatedProvider = JSON.parse(body)
+    response(res, { ...observed.updatedProvider, id: 7 }); return
+  }
+  if (url.pathname.endsWith('/ai-provider-configs')) {
+    if (req.method === 'POST') {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      observed.createdProvider = JSON.parse(body)
+      response(res, { ...observed.createdProvider, id: 6 }); return
+    }
+    response(res, [{ id: 2, enabled: true, modelType: 'TEXT', defaultConfig: true, name: '识图模型', defaultModel: '视觉模型 A' },
+      { id: 3, enabled: true, modelType: 'IMAGE', name: '生图', capabilities: ['TEXT', 'IMAGE'], defaultModel: 'image-model' },
+      { id: 7, enabled: true, modelType: 'TEXT', providerType: 'AGNES', baseUrl: 'https://example.invalid',
+        name: '待补全', defaultModel: observed.updatedProvider?.defaultModel, hasApiKey: true },
+      { id: 4, enabled: true, modelType: 'TEXT', name: '长文本', defaultModel: '编剧模型 B' },
+      { id: 5, enabled: false, modelType: 'TEXT', name: '已停用模型' }]); return
+  }
+  if (url.pathname.endsWith('/agent-profiles/model-options')) {
+    response(res, [{ configId: 2, name: '识图模型', model: '视觉模型 A', assistantDefault: true },
+      { configId: 4, name: '长文本', model: '编剧模型 B', assistantDefault: false }]); return
+  }
+  if (url.pathname.endsWith('/agent-profiles/model-settings')) {
+    if (req.method === 'PUT') {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      observed.agentPreference = JSON.parse(body)
+      response(res, observed.agentPreference); return
+    }
+    response(res, [
+      ['manga_director', '项目管理助手', '读取项目内容、提出剧本和资产变更，等待用户审批后继续。'],
+      ['story_analyst', '剧本解析', '按章节梳理故事进展、人物关系和悬念，更新项目概述与本章结尾状态。'],
+      ['screenwriter', '剧本编剧', '依据当章原文、项目概述和反馈，将剧情组织成连贯的场次、动作与对白。'],
+      ['chapter_asset_extractor', '章节资产识别师', '识别本章制作稿中的角色、场景和道具，并将其加入项目和章节。'],
+      ['asset_visual_designer', '资产视觉设定师', '根据剧本中的出场依据、形态和项目画风，补充可复用的视觉特征与空间关系。'],
+      ['storyboard_planner', '剧本分镜', '按本章制作稿规划场次与剧情段，关联原有对白和出场形态。'],
+      ['performance_director', '演出导演', '结合分镜、项目画风和所选参考图，编排连续的表演、运镜、对白与音效。'],
+    ].map(([profileKey, displayName, description]) => ({ profileKey, displayName, description,
+      configId: observed.agentPreference?.profileKey === profileKey ? observed.agentPreference.configId : null,
+      availableConfigIds: profileKey === 'story_analyst' ? [2] : observed.updatedProvider ? [2, 4, 7] : [2, 4] })))
+    return
+  }
+  if (req.method === 'POST' && (url.pathname.endsWith('/projects/art-styles/analyze') || url.pathname.endsWith('/projects'))) {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    if (url.pathname.endsWith('/analyze')) {
+      observed.styleAnalysis = JSON.parse(body)
+      response(res, '冷色调，厚涂笔触，明暗交界清晰。')
+    } else {
+      observed.projectSettings = JSON.parse(body)
+      response(res, observed.projectSettings)
+    }
+    return
+  }
   if (url.pathname.includes('/projects/1/studio/storyboards/')) {
     response(res, await boardResponse(req, url, chapterScript, completeStage)); return
   }
   if (url.pathname.endsWith('/projects/1/studio/style')) {
-    response(res, { style: '【统一画风】水墨淡彩' }); return
+    response(res, { style: '【统一画风】水墨淡彩', theme: '仙侠', url: '/uploads/art-style-references/1/art.jpg', preview: '/assets/art-styles/cg.jpg' }); return
   }
   if (url.pathname.endsWith('/projects/presets/image-views')) {
     response(res, imageViews.filter(item => item.enabled)); return
@@ -122,6 +200,21 @@ const api = http.createServer(async (req, res) => {
     if (req.method === 'POST') imageViews.push(view)
     else imageViews[imageViews.findIndex(item => item.id === id)] = view
     response(res, view); return
+  }
+  if (url.pathname.endsWith('/assets/reference-visuals')) {
+    response(res, [{ visualId: 22, assetId: 11, assetKind: 'CHARACTER', assetName: '清虚道长',
+      visualName: '侧面', visualKind: 'SIDE', previewUrl: '/assets/art-styles/anime_cn.jpg' }])
+    return
+  }
+  if (url.pathname.endsWith('/assets/11/image-prompt') && req.method === 'POST') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    observed.imagePrompt = JSON.parse(body)
+    if (observed.imagePrompt.instruction === '失败用例') {
+      res.writeHead(409, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ success: false, message: '模型未返回图片提示词，请重试' })); return
+    }
+    response(res, { prompt: modelPrompt, variantId: 32 }); return
   }
   if (url.pathname.endsWith('/assets/11/visuals') && req.method === 'POST') {
     let text = ''
@@ -155,7 +248,7 @@ const api = http.createServer(async (req, res) => {
   }
   if (url.pathname.endsWith('/projects/1/workspace')) {
     response(res, { project: { id: 1, name: '庭院故事' }, script: { id: 3,
-      chapters: [observed.savedChapter || chapterFixture, nextChapterFixture] } }); return
+      chapters: [observed.savedChapter || chapterFixture, nextChapterFixture, { id: 7, title: '尚未解析', analysisStatus: 'FAILED' }] } }); return
   }
   if (url.pathname.endsWith('/projects/1/script/chapters/5')) {
     if (req.method === 'PUT') {
@@ -207,6 +300,10 @@ const api = http.createServer(async (req, res) => {
       }
     }
     response(res, production); return
+  }
+  if (url.pathname.endsWith('/outputs')) {
+    response(res, [{ label: '院门', content: '{"script":"青石阶上的落叶","endState":"门半开"}' }])
+    return
   }
   if (url.pathname.endsWith('/thoughts')) {
     const turnId = Number(url.pathname.split('/').at(-2))
@@ -371,6 +468,112 @@ const errors = []
 page.on('pageerror', (error) => errors.push(error.message))
 try {
   page.setDefaultTimeout(7000)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(origin + '/test/fixtures/creative-process.html?view=ai-settings')
+  const imageCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '生图', exact: true }) })
+  await imageCard.getByText('图片模型', { exact: true }).waitFor()
+  assert.equal(await imageCard.getByText('文本模型', { exact: true }).count(), 0)
+  await button('添加服务').first().click()
+  await page.getByRole('button', { name: /Agnes AI/ }).click()
+  const modelType = page.getByRole('combobox', { name: '模型类型' })
+  const modelId = page.locator('#ai-config-model')
+  await modelType.getByText('文本模型').waitFor()
+  await modelType.click()
+  await page.getByRole('option', { name: '图片模型' }).click()
+  await page.locator('#ai-config-api-key').fill('fixture-only')
+  await button('获取模型').click()
+  await page.getByRole('option', { name: 'agnes-image-custom' }).click()
+  assert.equal(await modelId.inputValue(), 'agnes-image-custom')
+  await modelType.click()
+  await page.getByRole('option', { name: '文本模型' }).click()
+  assert.equal(await modelId.inputValue(), 'agnes-image-custom')
+  await modelId.fill('   ')
+  await button('保存').click()
+  await page.getByRole('dialog').getByText('请选择或填写模型 ID').waitFor()
+  assert.equal(observed.createdProvider, undefined)
+  await modelId.fill('my-chat-model')
+  await page.screenshot({ path: resolve(output, 'agnes-text.png') })
+  await button('保存').click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(observed.createdProvider.providerType, 'AGNES')
+  assert.equal(observed.createdProvider.modelType, 'TEXT')
+  assert.equal(observed.createdProvider.defaultModel, 'my-chat-model')
+  await button('Agent 模型').click()
+  const missingModel = page.getByText('待补全 · 未填写模型 ID')
+  await missingModel.waitFor()
+  await page.screenshot({ path: resolve(output, 'incomplete-model.png') })
+  await button('编辑').click()
+  await modelId.fill('agnes-3.0-pro')
+  await button('保存').click()
+  await missingModel.waitFor({ state: 'hidden' })
+  assert.equal(observed.updatedProvider.defaultModel, 'agnes-3.0-pro')
+  const writerModel = page.getByRole('combobox', { name: '剧本编剧' })
+  await writerModel.click()
+  await page.getByRole('option', { name: /agnes-3.0-pro/ }).waitFor()
+  assert.equal(await page.getByRole('option').count(), 4)
+  await page.getByRole('option', { name: /编剧模型 B/ }).click()
+  await button('让剧本编剧跟随默认').waitFor()
+  assert.deepEqual(observed.agentPreference, { profileKey: 'screenwriter', configId: 4 })
+  await page.reload()
+  await button('Agent 模型').click()
+  await writerModel.getByText(/编剧模型 B/).waitFor()
+  await page.screenshot({ path: resolve(output, 'agent-models.png') })
+  await page.getByRole('combobox', { name: '剧本解析' }).click()
+  assert.equal(await page.getByRole('option').count(), 2)
+  await page.keyboard.press('Escape')
+  await page.getByRole('listbox').waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  await page.screenshot({ path: resolve(output, 'agent-models-mobile.png'), fullPage: true })
+  await button('让剧本编剧跟随默认').click()
+  await writerModel.getByText('跟随默认').waitFor()
+  assert.deepEqual(observed.agentPreference, { profileKey: 'screenwriter', configId: null })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(origin + '/test/fixtures/creative-process.html?view=project-settings')
+  await page.getByLabel('项目名称').fill('庭院故事')
+  await button('仙侠').click()
+  await button('2D 手绘').click()
+  const stylePrompt = page.getByLabel('生图画风提示词')
+  const presetText = await stylePrompt.inputValue()
+  assert.match(presetText, /^2D 手绘/)
+  await page.screenshot({ path: resolve(output, 'project-settings.png') })
+  await stylePrompt.fill('我修改的画风')
+  await button('恢复预设').click()
+  assert.equal(await stylePrompt.inputValue(), presetText)
+  const saveSettings = async () => {
+    const saved = page.waitForResponse(r => r.url().endsWith('/projects') && r.request().method() === 'POST')
+    await button('保存').click()
+    await saved
+    return observed.projectSettings
+  }
+  assert.equal((await saveSettings()).artStyleImagePrompt, '')
+  assert.equal(observed.projectSettings.artStyleImageUrl, '')
+  assert.equal(observed.projectSettings.visualTheme, '仙侠')
+  await button('2.5D 半写实绘景').click()
+  assert.match(await stylePrompt.inputValue(), /^2.5D/)
+  await stylePrompt.fill('本项目手写画风')
+  assert.equal((await saveSettings()).artStyleImagePrompt, '本项目手写画风')
+  await page.getByText('从参考图提取画风').click()
+  await page.locator('fieldset input[type=file]').setInputFiles(resolve('public/assets/art-styles/cg.jpg'))
+  await page.getByRole('combobox', { name: '画风解析模型' }).getByText('视觉模型 A').waitFor()
+  assert.equal(observed.styleAnalysis, undefined)
+  await button('AI 解析画风').click()
+  await button('撤销解析').waitFor()
+  assert.deepEqual(observed.styleAnalysis, { imageUrl: '/uploads/art-style-references/1/art.jpg', modelConfigId: 2 })
+  assert.match(await stylePrompt.inputValue(), /厚涂/)
+  await button('撤销解析').click()
+  assert.equal(await stylePrompt.inputValue(), '本项目手写画风')
+  await button('AI 解析画风').click()
+  await button('撤销解析').waitFor()
+  await page.screenshot({ path: resolve(output, 'project-style-analysis.png') })
+  assert.equal((await saveSettings()).artStyle, 'custom')
+  assert.equal(observed.projectSettings.artStyleImagePrompt, await stylePrompt.inputValue())
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await stylePrompt.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: resolve(output, 'project-style-mobile.png') })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+
   // The conversation uses the same event order for streaming and replay, with transient folds.
   observed.start = 0
   await page.goto(`${origin}/test/fixtures/creative-process.html?view=conversation`)
@@ -470,6 +673,8 @@ try {
   await directorTurn.getByText('等待模型返回分析内容…').waitFor()
   projectTurns[1][0].status = projectTurns[1][0].stages[0].status = 'COMPLETED'
   await directorTurn.getByText('导演记录：先给院门特写。').waitFor()
+  await directorTurn.getByRole('button', { name: '模型原始输出' }).click()
+  await directorTurn.getByText(/青石阶上的落叶/).waitFor()
   await directorTurn.getByRole('button', { name: '收起详情' }).click()
   assert.equal(await projectTaskList.getByText('导入剧本《庭院故事》 · 2 章', { exact: true }).count(), 1)
 
@@ -495,7 +700,13 @@ try {
   const taskThought = taskTurn.getByRole('button', { name: /思考/ })
   await taskThought.waitFor()
   assert.equal(await taskThought.getAttribute('aria-expanded'), 'true')
+  const chatModel = page.getByRole('combobox', { name: '对话模型' })
+  await chatModel.getByText('跟随设置 · 视觉模型 A').waitFor()
+  await chatModel.click()
+  await page.getByRole('option', { name: /编剧模型 B/ }).click()
   await sendAssistantRequest('画一张角色图')
+  assert.equal(assistantRequests[0].modelConfigId, 4)
+  await chatModel.getByText('跟随设置 · 视觉模型 A').waitFor()
   await projectTaskList.getByText('正在检查角色资料。', { exact: true }).waitFor()
   await taskTurn.getByRole('button', { name: /读取章节「初入」/ }).waitFor()
   assert.equal(await taskThought.getAttribute('aria-expanded'), 'false')
@@ -516,6 +727,7 @@ try {
   await chatDetails.getByText('本次对话的模型分析。').waitFor()
   assert.equal(await chatDetails.getByRole('button', { name: /^思考/ }).getAttribute('aria-expanded'), 'true')
   await chatDetails.getByRole('button', { name: '收起详情' }).click()
+  assert.equal(assistantRequests[1].modelConfigId, null)
   assert.equal(assistantRequests[1].autoApplyChanges, false)
   assert.equal(assistantRequests[1].autoApproveRiskyChanges, false)
   assert.deepEqual(assistantRequests.map(item => item.conversationId), ['project-1-chat', 'project-1-chat'])
@@ -730,36 +942,86 @@ try {
   await page.getByText(/1024.*1024/).first().waitFor()
   await page.getByRole('button', { name: '选择参考图' }).waitFor()
   await page.getByRole('button', { name: '完整原文' }).click()
-  assert.equal(await page.locator('textarea').first().inputValue(), '已有设定词')
-  assert.equal(await page.getByRole('button', { name: 'AI 生成提示词' }).count(), 0)
-  await page.locator('textarea').first().fill('清虚道长，灰发束冠，青色长袍。')
-  assert.equal(await page.locator('textarea').first().inputValue(), '清虚道长，灰发束冠，青色长袍。')
+  const promptField = page.getByPlaceholder('直接输入提示词，用【模块名】分段。')
+  const instruction = page.getByLabel('提示词生成要求')
+  assert.equal(await promptField.inputValue(), '已有设定词')
+  await button('AI 生成提示词').waitFor()
+  for (const name of ['资产形态', '视图模板', '补充要求', '按设定重填']) {
+    assert.equal(await page.getByText(name, { exact: true }).count(), 0)
+  }
+  await button('AI 生成提示词').click()
+  await button('撤销').waitFor()
+  assert.deepEqual(observed.imagePrompt, { visualKind: 'FRONT', displayName: '正面', instruction: '', referenceRoles: [] })
+  const themeLine = (await promptField.inputValue()).split('\n')[0]
+  assert.match(themeLine, /^【题材风格】仙侠｜.*修仙问道与江湖侠义/)
+  assert.doesNotMatch(themeLine, /斗篷|青铜扣|白玉簪/)
+  const maskedPrompt = themeLine + '\n' + maskedDesign
+  assert.equal(await promptField.inputValue(), maskedPrompt)
+  await button('撤销').click()
+  assert.equal(await promptField.inputValue(), '已有设定词')
+  await promptField.fill('清虚道长，灰发束冠，青色长袍。')
+  assert.equal(await promptField.inputValue(), '清虚道长，灰发束冠，青色长袍。')
   await page.setViewportSize({ width: 390, height: 844 })
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
   await page.screenshot({ path: resolve(output, 'asset-prompt-mobile.png'), fullPage: true })
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto(`${origin}/test/fixtures/creative-process.html?view=image-prompt&create`)
-  const promptField = page.locator('textarea').first()
   const choose = async (label, option) => {
     await page.getByRole('combobox', { name: label }).click()
     await page.getByRole('option', { name: option }).click()
   }
   await page.getByText('已带入项目画风 · 可编辑').waitFor()
-  await page.getByText('正面全身', { exact: true }).waitFor()
+  await page.getByPlaceholder('正面全身', { exact: true }).waitFor()
+  assert.equal((await promptField.inputValue()).split('\n')[1], themeLine)
   assert.match(await promptField.inputValue(), /水墨淡彩.*灰发束冠.*白玉簪.*留出完整鞋履/s)
-  await choose('资产形态', '蒙面态')
-  await choose('视图模板', '正面半身')
-  await page.getByLabel('补充要求').fill('衣领清晰')
-  assert.match(await promptField.inputValue(), /黑布遮面.*青铜扣.*肩膀入镜.*衣领清晰/s)
-  assert.doesNotMatch(await promptField.inputValue(), /灰发束冠|白玉簪/)
+  await button('锁定项目画风').click()
+  const generatedBody = await promptField.inputValue()
+  await button('分模块').click()
+  assert.equal(await page.getByLabel('题材风格', { exact: true }).inputValue(), themeLine.replace('【题材风格】', ''))
+  assert.equal(await page.getByPlaceholder(/性别、视觉年龄/).count(), 0)
+  await page.screenshot({ path: resolve(output, 'prompt-sections.png') })
+  await button('添加模块').click()
+  await page.getByPlaceholder('模块名称').last().fill('气质')
+  await page.getByLabel('气质', { exact: true }).fill('平和')
+  await button('完整原文').click()
+  assert.equal(await promptField.inputValue(), generatedBody + '\n【气质】平和')
+  await button('分模块').click()
+  await button('删除模块 气质').click()
+  await button('完整原文').click()
+  assert.equal(await promptField.inputValue(), generatedBody)
+  await button('解除锁定').click()
+  const originalText = await promptField.inputValue()
   const handwritten = '手写第一行\n\n保留这一行的内容和格式。'
   await promptField.fill(handwritten)
-  await choose('视图模板', '正面全身')
+  await instruction.fill('失败用例')
+  await button('AI 生成提示词').click()
+  await page.getByText('模型未返回图片提示词，请重试').first().waitFor()
   assert.equal(await promptField.inputValue(), handwritten)
-  await page.getByRole('button', { name: '按设定重填' }).click()
-  await page.getByRole('button', { name: '重填提示词', exact: true }).click()
-  assert.match(await promptField.inputValue(), /黑布遮面.*留出完整鞋履/s)
+  await instruction.fill('只画蒙面态，衣领清晰')
+  await page.getByText(/新要求尚未写入正文/).waitFor()
+  assert.equal(await promptField.inputValue(), handwritten)
+  await button('AI 生成提示词').click()
+  await button('撤销').waitFor()
+  const maskedRequest = { visualKind: 'FRONT', displayName: '', instruction: '只画蒙面态，衣领清晰', referenceRoles: [] }
+  assert.deepEqual(observed.imagePrompt, maskedRequest)
+  assert.equal(await promptField.inputValue(), maskedPrompt)
+  await button('撤销').click()
+  assert.equal(await promptField.inputValue(), handwritten)
+  await promptField.fill(originalText)
+  await button('锁定项目画风').click()
+  await button('分模块').click()
+  await page.getByLabel('题材风格', { exact: true }).fill('历史武侠')
+  await button('完整原文').click()
+  await button('AI 生成提示词').click()
+  await button('撤销').waitFor()
+  assert.deepEqual(observed.imagePrompt, maskedRequest)
+  assert.equal(await promptField.inputValue(), '【题材风格】历史武侠\n' + maskedDesign)
+  await button('解除锁定').click()
+  assert.equal(await promptField.inputValue(), '【统一画风】水墨淡彩\n【题材风格】历史武侠\n' + maskedDesign)
+  assert.doesNotMatch(await promptField.inputValue(), /灰发束冠|白玉簪|只画蒙面态/)
+  assert.equal(observed.generatedVisual, undefined)
+  await page.screenshot({ path: resolve(output, 'asset-ai-prompt.png') })
   await promptField.fill(handwritten)
   await choose('生图模型', /图像模型 A/)
   assert.equal(await promptField.inputValue(), handwritten)
@@ -772,6 +1034,74 @@ try {
   assert.equal(observed.imageDraft.viewTemplateId, 1)
   assert.deepEqual([observed.imageDraft.imageWidth, observed.imageDraft.imageHeight], [1248, 832])
   assert.deepEqual(observed.imageDraft.references, [])
+  assert.equal(observed.imageDraft.projectStyleReference, null)
+  assert.equal(await page.getByRole('checkbox', { name: '使用项目画风参考图' }).count(), 0)
+
+  await page.goto(origin + '/test/fixtures/creative-process.html?view=image-prompt&create')
+  await page.getByText('已带入项目画风 · 可编辑').waitFor()
+  await choose('生图模型', /图像模型 A/)
+  await button('AI 生成提示词').click()
+  await button('撤销').waitFor()
+  const rewritten = await promptField.inputValue()
+  assert.equal(rewritten, '【统一画风】水墨淡彩\n' + maskedPrompt)
+  await button('分模块').click()
+  assert.equal(await page.getByLabel('题材风格', { exact: true }).count(), 1)
+  for (const title of ['身份与体态', '五官与神态', '发型与发饰', '服饰与配饰', '配色与材质', '姿态与动作', '光影与构图']) {
+    assert.ok(await page.getByLabel(title, { exact: true }).inputValue())
+  }
+  await button('完整原文').click()
+  const submitted = page.waitForResponse(r => r.url().endsWith('/creative-runs') && r.request().method() === 'POST')
+  await button('生成图片').click()
+  await submitted
+  assert.equal(observed.imageDraft.prompt, rewritten)
+
+  await page.goto(origin + '/test/fixtures/creative-process.html?view=image-prompt&create')
+  await choose('生图模型', /图像模型 B/)
+  const sendStyle = page.getByRole('checkbox', { name: '使用项目画风参考图' })
+  await sendStyle.waitFor()
+  assert.equal(await sendStyle.isChecked(), false)
+  await promptField.fill(handwritten)
+  await sendStyle.check()
+  await page.getByText('实际发送 1 / 1 张').waitFor()
+  await page.screenshot({ path: resolve(output, 'project-style-reference.png') })
+  const draftSaved = page.waitForResponse(r => r.url().endsWith('/assets/11/visuals') && r.request().method() === 'POST')
+  await button('保存草稿').click()
+  await draftSaved
+  assert.equal(observed.imageDraft.projectStyleReference, '/uploads/art-style-references/1/art.jpg')
+  assert.deepEqual([observed.imageDraft.imageWidth, observed.imageDraft.imageHeight], [1536, 1024])
+  const uses = page.getByRole('group', { name: '参考图用途', exact: true })
+  assert.match(observed.imageDraft.prompt, /\n【参考图用途】@图片1（画风锚点）只参考画面媒介/)
+  assert.equal(observed.imageDraft.prompt, handwritten + '\n' + await uses.textContent())
+
+  await page.goto(origin + '/test/fixtures/creative-process.html?view=image-prompt&create')
+  await choose('生图模型', /图像模型 C/)
+  await sendStyle.check()
+  await button('选择参考图').click()
+  await page.getByRole('button', { name: /清虚道长.*侧面/ }).click()
+  await button('确认选择').click()
+  await button('主体 ↻').waitFor()
+  assert.match(await uses.textContent(), /@图片1（主体一致）.*@图片2（画风锚点）/)
+  await button('主体 ↻').click()
+  await button('画风 ↻').click()
+  assert.match(await uses.textContent(), /@图片1（场景联动）.*只参考背景空间.*@图片2（画风锚点）/)
+  await promptField.fill('错误的上一稿，手托铜镜。')
+  await instruction.fill('只画人身，@图片1 只参考背景。')
+  await button('AI 生成提示词').click()
+  await button('撤销').waitFor()
+  assert.deepEqual(observed.imagePrompt, { visualKind: 'FRONT', displayName: '', instruction: '只画人身，@图片1 只参考背景。',
+    referenceRoles: ['WORLD_ENV', 'STYLE_ANCHOR'] })
+  assert.equal(await promptField.inputValue(), maskedPrompt)
+  await uses.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: resolve(output, 'prompt-references.png') })
+  await button('移除参考图 清虚道长').click()
+  assert.match(await uses.textContent(), /^【参考图用途】@图片1（画风锚点）[^@]+$/)
+  await sendStyle.uncheck()
+  assert.equal(await uses.count(), 0)
+  await instruction.fill('只画人身')
+  const rewrittenAgain = page.waitForResponse(r => r.url().endsWith('/assets/11/image-prompt'))
+  await button('AI 生成提示词').click()
+  await rewrittenAgain
+  assert.deepEqual(observed.imagePrompt, { visualKind: 'FRONT', displayName: '', instruction: '只画人身', referenceRoles: [] })
 
   await page.goto(`${origin}/test/fixtures/creative-process.html?view=script-chapter`)
   const settings = page.getByRole('region', { name: '视觉设定', exact: true })
@@ -795,7 +1125,7 @@ try {
   await choose('设定形态', '蒙面态')
   await settings.getByText('靛蓝袖口').waitFor()
   await page.getByRole('button', { name: '角色设定图 添加生成', exact: true }).click()
-  await page.getByText('正面全身', { exact: true }).waitFor()
+  await page.getByPlaceholder('正面全身', { exact: true }).waitFor()
   assert.match(await promptField.inputValue(), /斗篷边缘有暗纹.*靛蓝袖口/s)
   assert.doesNotMatch(await promptField.inputValue(), /白玉簪|保持蒙面|道长夜行时的装束/)
 

@@ -1,12 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Check, Compass, Mountain, Search, Star } from 'lucide-react'
 import ChapterAssetImage from './ChapterAssetImage'
-import { CHAPTER_IMAGE_LIMITS } from './scriptChapterAssetImages'
 import {
   ASSET_REFERENCE_ROLE_META,
   nextReferenceRole,
   resolveDefaultReferenceRole,
-  type AssetReferenceRole,
   type AssetVisualReferenceItem,
   type ProjectReferenceVisualOption,
 } from '@/types/worldVisualBible'
@@ -27,6 +25,7 @@ interface ScriptAssetReferencePickerProps {
   parentAssetId?: number | null
   currentVisualId?: number | null
   options: ProjectReferenceVisualOption[]
+  limit: number
   selectedItems: AssetVisualReferenceItem[]
   onClose: () => void
   onConfirm: (selected: AssetVisualReferenceItem[]) => void
@@ -57,6 +56,7 @@ export default function ScriptAssetReferencePicker({
   parentAssetId,
   currentVisualId,
   options,
+  limit,
   selectedItems,
   onClose,
   onConfirm,
@@ -66,7 +66,7 @@ export default function ScriptAssetReferencePicker({
   const [query, setQuery] = useState('')
 
   const selectedMap = useMemo(
-    () => new Map(selection.map((item) => [item.referenceVisualId, item.role])),
+    () => new Map(selection.map((item, index) => [item.referenceVisualId, { role: item.role, number: index + 1 }])),
     [selection],
   )
 
@@ -167,7 +167,7 @@ export default function ScriptAssetReferencePicker({
       if (previous.some((item) => item.referenceVisualId === option.visualId)) {
         return previous.filter((item) => item.referenceVisualId !== option.visualId)
       }
-      if (previous.length >= CHAPTER_IMAGE_LIMITS.references) {
+      if (previous.length >= limit) {
         return previous
       }
       const role = resolveDefaultReferenceRole(assetId, assetKind, option)
@@ -242,10 +242,10 @@ export default function ScriptAssetReferencePicker({
               </div>
               <div className="grid grid-cols-3 gap-2.5">
                 {section.items.map((option) => {
-                  const role: AssetReferenceRole | undefined = selectedMap.get(option.visualId)
-                  const active = role != null
-                  const disabled = !active && selection.length >= CHAPTER_IMAGE_LIMITS.references
-                  const roleMeta = role ? ASSET_REFERENCE_ROLE_META[role] : null
+                  const selected = selectedMap.get(option.visualId)
+                  const active = !!selected
+                  const disabled = !active && selection.length >= limit
+                  const roleMeta = selected && ASSET_REFERENCE_ROLE_META[selected.role]
                   return (
                     <div
                       key={option.visualId}
@@ -272,9 +272,9 @@ export default function ScriptAssetReferencePicker({
                               锚点
                             </span>
                           )}
-                          {active && (
-                            <span className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white text-zinc-950 shadow">
-                              <Check size={11} aria-hidden="true" />
+                          {selected && (
+                            <span className="absolute right-1 top-1 inline-flex items-center gap-0.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-950 shadow">
+                              <Check size={11} aria-hidden="true" />@图片{selected.number}
                             </span>
                           )}
                         </span>
@@ -306,7 +306,7 @@ export default function ScriptAssetReferencePicker({
 
         <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-white/[0.08] bg-[#111113] px-5 py-3.5">
           <small className="mr-auto text-xs text-zinc-400">
-            已选 {selection.length}/{CHAPTER_IMAGE_LIMITS.references} 张
+            已选 {selection.length}/{limit} 张
           </small>
           <Button variant="secondary" size="sm" onClick={onClose}>取消</Button>
           <Button size="sm" onClick={() => { onConfirm(selection); onClose() }}>确认选择</Button>

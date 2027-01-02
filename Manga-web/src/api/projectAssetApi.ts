@@ -5,7 +5,7 @@ import type {
   AssetVisualSaveResult,
   ProjectAssetListItem,
 } from '@/types/project'
-import type { ProjectReferenceVisualOption } from '@/types/worldVisualBible'
+import type { AssetReferenceRole, ProjectReferenceVisualOption } from '@/types/worldVisualBible'
 import type { AssetVariant } from '@/components/scriptChapterAssetImages'
 
 const assetsPath = (projectId: string | number): string => `${projectEndpoint(projectId)}/assets`
@@ -95,6 +95,17 @@ export function setChapterAsset(
   return authorizedRequest(token, `${chapterAssetsPath(projectId, chapterId)}/${assetId}`, {
     method: attached ? 'PUT' : 'DELETE',
   })
+}
+
+export function generateAssetImagePrompt(
+  token: string,
+  projectId: string | number,
+  assetId: number,
+  draft: { visualKind: string; displayName: string; instruction: string; referenceRoles: AssetReferenceRole[] },
+) {
+  return authorizedRequest<{ prompt: string; variantId: number | null }>(
+    token, assetsPath(projectId) + '/' + assetId + '/image-prompt', json('POST', draft),
+  )
 }
 
 export function saveAssetVisual(

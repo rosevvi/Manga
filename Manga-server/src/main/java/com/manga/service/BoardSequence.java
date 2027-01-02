@@ -20,11 +20,15 @@ final class BoardSequence {
         for (var scene : plan.scenes()) {
             for (var beat : scene.beats()) scenes.put(beat.id(), scene);
         }
-        for (var script : published) scripts.put(script.beatId(), script);
+        published.forEach(this::index);
     }
 
-    BoardScene scene(String id) {
-        return scenes.get(id);
+    private void index(DirectorScript script) {
+        script.beatIds().forEach(id -> scripts.put(id, script));
+    }
+
+    List<BoardScene> scenes(List<String> ids) {
+        return ids.stream().map(scenes::get).distinct().toList();
     }
 
     BoardBeat beat(String id) {
@@ -34,42 +38,52 @@ final class BoardSequence {
 
     DirectorScript previous(BoardBeat beat) {
         int index = beats.indexOf(beat);
-        return index == 0 ? null : scripts.get(beats.get(index - 1).id());
+        if (index == 0) return null;
+        String id = beats.get(index - 1).id();
+        var previous = scripts.get(id);
+        return previous != null && id.equals(previous.beatIds().getLast()) ? previous : null;
     }
 
     List<DirectorScript> published() {
-        return beats.stream().map(beat -> scripts.get(beat.id())).filter(Objects::nonNull).toList();
+        return beats.stream().map(beat -> scripts.get(beat.id())).filter(Objects::nonNull).distinct().toList();
     }
 
     BoardJob direction(long storyVersion, DirectionRequest request) {
-        var targets = request.beatId() == null
-                ? beats.stream().dropWhile(item -> scripts.containsKey(item.id())).toList()
-                : List.of(beat(request.beatId()));
-        if (targets.isEmpty()) throw conflict("整章导演脚本已完成，可选择单段重做");
-        var references = new LinkedHashMap<String, List<Long>>();
-        for (var target : targets) {
-            if (request.maxSeconds() != null && target.durationSeconds() > request.maxSeconds())
-                throw conflict("《" + target.title() + "》超过目标时长上限，请先调整分镜");
-            var ids = request.references() == null ? null : request.references().get(target.id());
-            if (ids == null || ids.isEmpty()) continue;
-            if (request.referenceLimit() != null && ids.size() > request.referenceLimit())
-                throw conflict("《" + target.title() + "》超过参考图上限");
-            references.put(target.id(), ids);
+        int cursor = beats.indexOf(beat(request.groups().getFirst().beatIds().getFirst()));
+        for (var group : request.groups()) {
+            String first = group.beatIds().getFirst();
+            long seconds = 0;
+            for (String id : group.beatIds()) {
+                if (cursor >= beats.size() || !beats.get(cursor).id().equals(id))
+                    throw conflict("请按剧情顺序选择连续的分镜");
+                seconds += beats.get(cursor++).durationSeconds();
+            }
+            if (request.maxSeconds() != null && seconds > request.maxSeconds())
+                throw conflict("《" + beat(first).title() + "》所在组超过单条时长上限，请拆组或调整分镜");
+            if (request.referenceLimit() != null && group.artifactIds().size() > request.referenceLimit())
+                throw conflict("《" + beat(first).title() + "》所在组超过参考图上限");
         }
-        return new BoardJob(storyVersion, request.feedback(), targets.stream().map(BoardBeat::id).toList(), references);
+        return new BoardJob(storyVersion, request.feedback(), request.groups());
+    }
+
+    String title(List<String> ids) {
+        String first = beat(ids.getFirst()).title();
+        return ids.size() == 1 ? first : first + " 至 " + beat(ids.getLast()).title() + " · " + ids.size() + " 段";
     }
 
     DirectorScript edit(DirectorScript edit) {
-        var current = scripts.get(edit.beatId());
-        if (current == null) throw conflict("请先为该段生成导演脚本");
-        return new DirectorScript(current.beatId(), current.durationSeconds(), current.artifactIds(), edit.script(), edit.endState());
+        var current = published().stream().filter(script -> script.beatIds().equals(edit.beatIds())).findFirst()
+                .orElseThrow(() -> conflict("请先生成本组导演脚本"));
+        return new DirectorScript(current.beatIds(), current.durationSeconds(), current.artifactIds(), edit.script(), edit.endState());
     }
 
     void publish(DirectorScript script) {
-        var old = scripts.put(script.beatId(), script);
-        if (old == null || !old.endState().equals(script.endState())) {
-            discardFrom(beats.indexOf(beat(script.beatId())) + 1);
+        String first = script.beatIds().getFirst();
+        var old = scripts.get(first);
+        if (old == null || !old.beatIds().equals(script.beatIds()) || !old.endState().equals(script.endState())) {
+            discardFrom(beats.indexOf(beat(first)));
         }
+        index(script);
     }
 
     void revise(StoryboardPlan plan) {
@@ -85,6 +99,10 @@ final class BoardSequence {
     }
 
     private void discardFrom(int first) {
-        for (int i = first; i < beats.size(); i++) scripts.remove(beats.get(i).id());
+        // 修改合并脚本中的任一段时，整条脚本失效。
+        for (int i = first; i < beats.size(); i++) {
+            var script = scripts.get(beats.get(i).id());
+            if (script != null) script.beatIds().forEach(scripts::remove);
+        }
     }
 }

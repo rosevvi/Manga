@@ -5,6 +5,7 @@ import com.manga.agent.application.CreativeConversationService;
 import com.manga.agent.config.CreativeMemoryProperties;
 import com.manga.agent.domain.CreativeRunStatus;
 import com.manga.common.enums.TaskStatus;
+import com.manga.dto.BoardOutput;
 import com.manga.dto.ProjectTimelinePage;
 import com.manga.entity.CreativeRun;
 import com.manga.entity.MangaTask;
@@ -40,10 +41,18 @@ public class ProjectTimelineQuery {
 
     @Transactional(readOnly = true)
     public List<ProjectModelThought> thoughts(long projectId, long userId, long turnId) {
+        return ownsTurn(projectId, userId, turnId) ? stages.thoughts(turnId) : List.of();
+    }
+
+    @Transactional(readOnly = true)
+    public List<BoardOutput> outputs(long projectId, long userId, long turnId) {
+        return ownsTurn(projectId, userId, turnId) ? turns.outputs(turnId) : List.of();
+    }
+
+    private boolean ownsTurn(long projectId, long userId, long turnId) {
         projects.requireAccessibleProject(projectId, userId);
         var turn = turns.selectById(turnId);
-        if (turn == null || turn.getProjectId() != projectId || turn.getUserId() != userId) return List.of();
-        return stages.thoughts(turnId);
+        return turn != null && turn.getProjectId() == projectId && turn.getUserId() == userId;
     }
 
     @Transactional(readOnly = true)

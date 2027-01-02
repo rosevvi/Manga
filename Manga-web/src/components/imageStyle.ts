@@ -1,4 +1,5 @@
 import type { StyleBoard, StyleSlot } from '@/api/studioApi'
+import { ASSET_REFERENCE_ROLE_META, type AssetReferenceRole } from '@/types/worldVisualBible'
 
 const styleTag = '【统一画风】'
 
@@ -41,9 +42,15 @@ export function styleMatch(board: StyleBoard, prompt: string) {
   return matches.length === 1 ? label + ' · V' + matches[0].version : label
 }
 
-/** 仅在用户点击写入时更新参考用途，重复操作不堆叠相同模块。 */
-export function writeReferenceHints(value: string, hints: string[]) {
-  const text = value.replace(/^【参考图用途】.*$/gm, '').trim()
-  const roles = hints.map((hint, index) => '参考图' + (index + 1) + '用于' + hint + '。')
-  return [text, roles.length ? '【参考图用途】' + roles.join('') : ''].filter(Boolean).join('\n')
+/** 只拆出系统附加的末行，正文里的手写引用和空白保持原样。 */
+export function withoutReferencePrompt(value: string) {
+  return value.replace(/(?:^|\r?\n)【参考图用途】@图片1[^\r\n]*$/, '')
+}
+
+export function referencePrompt(roles: AssetReferenceRole[]) {
+  if (!roles.length) return ''
+  return '【参考图用途】' + roles.map((role, index) => {
+    const { label, hint } = ASSET_REFERENCE_ROLE_META[role]
+    return '@图片' + (index + 1) + '（' + label + '）' + hint
+  }).join('')
 }

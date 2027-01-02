@@ -19,13 +19,12 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 import static com.manga.agent.profile.AgentProfileKey.STORYBOARD_PLANNER;
 import static com.manga.common.enums.StoryStatus.*;
 import static com.manga.common.exception.BusinessException.conflict;
 
-/** 模型请求在事务外执行，逐段发布结果，失败时保留已完成的段。 */
+/** 模型请求在事务外执行，逐组发布，失败时保留已完成的脚本。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -88,6 +87,7 @@ public class StoryboardProduction {
     private void plan(StoryboardWork work, BoardJob job, StoryChapter story, StoryAgentRequest request, StoryStage running) {
         var source = workspace.snapshot(story);
         request.thoughts = timeline.thoughts(work.getTurnId(), work.getChapterId(), job.agent().code(), null);
+        request.output = timeline.output(work.getTurnId(), 1, "剧本分镜");
         var plan = planner.plan(request, source, job.feedback());
         work.setStoryVersion(job.storyVersion());
         work.setSourceRevision(story.getSourceRevision());
@@ -109,23 +109,26 @@ public class StoryboardProduction {
     private void direct(StoryboardWork work, BoardJob job, StoryAgentRequest request, StoryStage running) {
         var source = workspace.source(work);
         var sequence = new BoardSequence(workspace.plan(work), workspace.scripts(work));
-        for (String id : job.targets()) {
-            var beat = sequence.beat(id);
+        for (var group : job.groups()) {
+            var beats = group.beatIds().stream().map(sequence::beat).toList();
+            String id = group.beatIds().getFirst();
+            String title = sequence.title(group.beatIds());
             work.setCurrentBeatId(id);
-            if (work.getCompleted() == 0) checkpoint(work, job, running, "正在导演「" + beat.title() + "」");
-            request.thoughts = timeline.thoughts(work.getTurnId(), work.getChapterId(), job.agent().code(), beat.title());
-            var script = director.direct(request, source, sequence.scene(id), beat, sequence.previous(beat),
-                    job.references().getOrDefault(id, List.of()), job.feedback());
+            if (work.getCompleted() == 0) checkpoint(work, job, running, "正在导演「" + title + "」");
+            request.thoughts = timeline.thoughts(work.getTurnId(), work.getChapterId(), job.agent().code(), title);
+            request.output = timeline.output(work.getTurnId(), work.getCompleted() + 1, title);
+            var script = director.direct(request, source, sequence.scenes(group.beatIds()), beats, sequence.previous(beats.getFirst()),
+                    group.artifactIds(), job.feedback());
             sequence.publish(script);
             workspace.scripts(work, sequence);
             work.setCompleted(work.getCompleted() + 1);
             if (work.getCompleted() == work.getTotal()) {
                 work.setCurrentBeatId(null);
-                checkpoint(work, job, completed(running), "已生成 " + work.getTotal() + " 段导演脚本");
+                checkpoint(work, job, completed(running), "已生成 " + work.getTotal() + " 条导演脚本");
             } else {
-                String next = job.targets().get(work.getCompleted());
-                work.setCurrentBeatId(next);
-                String message = "已完成 %d/%d 段，正在导演「%s」".formatted(work.getCompleted(), work.getTotal(), sequence.beat(next).title());
+                var next = job.groups().get(work.getCompleted()).beatIds();
+                work.setCurrentBeatId(next.getFirst());
+                String message = "已完成 %d/%d 条，正在导演「%s」".formatted(work.getCompleted(), work.getTotal(), sequence.title(next));
                 checkpoint(work, job, running, message);
             }
         }
@@ -142,7 +145,7 @@ public class StoryboardProduction {
     private void fail(StoryboardWork work, BoardJob job, StoryStage stage, String reason) {
         var failed = new StoryStage(FAILED, stage.model(), stage.startedAt(), LocalDateTime.now(), reason);
         String summary = job.agent() == STORYBOARD_PLANNER ? null :
-                "本次已完成 %d/%d 段，已完成的脚本可继续使用".formatted(work.getCompleted(), work.getTotal());
+                "本次已完成 %d/%d 条，已完成的脚本可继续使用".formatted(work.getCompleted(), work.getTotal());
         checkpoint(work, job, failed, summary);
     }
 

@@ -25,8 +25,8 @@ export function isStoryAgent(role: string): boolean {
 
 /** 管理员可配置的模型选择策略。 */
 export const AGENT_MODEL_SELECTION_LABEL: Readonly<Record<string, string>> = Object.freeze({
-  USER_DEFAULT: '用户默认模型',
-  USER_SELECTABLE: '用户可选模型',
+  USER_DEFAULT: '跟随 Agent 模型设置',
+  USER_SELECTABLE: '允许临时选模',
 })
 /** 业务权限显示名称。 */
 export const AGENT_PERMISSION_LABEL: Readonly<Record<string, string>> = Object.freeze({

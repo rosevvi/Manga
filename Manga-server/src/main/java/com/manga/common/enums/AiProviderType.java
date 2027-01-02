@@ -10,9 +10,9 @@ public enum AiProviderType {
     /** OpenAI 兼容协议服务。 */
     OPENAI_COMPATIBLE("OpenAI Compatible", "", true,
             List.of("TEXT", "IMAGE"), "兼容 OpenAI 文本与图片协议的第三方网关"),
-    /** Agnes 图片模型。 */
+    /** Agnes 文本对话与图片生成。 */
     AGNES("Agnes AI", "https://apihub.agnes-ai.com", true,
-            List.of("IMAGE"), "Agnes Image Flash 系列"),
+            List.of("TEXT", "IMAGE"), "Agnes 文本对话与图片生成"),
     /** MiniMax 对话及 H3 媒体服务。 */
     MINIMAX("MiniMax", "https://api.minimax.cn", true,
             List.of("TEXT", "IMAGE"), "MiniMax 对话、H3-Image 图片"),

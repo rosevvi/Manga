@@ -22,6 +22,8 @@ import java.util.Set;
 public class BuiltInAgentProfileSource implements AgentProfileSource {
 
     private static final long STORY_PROFILE_VERSION = 2L;
+    private static final long ASSET_VISUAL_DESIGNER_VERSION = 5L;
+    private static final long STORYBOARD_VERSION = 4L;
     private final Map<AgentProfileKey, AgentProfile> profiles;
 
     /** 加载系统提示词并建立不可变 Profile 索引。 */
@@ -50,15 +52,15 @@ public class BuiltInAgentProfileSource implements AgentProfileSource {
                 "识别本章制作稿中的角色、场景和道具，并将其加入项目和章节。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/chapter-asset-extractor.md"),
                 Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
-        register(indexed, new AgentProfile(AgentProfileKey.ASSET_VISUAL_DESIGNER, STORY_PROFILE_VERSION, "资产视觉设定师",
-                "根据剧本中的出场依据、形态和项目画风，补充可复用的视觉特征与空间关系。",
+        register(indexed, new AgentProfile(AgentProfileKey.ASSET_VISUAL_DESIGNER, ASSET_VISUAL_DESIGNER_VERSION, "资产视觉设定师",
+                "结合剧本、题材与世界美术设定，为不同形态设计服饰、造型、器物和场景。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/asset-visual-designer.md"),
                 Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
-        register(indexed, new AgentProfile(AgentProfileKey.STORYBOARD_PLANNER, STORY_PROFILE_VERSION, "剧本分镜",
-                "按本章制作稿规划场次与剧情段，关联原有对白和出场形态。",
+        register(indexed, new AgentProfile(AgentProfileKey.STORYBOARD_PLANNER, STORYBOARD_VERSION, "剧本分镜",
+                "按叙事需要拆场，关联原有对白与出场资产，推荐适合连续拍摄的剧情段。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/storyboard-planner.md"),
                 Set.of(), AgentPermissionPolicy.READ_ONLY, 1));
-        register(indexed, new AgentProfile(AgentProfileKey.PERFORMANCE_DIRECTOR, STORY_PROFILE_VERSION, "演出导演",
+        register(indexed, new AgentProfile(AgentProfileKey.PERFORMANCE_DIRECTOR, STORYBOARD_VERSION, "演出导演",
                 "结合分镜、项目画风和所选参考图，编排连续的表演、运镜、对白与音效。",
                 readPrompt(resourceLoader, "classpath:agent/profiles/performance-director.md"),
                 Set.of(), AgentPermissionPolicy.READ_ONLY, 1));

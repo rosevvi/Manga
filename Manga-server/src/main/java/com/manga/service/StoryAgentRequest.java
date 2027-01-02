@@ -15,6 +15,7 @@ public final class StoryAgentRequest {
     final AgentProfile profile;
     final ResolvedAiProviderConfig config;
     Consumer<String> thoughts;
+    Consumer<String> output;
 
     public String model() {
         return config.defaultModel();

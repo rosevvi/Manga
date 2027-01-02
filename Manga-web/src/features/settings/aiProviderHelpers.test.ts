@@ -4,8 +4,17 @@ import {
   DEFAULT_MODEL_WEB_SEARCH_MODE,
   EMPTY_AI_FORM,
   formFromConfig,
+  validateAiConfigForm,
 } from './aiProviderHelpers'
 import type { AiProviderConfig } from '@/types/aiProvider'
+
+it('保存需要具体的模型 ID，允许自定义模型并去掉首尾空白', () => {
+  const form = { ...EMPTY_AI_FORM, name: 'Agnes AI', defaultModel: '   ' }
+  expect(validateAiConfigForm(form, key => key).defaultModel).toBe('aiConfig.modelRequired')
+  form.defaultModel = '  my-chat-model  '
+  expect(validateAiConfigForm(form, key => key).defaultModel).toBeUndefined()
+  expect(buildConfigPayload(form).defaultModel).toBe('my-chat-model')
+})
 
 describe('aiProviderHelpers webSearchMode', () => {
   it('preserves webSearchMode for TEXT configs and disables it for non-TEXT configs', () => {

@@ -15,6 +15,8 @@ import {
 import { cancelCreativeRun, createConversationRun } from '@/api/creativeRunApi'
 import { getCreativeConversationHistory, listCreativeConversations } from '@/api/creativeConversationApi'
 import { listAssistantModels } from '@/api/agentProfileApi'
+import { useQuery } from '@tanstack/react-query'
+import { queryKeys } from '@/lib/queryClient'
 import { CREATIVE_MESSAGE_ROLE, CREATIVE_PERMISSION } from '@/constants/creative'
 import { CREATIVE_TERMINAL_STATUSES } from '@/constants/changeSet'
 import { creativeTaskName, OPEN_CREATIVE_TASK } from './creativeTaskEvents'
@@ -77,8 +79,14 @@ export default function MangaAssistant({
   const [submitting, setSubmitting] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [modelOptions, setModelOptions] = useState<any[]>([])
-  const [selectedModel, setSelectedModel] = useState('')
+  const { data: modelOptions = [], error: modelError } = useQuery({
+    queryKey: queryKeys.aiProviders.assistantModels(token),
+    queryFn: () => listAssistantModels(token),
+    enabled: open && !!token,
+  })
+  const assistantModel = modelOptions.find(model => model.assistantDefault)
+  const [modelChoice, setModelChoice] = useState('')
+  const selectedModel = modelOptions.some(model => String(model.configId) === modelChoice) ? modelChoice : ''
   const [approvalMode, setApprovalMode] = useState<string>(DEFAULT_APPROVAL_MODE)
   const [stopRequested, setStopRequested] = useState<string | null>(null)
   const [pendingUserTurn, setPendingUserTurn] = useState<{
@@ -92,7 +100,6 @@ export default function MangaAssistant({
   const scopeRef = useRef(0)
   const historyVersion = useRef(0)
   const lastReportedRunRef = useRef<string | null>(null)
-  const modelLoadedTokenRef = useRef('')
   const dialogRef = useRef<HTMLElement>(null)
   const selectionKey = SELECTION_STORAGE_PREFIX + userId
   const hasBackgroundTasks = useCreativeTaskActivity(token, activityVersion)
@@ -175,14 +182,6 @@ export default function MangaAssistant({
     const scope = ++scopeRef.current
     void onOpened?.()
     void refreshList().catch((failure: Error) => { if (scope === scopeRef.current) setError(failure.message) })
-    if (modelLoadedTokenRef.current !== token) {
-      void listAssistantModels(token).then((items: any[]) => {
-        if (scope !== scopeRef.current) return
-        modelLoadedTokenRef.current = token
-        setModelOptions(items)
-        setSelectedModel((value) => (items.some((model) => String(model.configId) === value) ? value : ''))
-      }).catch((failure: Error) => { if (scope === scopeRef.current) setError(failure.message) })
-    }
     return () => { scopeRef.current += 1 }
   }, [token, onOpened, open, refreshList])
 
@@ -306,6 +305,7 @@ export default function MangaAssistant({
       setActivityVersion((value) => value + 1)
       if (version !== historyVersion.current) return
       setInstruction('')
+      setModelChoice('')
       if (!taskProjectId && selected !== run.conversationId) {
         selectConversation(run.conversationId)
         version = historyVersion.current
@@ -655,13 +655,13 @@ export default function MangaAssistant({
                               label="对话模型"
                               disabled={busy || loading}
                               value={selectedModel}
-                              onChange={(val) => setSelectedModel(String(val))}
+                              onChange={(val) => setModelChoice(String(val))}
                               options={[
-                                { value: '', label: '默认模型' },
+                                { value: '', label: assistantModel ? '跟随设置 · ' + assistantModel.model : '跟随 Agent 设置' },
                                 ...modelOptions.map((model) => ({
                                   value: String(model.configId),
                                   label: model.model,
-                                  description: model.name,
+                                  description: model.name + ' · 仅本次使用',
                                 })),
                               ]}
                             />
@@ -683,9 +683,9 @@ export default function MangaAssistant({
                   </form>
                 )}
 
-                {error && (
+                {(error || modelError) && (
                   <div role="alert" className="mx-3 mb-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                    {error}
+                    {error || modelError?.message}
                   </div>
                 )}
               </main>

@@ -2,6 +2,7 @@ package com.manga.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manga.agent.profile.AgentProfileKey;
 import com.manga.common.constant.AiSecretConstants;
 import com.manga.common.constant.AiProviderConstants;
 import com.manga.common.enums.AiProviderConfigResponseCode;
@@ -233,20 +234,11 @@ public class AiProviderConfigService {
 
     /** 为未来 AI 调用解析指定用户当前启用的默认配置。 */
     public Optional<ResolvedAiProviderConfig> resolveDefault(long ownerUserId) {
-        return configRepository.findDefaultOwnedBy(ownerUserId).map(config -> new ResolvedAiProviderConfig(
-                config.getId(),
-                config.getProviderType(),
-                config.getBaseUrl(),
-                config.getDefaultModel(),
-                secretCipher.decrypt(config.getApiKeyCiphertext()),
-                AiProxyType.normalize(config.getProxyType()),
-                config.getProxyHost(),
-                config.getProxyPort(),
-                config.getProxyUsername(),
-                config.getProxyPasswordCiphertext() == null
-                        ? null
-                        : secretCipher.decrypt(config.getProxyPasswordCiphertext()),
-                ModelCallTimeout.resolve(config.getCallTimeout()), ModelWebSearchMode.resolve(config.getWebSearchMode())));
+        return configRepository.findDefaultOwnedBy(ownerUserId).map(this::resolve);
+    }
+
+    public Optional<ResolvedAiProviderConfig> resolveForAgent(long userId, AgentProfileKey key) {
+        return configRepository.findForAgent(userId, key).map(this::resolve);
     }
 
     /** 按显式用户范围解析运行时保存的 AI 配置，供异步助手恢复执行。 */
@@ -259,12 +251,16 @@ public class AiProviderConfigService {
         return configRepository.findOwnedById(configId, ownerUserId)
                 .filter(config -> Boolean.TRUE.equals(config.getEnabled()))
                 .filter(config -> modelType == null || config.getModelType() == modelType)
-                .map(config -> new ResolvedAiProviderConfig(
-                        config.getId(), config.getProviderType(), config.getBaseUrl(), config.getDefaultModel(),
-                        secretCipher.decrypt(config.getApiKeyCiphertext()), AiProxyType.normalize(config.getProxyType()),
-                        config.getProxyHost(), config.getProxyPort(), config.getProxyUsername(),
-                        config.getProxyPasswordCiphertext() == null ? null : secretCipher.decrypt(config.getProxyPasswordCiphertext()),
-                        ModelCallTimeout.resolve(config.getCallTimeout()), ModelWebSearchMode.resolve(config.getWebSearchMode())));
+                .map(this::resolve);
+    }
+
+    private ResolvedAiProviderConfig resolve(AiProviderConfig config) {
+        return new ResolvedAiProviderConfig(
+                config.getId(), config.getProviderType(), config.getBaseUrl(), config.getDefaultModel(),
+                secretCipher.decrypt(config.getApiKeyCiphertext()), AiProxyType.normalize(config.getProxyType()),
+                config.getProxyHost(), config.getProxyPort(), config.getProxyUsername(),
+                config.getProxyPasswordCiphertext() == null ? null : secretCipher.decrypt(config.getProxyPasswordCiphertext()),
+                ModelCallTimeout.resolve(config.getCallTimeout()), ModelWebSearchMode.resolve(config.getWebSearchMode()));
     }
 
     /** 检测保存的服务地址和认证是否可用，返回不包含密钥的结果摘要。 */

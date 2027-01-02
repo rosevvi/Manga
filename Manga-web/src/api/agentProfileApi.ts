@@ -1,6 +1,9 @@
 import { authorizedRequest } from './authorizedApi'
 import type {
   AgentAuditEntry,
+  AgentModelPreference,
+  AgentModelSetting,
+  AssistantModelOption,
   AgentCapabilityOption,
   AgentCapabilitySchemaDetail,
   AgentProfileDetail,
@@ -26,7 +29,16 @@ const write = <T>(token: string, path: string, value: unknown, method = 'POST'):
 
 /** 当前用户可选的已启用对话模型。 */
 export const listAssistantModels = (token: string) =>
-  authorizedRequest(token, `${CATALOG_ENDPOINT}/model-options`)
+  authorizedRequest<AssistantModelOption[]>(token, `${CATALOG_ENDPOINT}/model-options`)
+
+const modelSettingsPath = CATALOG_ENDPOINT + '/model-settings'
+
+export const listAgentModelSettings = (token: string) =>
+  authorizedRequest<AgentModelSetting[]>(token, modelSettingsPath)
+
+export const saveAgentModel = (token: string, preference: AgentModelPreference) =>
+  write<AgentModelPreference>(token, modelSettingsPath, preference, 'PUT')
+
 /** 管理员身份目录。 */
 export const listAdminAgents = (token: string): Promise<AgentProfileSummary[]> =>
   authorizedRequest<AgentProfileSummary[]>(token, ADMIN_AGENT_ENDPOINT)

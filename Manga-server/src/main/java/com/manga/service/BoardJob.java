@@ -1,13 +1,13 @@
 package com.manga.service;
 
 import com.manga.agent.profile.AgentProfileKey;
+import com.manga.dto.DirectionGroup;
 
 import java.util.List;
-import java.util.Map;
 
-/** 仅记录一次执行的输入。目标段为空表示规划整章。 */
-record BoardJob(long storyVersion, String feedback, List<String> targets, Map<String, List<Long>> references) {
+/** 仅记录一次执行的输入。分组为空表示规划整章。 */
+record BoardJob(long storyVersion, String feedback, List<DirectionGroup> groups) {
     AgentProfileKey agent() {
-        return targets.isEmpty() ? AgentProfileKey.STORYBOARD_PLANNER : AgentProfileKey.PERFORMANCE_DIRECTOR;
+        return groups.isEmpty() ? AgentProfileKey.STORYBOARD_PLANNER : AgentProfileKey.PERFORMANCE_DIRECTOR;
     }
 }

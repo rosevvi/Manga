@@ -7,7 +7,6 @@ import com.manga.agent.execution.ClaimedCreativeStep;
 import com.manga.agent.harness.AgentRuntimeException;
 import com.manga.agent.execution.CreativeStepLifecycleService;
 import com.manga.agent.profile.AgentProfileKey;
-import com.manga.agent.prompt.ProjectArtStyleResolver;
 import com.manga.common.exception.BusinessException;
 import com.manga.dto.*;
 import com.manga.entity.AssetVariant;
@@ -34,7 +33,7 @@ public class ChapterAssetProduction {
     private final StoryWorkspace workspace;
     private final ProjectService projects;
     private final ProjectRevisionService revisions;
-    private final ProjectArtStyleResolver styles;
+    private final AssetDesignContext designContext;
     private final AssetDesignService assets;
     private final StoryAgentClient agents;
     private final ChangeSetCodec codec;
@@ -91,13 +90,8 @@ public class ChapterAssetProduction {
         if (!pending.isEmpty()) {
             var request = agents.prepare(AgentProfileKey.ASSET_VISUAL_DESIGNER, step.userId());
             var project = projects.requireOwnedProject(step.projectId(), step.userId());
-            var medium = styles.resolve(project);
-            var input = new LinkedHashMap<String, Object>();
-            input.put("projectName", project.getName());
+            var input = designContext.input(project);
             input.put("overview", overviews.through(story));
-            input.put("medium", medium == null ? null : medium.corePromptZh());
-            input.put("theme", project.getVisualTheme());
-            input.put("world", project.getWorldVisualBibleJson());
             work.setDesignModel(request.model());
             work.setDesignStartedAt(LocalDateTime.now());
             // 常态完成后重新读取一次，其他形态才能继承刚保存的设定。

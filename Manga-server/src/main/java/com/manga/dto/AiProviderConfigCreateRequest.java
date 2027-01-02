@@ -29,6 +29,7 @@ public record AiProviderConfigCreateRequest(
         @Pattern(regexp = "^https?://.+", message = AI_BASE_URL_INVALID)
         String baseUrl,
         /** 默认模型编码。 */
+        @NotBlank(message = AI_MODEL_REQUIRED)
         @Size(max = AI_MODEL_MAX_LENGTH, message = AI_MODEL_TOO_LONG)
         String defaultModel,
         /** 此配置适用的模型用途。 */

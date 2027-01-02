@@ -71,8 +71,16 @@ class ImageViewTemplateTests {
     }
 
     @Test
+    void defaultCharacterViewsAlsoFitNonHumanForms() {
+        var viewsByName = views.list(true).stream()
+                .filter(view -> Set.of("正面全身", "侧面全身", "背面全身").contains(view.getName())).toList();
+        assertThat(viewsByName).hasSize(3).allSatisfy(view ->
+                assertThat(view.getPrompt()).contains("轮廓").doesNotContain("衣物", "发型", "站立", "配饰"));
+    }
+
+    @Test
     void templateAndVariantAreOptionalSourcesAndNeverRewriteEditedPrompt() {
-        db.update("INSERT INTO manga_project(owner_user_id,name,created_by,updated_by) VALUES (1,'湖畔','test','test')");
+        db.update("INSERT INTO manga_project(owner_user_id,name,visual_theme,created_by,updated_by) VALUES (1,'湖畔','仙侠','test','test')");
         long project = db.queryForObject("SELECT id FROM manga_project WHERE name='湖畔'", Long.class);
         long first = character(project, "阿宁");
         long second = character(project, "阿兰");
@@ -81,7 +89,7 @@ class ImageViewTemplateTests {
         var template = views.save(null, new ImageViewTemplateRequest(AssetVisualKind.FRONT, "近景", "平视近景", 0, true));
         String prompt = "  月光下的少年，面向镜头。\n  旧衣袖口沾着泥点。\n";
         var request = new SaveVisual(AssetVisualKind.FRONT, "近景", prompt, "其他约束", 1024, 1024,
-                GenerationProviderKey.FAKE, null, GenerationConstants.FAKE_MODEL, List.of(), List.of(), template.getId(), variant);
+                GenerationProviderKey.FAKE, null, GenerationConstants.FAKE_MODEL, List.of(), List.of(), template.getId(), variant, null);
         long image = assets.saveVisual(project, first, null, 1, request);
         assertThat(visuals.selectById(image).getVariantId()).isEqualTo(variant);
         assertThat(visuals.selectById(image).getViewTemplateId()).isEqualTo(template.getId());

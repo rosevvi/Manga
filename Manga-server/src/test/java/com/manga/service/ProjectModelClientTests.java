@@ -2,14 +2,19 @@ package com.manga.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manga.agent.blueprint.ModelSnapshot;
 import com.manga.agent.model.AgentChatParameters;
+import com.manga.agent.model.OpenAiCompatibleChatModelProvider;
 import com.manga.agent.model.websearch.ModelWebSearchParameterResolver;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.exception.BusinessException;
 import com.manga.config.properties.ExternalHttpProperties;
 import com.manga.dto.ResolvedAiProviderConfig;
+import com.manga.entity.AiProviderConfig;
 import com.manga.integration.http.ExternalHttpClientFactory;
 import com.sun.net.httpserver.HttpServer;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -28,6 +34,7 @@ class ProjectModelClientTests {
     private final ObjectMapper json = new ObjectMapper();
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final StringBuilder analysis = new StringBuilder();
+    private final StringBuilder answer = new StringBuilder();
     private final ProjectModelClient client = new ProjectModelClient(
             new ExternalHttpClientFactory(new ExternalHttpProperties(null, null)), json,
             new AgentChatParameters(ModelWebSearchParameterResolver.defaults(), 65536));
@@ -108,12 +115,38 @@ class ProjectModelClientTests {
     }
 
     @Test
+    void agnesStoryAndAssistantUseTheSameChatEndpoint() {
+        reply = """
+                {"choices":[{"message":{"content":"{}"}}]}
+                """;
+        assertThat(complete(AiProviderType.AGNES).isObject()).isTrue();
+        reply = """
+                data: {"id":"test","model":"my-chat-model","choices":[{"index":0,"delta":{"role":"assistant","content":"你好"},"finish_reason":"stop"}]}
+
+                data: [DONE]
+
+                """;
+        String url = "http://127.0.0.1:" + server.getAddress().getPort();
+        var saved = AiProviderConfig.builder().providerType(AiProviderType.AGNES).build();
+        var snapshot = new ModelSnapshot(1L, AiProviderType.AGNES, url, "my-chat-model", "fp", 32768);
+        try (var model = new OpenAiCompatibleChatModelProvider().create(saved, snapshot, "test", null)) {
+            var user = Msg.builderForRole(MsgRole.USER).name("user").textContent("你好").build();
+            assertThat(model.model().stream(List.of(user), List.of(), null).collectList().block(Duration.ofSeconds(8)))
+                    .isNotEmpty();
+        }
+        assertThat(requests).hasSize(2);
+        assertThat(requests.getLast().path("model").asText()).isEqualTo("my-chat-model");
+        assertThat(requests.getLast().path("stream").asBoolean()).isTrue();
+    }
+
+    @Test
     void readsNonStreamingOutputAndSeparateAnalysis() {
         reply = """
                 {"choices":[{"message":{"reasoning_details":[{"text":"分析文本"}],"content":"{\\\"result\\\":true}"}}]}
                 """;
         assertThat(complete(AiProviderType.MINIMAX).path("result").asBoolean()).isTrue();
         assertThat(analysis.toString()).isEqualTo("分析文本");
+        assertThat(answer.toString()).isEqualTo("{\"result\":true}");
         assertThat(requests.getFirst().path("reasoning_split").asBoolean()).isTrue();
         assertThat(requests.getFirst().has("stream")).isFalse();
     }
@@ -124,6 +157,7 @@ class ProjectModelClientTests {
                 {"choices":[{"message":{"content":"{私人资料"}}]}
                 """;
         assertThatThrownBy(() -> complete(AiProviderType.OPENAI)).hasMessageContaining("JSON").hasMessageNotContaining("私人资料");
+        assertThat(answer.toString()).isEqualTo("{私人资料");
         assertThat(requests.getFirst().path("max_completion_tokens").asInt()).isEqualTo(65536);
         reply = """
                 {"choices":[{"message":{"content":""}}]}
@@ -138,6 +172,6 @@ class ProjectModelClientTests {
     private JsonNode complete(AiProviderType provider) {
         String url = "http://127.0.0.1:" + server.getAddress().getPort();
         var config = new ResolvedAiProviderConfig(1L, provider, url, "fake", "test", null, null, null, null, null);
-        return client.complete(config, List.of(Map.of("role", "user", "content", "模型测试")), 0.3, false, analysis::append);
+        return client.complete(config, List.of(Map.of("role", "user", "content", "模型测试")), 0.3, false, analysis::append, answer::append);
     }
 }

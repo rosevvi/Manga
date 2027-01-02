@@ -23,6 +23,8 @@ export default function StoryboardDetail({ entry, board, disabled, onOpen }: {
   const { scene, sceneIndex, beat, script } = entry
   const [preview, setPreview] = useState<BoardImage>()
   const ids = new Set(beat.blockIds)
+  const locations = beat.assets.filter(item => item.kind === 'SCENE')
+  const cast = beat.assets.filter(item => item.kind !== 'SCENE')
   const lines = board.source?.scenes.flatMap(item => item.content.filter(line => ids.has(line.id))) ?? []
   const copy = async () => {
     if (!script) return
@@ -40,7 +42,7 @@ export default function StoryboardDetail({ entry, board, disabled, onOpen }: {
             <Badge>{sceneKinds[scene.realityMode]}</Badge>
             {scene.timeAndWeather}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold text-zinc-50">{beat.title}</h2>
             <Badge className="shrink-0 tabular-nums">{beat.durationSeconds} 秒</Badge>
             <Button size="sm" variant="secondary" className="ml-auto" disabled={disabled} onClick={() => onOpen({ type: 'edit', beat })}>
@@ -51,11 +53,17 @@ export default function StoryboardDetail({ entry, board, disabled, onOpen }: {
         </header>
         <div><h3 className={caption}>叙事目的</h3>{beat.purpose}</div>
         {beat.carryOver && <div><h3 className={caption}>剧情衔接</h3>{beat.carryOver}</div>}
-        {beat.assets.length > 0 && (
+        {locations.length > 0 && (
+          <div>
+            <h3 className={caption}><Mountain size={13} className="mr-1.5 inline" />关联场景</h3>
+            <p>{locations.map(item => [item.name, item.stateName].filter(Boolean).join(' · ')).join(' → ')}</p>
+          </div>
+        )}
+        {cast.length > 0 && (
           <div>
             <h3 className={caption}>出场资产</h3>
             <div className="flex flex-wrap gap-1.5">
-              {beat.assets.map(asset => {
+              {cast.map(asset => {
                 const Icon = assetIcons[asset.kind]
                 return (
                   <Badge key={asset.assetId + '-' + asset.variantId} className="gap-1.5 py-1 text-xs text-zinc-300">
@@ -94,7 +102,7 @@ export default function StoryboardDetail({ entry, board, disabled, onOpen }: {
             <Clapperboard size={16} />导演脚本
             {script && <Check size={14} className="text-emerald-300" />}
           </h2>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {script && (
               <>
                 <Button size="sm" variant="ghost" onClick={() => void copy()}><Copy size={13} />复制</Button>
@@ -103,12 +111,19 @@ export default function StoryboardDetail({ entry, board, disabled, onOpen }: {
             )}
             <Button size="sm" variant={script ? 'secondary' : 'default'} disabled={disabled}
               onClick={() => onOpen({ type: 'direct', beatId: beat.id })}>
-              {script ? '重做本段' : '导演本段'}
+              {script ? (script.beatIds.length > 1 ? '重做本组' : '重做本段') : '导演本段'}
             </Button>
           </div>
         </div>
         {script ? (
           <>
+            {script.beatIds.length > 1 && (
+              <div className="rounded-lg border border-emerald-300/15 bg-emerald-400/[0.04] px-3 py-2 text-xs leading-5">
+                <p className="font-medium text-emerald-300">合并脚本 · {script.beatIds.length} 段 · {script.durationSeconds} 秒</p>
+                <p className="text-zinc-400">{board.plan?.scenes.flatMap(part => part.beats.filter(item => script.beatIds.includes(item.id))
+                    .map(item => part.title + ' · ' + item.title)).join(' → ')}</p>
+              </div>
+            )}
             {script.artifactIds.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {script.artifactIds.map((id, index) => {
@@ -136,7 +151,7 @@ export default function StoryboardDetail({ entry, board, disabled, onOpen }: {
           <p className="text-xs leading-relaxed text-zinc-400">
             {board.currentBeatId === beat.id && board.directing?.status === 'RUNNING'
               ? '正在编排本段镜头、表演和声画时序…'
-              : '可单独试做本段，也可整章连续制作。演出导演会结合剧本、资产设定和上一段的结束状态生成视频提示词。'}
+              : '点击「导演本段」可单独制作或合并相邻段，支持跨场。每条视频脚本共用时间轴和参考图，可编辑并复制到视频平台。'}
           </p>
         )}
       </article>

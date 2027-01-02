@@ -1,5 +1,4 @@
 import {
-  AI_CAPABILITY_LABELS,
   AI_PROVIDER_OPTIONS,
   AI_PROXY_OPTIONS,
 } from '@/constants/aiProvider'
@@ -156,7 +155,7 @@ export function buildConfigPayload(form: AiProviderFormState): AiProviderConfigP
     callTimeout: form.callTimeout,
     webSearchMode: form.modelType === 'TEXT' && form.providerType !== 'MINIMAX' ? form.webSearchMode : 'DISABLED',
     baseUrl: form.baseUrl,
-    defaultModel: form.defaultModel,
+    defaultModel: form.defaultModel.trim(),
     apiKey: form.apiKey,
     proxyType: form.proxyType,
     proxyHost: proxyEnabled ? form.proxyHost : '',
@@ -203,16 +202,13 @@ export function proxyLabel(proxyType: AiProxyType | undefined, t: (key: string) 
   return t(option?.labelKey ?? 'aiConfig.proxy.none')
 }
 
-export function capabilityLabel(capability: string): string {
-  return (AI_CAPABILITY_LABELS as Record<string, string>)[capability] ?? capability
-}
-
 export function validateAiConfigForm(
   form: AiProviderFormState,
   t: (key: string) => string,
-): Partial<Record<'name' | 'baseUrl', string>> {
-  const errors: Partial<Record<'name' | 'baseUrl', string>> = {}
+) {
+  const errors: Partial<Record<'name' | 'baseUrl' | 'defaultModel', string>> = {}
   if (!form.name.trim()) errors.name = t('common.fieldRequired')
   if (!form.baseUrl.trim()) errors.baseUrl = t('common.fieldRequired')
+  if (!form.defaultModel.trim()) errors.defaultModel = t('aiConfig.modelRequired')
   return errors
 }

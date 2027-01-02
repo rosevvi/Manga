@@ -13,6 +13,7 @@ import ProjectOverview from './ProjectOverview'
 import ProjectStudioHeader from './ProjectStudioHeader'
 import ScriptChapterSource from './ScriptChapterSource'
 import ScriptChapterWorkspace, { type ScriptView } from './ScriptChapterWorkspace'
+import ChapterList from './ChapterList'
 import StoryboardWorkspace from './StoryboardWorkspace'
 import { CREATIVE_PROJECT_CHANGED, notifyCreativeProjectChanged } from './creativeProjectEvents'
 import useUnsavedChanges, { useDiscardChangesConfirmation } from './useUnsavedChanges'
@@ -84,7 +85,11 @@ export default function ProjectWorkspace({
   const stage = initialChapterId ? 'SCRIPT_CHAPTER' : initialStage
   const editorStage = stage === 'SCRIPT' || stage === 'SCRIPT_CHAPTER'
   const chapters: any[] = workspace?.script?.chapters || []
-  const boardChapter = chapters.find(item => item.id === storyboardChapterId) ?? chapters[0]
+  const boardChapters = chapters.filter(item => item.analysisStatus === 'COMPLETED' || item.productionMode === 'ORIGINAL')
+  const boardChapter = boardChapters.find(item => item.id === storyboardChapterId) ?? boardChapters[0]
+  const nextAnalysis = chapters.find(item => item.analysisStatus !== 'COMPLETED' && item.productionMode !== 'ORIGINAL')
+  const preparing = stage === 'STORYBOARD' && [nextAnalysis?.analysisStatus, boardChapter?.writingStatus]
+    .some(status => status === 'RUNNING' || status === 'PENDING')
   const selectedChapterId = editorStage && !showImport ? initialChapterId ?? chapters[0]?.id : null
   const loadedChapter = chapter && String(chapter.id) === String(selectedChapterId) ? chapter : null
   const selectedChapter = loadedChapter || chapters.find((item) => String(item.id) === String(selectedChapterId))
@@ -119,9 +124,9 @@ export default function ProjectWorkspace({
   }, [accessToken, projectId])
 
   useEffect(() => {
-    void loadWorkspace(false)
+    void loadWorkspace(stage === 'STORYBOARD')
     return () => { scope.current += 1 }
-  }, [loadWorkspace])
+  }, [loadWorkspace, stage])
 
   useEffect(() => {
     let stopped = false
@@ -186,7 +191,7 @@ export default function ProjectWorkspace({
   }, [accessToken, projectId, loadWorkspace])
 
   useEffect(() => {
-    if (!workspace?.tasks?.some((task: any) => ['QUEUED', 'RUNNING'].includes(task.status))) return undefined
+    if (!preparing && !workspace?.tasks?.some((task: any) => ['QUEUED', 'RUNNING'].includes(task.status))) return undefined
     let stopped = false
     let timer: number | undefined
     const poll = async () => {
@@ -195,7 +200,7 @@ export default function ProjectWorkspace({
     }
     timer = window.setTimeout(poll, 3000)
     return () => { stopped = true; window.clearTimeout(timer) }
-  }, [workspace?.tasks, loadWorkspace])
+  }, [workspace?.tasks, loadWorkspace, preparing])
 
   const execute = async (action: () => Promise<void>) => {
     if (busy) return
@@ -319,7 +324,9 @@ export default function ProjectWorkspace({
         projectId={projectId}
         stage={editorStage ? 'SCRIPT' : stage}
         loading={loading}
-        summary={[`${chapters.length} 章`, selectedChapter?.title].filter(Boolean).join(' · ')}
+        summary={stage === 'STORYBOARD'
+          ? [`${boardChapters.length}/${chapters.length} 章可选`, boardChapter?.title].filter(Boolean).join(' · ')
+          : [`${chapters.length} 章`, selectedChapter?.title].filter(Boolean).join(' · ')}
         onBack={onBack}
         onNavigateStage={switchStage}
       >
@@ -339,11 +346,11 @@ export default function ProjectWorkspace({
 
       {stage === 'STORYBOARD' ? (
         boardChapter ? (
-          <StoryboardWorkspace key={boardChapter.id} accessToken={accessToken} projectId={projectId}
-            chapterId={boardChapter.id} chapters={chapters} onChapter={openBoard} />
+          <StoryboardWorkspace key={`${boardChapter.id}-${boardChapter.writingStatus}`} accessToken={accessToken} projectId={projectId}
+            chapterId={boardChapter.id} chapters={boardChapters} onChapter={openBoard} />
         ) : (
           <div className="grid min-h-48 flex-1 place-items-center rounded-xl border border-white/[0.08] bg-[#111113] text-sm text-zinc-400">
-            {loading ? '正在加载章节…' : '请先在剧本页导入或新增章节。'}
+            {loading ? '正在加载章节…' : chapters.length ? '暂无已解析的章节，请在剧本页查看解析进度。' : '请先在剧本页导入或新增章节。'}
           </div>
         )
       ) : !editorStage ? (
@@ -402,45 +409,8 @@ export default function ProjectWorkspace({
                 'min-w-0 flex-col gap-2 rounded-2xl border border-white/[0.08] bg-[#111113] p-2.5 lg:h-full lg:min-h-0 lg:overflow-hidden',
               )}
             >
-              <header className="flex shrink-0 items-center justify-between border-b border-white/[0.07] px-1 pb-2">
-                <strong className="text-xs font-semibold text-zinc-100">章节目录</strong>
-                <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-400">
-                  {chapters.length} 章
-                </span>
-              </header>
-
-              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-0.5">
-                {workspace && !chapters.length && (
-                  <p className="py-6 text-center text-xs text-zinc-500">暂无章节</p>
-                )}
-                {chapters.map((item) => {
-                  const active = String(item.id) === String(selectedChapterId)
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-current={active || undefined}
-                      onClick={() => { void openChapterOverview(item) }}
-                      className={cn(
-                        'flex w-full cursor-pointer flex-col gap-0.5 rounded-lg border px-2 py-1.5 text-left transition-all duration-150',
-                        active
-                          ? 'border-white/[0.18] bg-white/[0.09] text-white'
-                          : 'border-transparent bg-transparent text-zinc-300 hover:bg-white/[0.04] hover:text-white',
-                      )}
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <BookOpen size={12} aria-hidden="true" className="shrink-0 text-zinc-400" />
-                        <strong title={item.title} className="truncate text-xs font-medium">
-                          {item.title}
-                        </strong>
-                      </span>
-                      <small className="pl-[18px] text-[10px] text-zinc-500">
-                        {item.sceneCount > 0 && `${item.sceneCount} 场 · `}{item.rawContentLength ?? item.rawContent?.length ?? 0} 字
-                      </small>
-                    </button>
-                  )
-                })}
-              </div>
+              <ChapterList chapters={chapters} selectedChapterId={selectedChapterId} className="flex-1"
+                onSelect={item => { void openChapterOverview(item) }} />
 
               <Button
                 variant="secondary"

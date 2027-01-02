@@ -2,6 +2,7 @@ package com.manga.controller;
 
 import com.manga.common.api.ApiResponse;
 import com.manga.common.security.SecurityUtils;
+import com.manga.dto.ArtStyleAnalysisRequest;
 import com.manga.dto.ArtStylePresetResponse;
 import com.manga.dto.ProjectMemberResponse;
 import com.manga.dto.ProjectOverviewResponse;
@@ -23,6 +24,7 @@ import com.manga.service.ProjectWorkflowService;
 import com.manga.entity.ImageViewTemplate;
 import com.manga.service.ImageViewTemplateService;
 import com.manga.service.ProjectService;
+import com.manga.service.art.StyleInspection;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +50,7 @@ import java.util.List;
 public class ProjectController {
 
     private final ProjectService projectService;
+    private final StyleInspection styleInspection;
     private final ImageViewTemplateService imageViews;
     private final ProjectOverviewService projectOverviewService;
     private final ProjectScriptService scriptService;
@@ -75,6 +78,11 @@ public class ProjectController {
         List<ArtStylePresetResponse> result = projectService.findArtStylePresets(projectId);
         log.info("[ProjectController#findArtStylePresets] response count={}", result.size());
         return ApiResponse.success(result);
+    }
+
+    @PostMapping("/art-styles/analyze")
+    public ApiResponse<String> analyzeArtStyle(@RequestBody @Valid ArtStyleAnalysisRequest request) {
+        return ApiResponse.success(styleInspection.analyze(SecurityUtils.requireCurrentUserId(), request));
     }
 
     /** 查询当前用户可访问的项目详情。 */

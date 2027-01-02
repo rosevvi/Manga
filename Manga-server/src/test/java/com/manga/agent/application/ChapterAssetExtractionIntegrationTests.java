@@ -2,6 +2,7 @@ package com.manga.agent.application;
 
 import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manga.agent.blueprint.AgentBlueprint;
 import com.manga.agent.capability.*;
@@ -66,6 +67,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 /** 走实际导入、调度、工具、事务和状态查询，仅替换模型响应。 */
@@ -101,6 +103,7 @@ class ChapterAssetExtractionIntegrationTests {
             """;
     private final AtomicInteger recognitions = new AtomicInteger();
     private final AtomicInteger designsCalled = new AtomicInteger();
+    private volatile JsonNode designInput;
     private String detected = RECOGNIZED;
     private int failOnDesign;
     private final CountDownLatch recognizing = new CountDownLatch(1);
@@ -138,8 +141,15 @@ class ChapterAssetExtractionIntegrationTests {
     void firstScriptProducesDesignsAndReusesEditedVariantsWithoutGeneratingImages() {
         configureModel();
         long project = project();
+        db.update("""
+                UPDATE manga_project SET visual_theme='历史',art_style_image_prompt='电影写实',
+                    world_visual_bible_json='{"architectureMaterials":"江南木构"}' WHERE id=?
+                """, project);
         long first = single(project);
         var work = waitFor(project, first, CreativeRunStatus.COMPLETED).progress();
+        assertThat(designInput.path("theme").asText()).isEqualTo("历史");
+        assertThat(designInput.path("medium").asText()).isEqualTo("电影写实");
+        assertThat(designInput.at("/world/architectureMaterials").asText()).isEqualTo("江南木构");
         var turn = timeline.read(project, USER, null).items().getFirst();
         assertThat(turn.getKind()).isEqualTo(ProjectTurnKind.CHAPTER);
         var thoughts = timeline.thoughts(project, USER, turn.getId());
@@ -341,7 +351,7 @@ class ChapterAssetExtractionIntegrationTests {
     }
 
     private void configureModel() {
-        when(stories.complete(any(), any(), anyDouble(), anyBoolean(), any())).thenAnswer(call -> {
+        when(stories.complete(any(), any(), anyDouble(), anyBoolean(), any(), any())).thenAnswer(call -> {
             java.util.function.Consumer<String> thought = call.getArgument(4);
             thought.accept("观察");
             thought.accept("依据");
@@ -353,6 +363,7 @@ class ChapterAssetExtractionIntegrationTests {
                 return json.readTree(detected);
             }
             if (input.has("asset")) {
+                designInput = input;
                 if (designsCalled.incrementAndGet() == failOnDesign) throw new IllegalStateException("test");
                 return json.readTree("""
                         {"description":"【器型】铜制铃身，边沿有凹痕。","anchors":["铜质","凹痕"]}
@@ -366,7 +377,7 @@ class ChapterAssetExtractionIntegrationTests {
                 "content":[{"type":"ACTION","text":"阿宁在渡口拾起铜铃。"}]}]}
                 """);
         });
-        when(configs.findDefaultOwnedBy(USER)).thenReturn(Optional.of(AiProviderConfig.builder()
+        when(configs.findForAgent(eq(USER), any())).thenReturn(Optional.of(AiProviderConfig.builder()
                 .id(1L).enabled(true).providerType(AiProviderType.OPENAI_COMPATIBLE)
                 .baseUrl("https://example.invalid/v1").defaultModel("test-model").build()));
     }

@@ -1,6 +1,8 @@
 package com.manga.repository;
 
+import com.manga.agent.profile.AgentProfileKey;
 import com.manga.common.constant.ExceptionMessageConstants;
+import com.manga.dto.AgentModelPreference;
 import com.manga.entity.AiProviderConfig;
 import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProviderType;
@@ -46,6 +48,28 @@ public class AiProviderConfigRepository {
         return aiProviderConfigMapper.findSupported(ownerUserId, null, true, PROVIDERS).stream().findFirst();
     }
 
+    /** 每次发起新调用时解析岗位偏好，未指定时跟随用户当前的默认文本模型。 */
+    public Optional<AiProviderConfig> findForAgent(long userId, AgentProfileKey key) {
+        var preferences = aiProviderConfigMapper.agentPreferences(userId, key.code());
+        if (preferences.isEmpty()) return findDefaultOwnedBy(userId);
+        return findOwnedById(preferences.getFirst().configId(), userId)
+                .filter(config -> Boolean.TRUE.equals(config.getEnabled()) && config.getModelType() == AiModelType.TEXT)
+                .or(() -> findDefaultOwnedBy(userId));
+    }
+
+    public Map<String, Long> agentPreferences(long userId) {
+        return aiProviderConfigMapper.agentPreferences(userId, null).stream()
+                .collect(Collectors.toMap(AgentModelPreference::profileKey, AgentModelPreference::configId));
+    }
+
+    public void saveAgentPreference(long userId, AgentModelPreference preference) {
+        if (preference.configId() == null) {
+            aiProviderConfigMapper.resetAgentModel(userId, preference.profileKey());
+        } else {
+            aiProviderConfigMapper.setAgentModel(userId, preference.profileKey(), preference.configId());
+        }
+    }
+
     /** 判断用户是否存在同名 AI 服务配置。 */
     public boolean existsOwnedByName(long ownerUserId, String name, Long excludedConfigId) {
         return aiProviderConfigMapper.countOwnedByName(ownerUserId, name, excludedConfigId) > 0;
@@ -63,6 +87,9 @@ public class AiProviderConfigRepository {
     /** 更新 AI 服务配置。 */
     public void update(AiProviderConfig config, long ownerUserId) {
         aiProviderConfigMapper.updateOwned(config, ownerUserId);
+        if (!Boolean.TRUE.equals(config.getEnabled()) || config.getModelType() != AiModelType.TEXT) {
+            aiProviderConfigMapper.clearAgentModels(ownerUserId, config.getId());
+        }
     }
 
     /** 删除 AI 服务配置。 */

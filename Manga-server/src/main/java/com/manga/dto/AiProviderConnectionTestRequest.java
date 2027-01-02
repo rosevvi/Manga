@@ -34,7 +34,7 @@ public record AiProviderConnectionTestRequest(
         /** AI 服务商类型。 */
         @NotNull(message = AI_PROVIDER_REQUIRED)
         AiProviderType providerType,
-        /** 草稿所选模型用途，用于匹配 Agnes 图片或视频模型。 */
+        /** 草稿所选的模型类型，用于查询模型列表和测试连接。 */
         AiModelType modelType,
         /** AI 服务基础地址。 */
         @NotBlank(message = AI_BASE_URL_REQUIRED)

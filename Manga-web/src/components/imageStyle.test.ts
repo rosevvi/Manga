@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { splitImageStyle, withImageStyle, confirmedSamples, slotFor, styleMatch, writeReferenceHints } from './imageStyle'
+import { splitImageStyle, withImageStyle, confirmedSamples, slotFor, styleMatch, referencePrompt, withoutReferencePrompt } from './imageStyle'
 
 describe('image style editing', () => {
   const header = '【统一画风】细线薄涂。避免：写实摄影'
@@ -32,8 +32,14 @@ describe('image style editing', () => {
     expect(styleMatch(next, withImageStyle(header, body))).toContain('旧画风')
   })
 
-  it('refreshes the reference numbers without appending a second copy', () => {
-    const initial = writeReferenceHints(header + '\n' + body, ['主体', '画风'])
-    expect(writeReferenceHints(initial, ['画风'])).toBe(header + '\n' + body + '\n【参考图用途】参考图1用于画风。')
+  it('numbers only the selected references and separates the managed line from handwritten text', () => {
+    const original = header + '\n' + body + '\n\n参考 @图片1 的发型。  '
+    const uses = referencePrompt(['SUBJECT', 'WORLD_ENV', 'STYLE_ANCHOR'])
+    expect(uses).toMatch(/^【参考图用途】@图片1（主体一致）.*相容特征.*@图片2（场景联动）.*背景空间.*@图片3（画风锚点）.*渲染质感/)
+    expect(withoutReferencePrompt(original + '\n' + uses)).toBe(original)
+    expect(withoutReferencePrompt(original)).toBe(original)
+    expect(withoutReferencePrompt(original + '\n【参考图用途】手写说明')).toBe(original + '\n【参考图用途】手写说明')
+    expect(referencePrompt(['STYLE_ANCHOR'])).toMatch(/^【参考图用途】@图片1（画风锚点）/)
+    expect(referencePrompt([])).toBe('')
   })
 })

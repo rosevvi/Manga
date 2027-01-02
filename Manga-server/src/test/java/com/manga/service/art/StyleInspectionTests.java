@@ -3,8 +3,10 @@ package com.manga.service.art;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.manga.agent.prompt.ProjectArtStyleResolver;
+import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.ProjectTurnKind;
 import com.manga.common.enums.QcVerdict;
+import com.manga.dto.ArtStyleAnalysisRequest;
 import com.manga.dto.ResolvedAiProviderConfig;
 import com.manga.dto.StoryStage;
 import com.manga.entity.CreativeArtifact;
@@ -36,6 +38,31 @@ class StyleInspectionTests {
     private final StyleInspection inspection = new StyleInspection(assets, storage, mock(ProjectArtStyleResolver.class),
             configs, client, timeline);
     private final MangaProject project = MangaProject.builder().id(7L).ownerUserId(1L).build();
+
+    @Test
+    void analyzeUsesSelectedModelAndOneUploadedImageWithoutProjectWrites() {
+        var model = mock(ResolvedAiProviderConfig.class);
+        when(configs.resolveOwned(1L, 2L, AiModelType.TEXT)).thenReturn(Optional.of(model));
+        when(storage.readStyleReference("ref", 1L, StyleInspection.MAX_VLM_IMAGE_BYTES)).thenReturn("data:image/png;base64,encoded");
+        var output = new ObjectMapper().createObjectNode().put("prompt", "  透明薄涂，冷暖交界柔和。 ");
+        when(client.complete(eq(model), anyList(), anyDouble(), eq(false), isNull())).thenReturn(output);
+
+        assertThat(inspection.analyze(1L, new ArtStyleAnalysisRequest("ref", 2L))).isEqualTo("透明薄涂，冷暖交界柔和。");
+        verify(client).complete(eq(model), argThat(messages -> messages.toString().contains("data:image/png;base64,encoded")),
+                anyDouble(), eq(false), isNull());
+        verifyNoInteractions(assets, timeline);
+    }
+
+    @Test
+    void analyzeRejectsUnavailableModelAndEmptyOutput() {
+        var request = new ArtStyleAnalysisRequest("ref", 2L);
+        assertThatThrownBy(() -> inspection.analyze(1L, request)).hasMessageContaining("识图");
+        verifyNoInteractions(storage, client);
+        when(configs.resolveOwned(1L, 2L, AiModelType.TEXT)).thenReturn(Optional.of(mock(ResolvedAiProviderConfig.class)));
+        when(storage.readStyleReference(eq("ref"), eq(1L), anyInt())).thenReturn("data:image/png;base64,encoded");
+        when(client.complete(any(), anyList(), anyDouble(), anyBoolean(), any())).thenReturn(new ObjectMapper().createObjectNode());
+        assertThatThrownBy(() -> inspection.analyze(1L, request)).hasMessageContaining("未能提炼画风");
+    }
 
     private void prepareComparison() {
         for (long id : List.of(11L, 12L)) {

@@ -50,7 +50,7 @@ class ProjectBusinessReadCapabilitiesTests {
                 new Fields("青岚", null, null, null, null, null, null, null, null, null, null), 12L,
                 List.of(new Visual(12, AssetVisualKind.FRONT, "正面设定", "古装人物", null,
                         1024, 1024, GenerationProviderKey.OPENAI, 2L, "gpt-image-2", List.of(), List.of(), ARTIFACT_ID,
-                        PREVIEW_URL, null, false, 17L, 19L)),
+                        PREVIEW_URL, null, false, 17L, 19L, null)),
                 List.of(), null, null, List.of(), List.of(), List.of())));
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var tool = new ListProjectAssetsCapability(projects(), mapper, assets, new ChangeSetCodec(mapper, factory.getValidator()));

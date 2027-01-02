@@ -50,7 +50,7 @@ public class AssetImageHistoryService {
     }
 
     public List<AssetCandidate> candidates(long projectId, long userId, long visualId) {
-        projects.requireAccessibleProject(projectId, userId);
+        var project = projects.requireAccessibleProject(projectId, userId);
         var visual = visual(projectId, visualId);
         var jobs = mapper.visualJobs(projectId, visualId).stream().collect(Collectors.toMap(
                 GenerationJob::getJobId, job -> codec.read(job.getRequestJson(), ImageGenerationChange.class)));
@@ -60,13 +60,14 @@ public class AssetImageHistoryService {
                 .collect(Collectors.toMap(CreativeArtifact::getId, storage::previewAsset));
         return mapper.candidates(projectId, visualId).stream().map(a -> new AssetCandidate(a.getId(),
                 storage.previewAsset(a), a.getId().equals(visual.getCurrentArtifactId()), a.getCreatedAt(),
-                snapshot(jobs.get(a.getJobId()), previews))).toList();
+                snapshot(jobs.get(a.getJobId()), previews, project.getOwnerUserId()))).toList();
     }
 
-    private AssetImageSnapshot snapshot(ImageGenerationChange input, Map<Long, String> previews) {
+    private AssetImageSnapshot snapshot(ImageGenerationChange input, Map<Long, String> previews, long ownerId) {
         if (input == null) return null;
         var references = input.references().stream().map(ref -> new ImageReference(
-                ref.visualId(), ref.artifactId(), ref.role(), previews.get(ref.artifactId()))).toList();
+                ref.visualId(), ref.artifactId(), ref.role(), ref.artifactId() == null
+                        ? storage.previewUserImage(ref.url(), ownerId) : previews.get(ref.artifactId()))).toList();
         return new AssetImageSnapshot(input.provider(), input.model(), input.width(), input.height(),
                 input.prompt(), references);
     }

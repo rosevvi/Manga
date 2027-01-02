@@ -19,6 +19,7 @@ const turnNames: Record<ProjectTurn['kind'], string> = {
   RENDER: '剧本优化',
   EDIT: '更新剧本',
   STYLE_REVIEW: '画风对比',
+  IMAGE_PROMPT: '生成图片提示词',
   ASSISTANT_CHAT: '项目管理助手',
   EXTRACT_CHAPTER_ASSETS: '识别章节资产',
   GENERATE_ASSET_IMAGE: '生成资产图片',

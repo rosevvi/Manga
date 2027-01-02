@@ -42,6 +42,7 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -73,34 +74,45 @@ class StoryboardIntegrationTests {
     private String auth;
     private volatile boolean delay;
     private volatile boolean badPlan;
+    private boolean crossScene;
     private int failAt;
 
     @BeforeEach
     void start() {
-        when(configs.findDefaultOwnedBy(1)).thenReturn(Optional.of(AiProviderConfig.builder()
+        when(configs.findForAgent(eq(1L), any())).thenReturn(Optional.of(AiProviderConfig.builder()
                 .id(1L).enabled(true).providerType(AiProviderType.OPENAI_COMPATIBLE)
                 .baseUrl("https://example.invalid/v1").defaultModel("test-board").build()));
-        when(models.complete(any(), any(), anyDouble(), anyBoolean(), any())).thenAnswer(call -> {
+        when(models.complete(any(), any(), anyDouble(), anyBoolean(), any(), any())).thenAnswer(call -> {
             JsonNode input = json.readTree(json.valueToTree(call.getArgument(1)).path(1).path("content").asText());
             java.util.function.Consumer<String> thought = call.getArgument(4);
             thought.accept("本次调用的分析");
-            if (input.has("beatId")) {
+            java.util.function.Consumer<String> output = call.getArgument(5);
+            if (input.has("beatIds")) {
                 directions.add(input);
                 if (directions.size() == failAt) throw BusinessException.conflict("本段中断");
-                String end = input.at("/blocks/0/text").asText();
-                return json.createObjectNode().put("script", "镜头01｜0–" + input.path("durationSeconds") + "s｜河边\n" + end)
+                String end = input.path("blocks").get(input.path("blocks").size() - 1).path("text").asText();
+                var reply = json.createObjectNode().put("script", "镜头01｜0–" + input.path("durationSeconds") + "s｜河边\n" + end)
                         .put("endState", end);
+                output.accept(reply.toString());
+                return reply;
             }
             if (input.has("original")) {
                 if (delay) {
                     entered.countDown();
                     if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("等待超时");
                 }
-                return json.readTree(badPlan ? "{}" : """
+                String reply = badPlan ? "{}" : crossScene ? """
+                    {"chapterSummary":"止步，回望","scenes":[{"title":"渡口","realityMode":"PHYSICAL","beats":[
+                     {"title":"止步","durationSeconds":12,"purpose":"发现异响","summary":"步伐一顿","blockIds":["1"]}]},
+                     {"title":"梦中渡口","realityMode":"DREAM","beats":[
+                     {"title":"回望","durationSeconds":11,"purpose":"询问来人","summary":"转身","joinPrevious":true,"blockIds":["2"]}]}]}
+                    """ : """
                     {"chapterSummary":"止步，回望","scenes":[{"title":"渡口","realityMode":"PHYSICAL","beats":[
                      {"title":"止步","durationSeconds":12,"purpose":"发现异响","summary":"步伐一顿","blockIds":["1"]},
                      {"title":"回望","durationSeconds":11,"purpose":"询问来人","summary":"转身","blockIds":["2"]}]}]}
-                    """);
+                    """;
+                output.accept(reply);
+                return json.readTree(reply);
             }
             if (input.has("catalog")) return json.readTree("{\"assets\":[]}");
             return json.readTree(input.has("backgroundResearch") ? """
@@ -132,16 +144,22 @@ class StoryboardIntegrationTests {
                         .content("{\"expectedVersion\":0,\"feedback\":\"动作连贯\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.planning.status").value("PENDING"));
         var planned = planned();
+        var summary = scripts.findProjectSummary(project).chapters().getFirst();
+        assertThat(summary.analysisStatus()).isEqualTo(COMPLETED);
+        assertThat(summary.writingStatus()).isEqualTo(COMPLETED);
+        assertThat(summary.productionMode()).isEqualTo("OPTIMIZED");
         assertThat(planned.source().scenes().getFirst().content().getLast().speaker()).isEqualTo("阿宁");
         assertThat(planned.planning().model()).isEqualTo("test-board");
         assertThat(planned.scripts()).isEmpty();
+        var groups = planned.plan().scenes().getFirst().beats().stream()
+                .map(beat -> new DirectionGroup(List.of(beat.id()), List.of())).toList();
         assertThatThrownBy(() -> boards.direct(project, chapter, 1, new DirectionRequest(planned.version(),
-                null, null, 10, null, null))).hasMessageContaining("时长上限");
+                null, 10, null, groups))).hasMessageContaining("时长上限");
         assertThatThrownBy(() -> boards.direct(project, chapter, 1, new DirectionRequest(planned.version(),
-                null, null, null, 0, Map.of(first(planned).id(), List.of(5L))))).hasMessageContaining("参考图上限");
+                null, null, 0, List.of(new DirectionGroup(List.of(first(planned).id()), List.of(5L)))))).hasMessageContaining("参考图上限");
         failAt = 2;
         mvc.perform(post(path + "/direct").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(new DirectionRequest(planned.version(), null, "黄昏", 15, 0, null))))
+                        .content(json.writeValueAsString(new DirectionRequest(planned.version(), "黄昏", 15, 0, groups))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(2));
         var failed = directed();
         assertThat(failed.directing().status()).isEqualTo(FAILED);
@@ -149,7 +167,7 @@ class StoryboardIntegrationTests {
         assertThat(failed.completed()).isOne();
         assertThat(mapper.progress(project)).isEqualTo(new BoardProgress(1, 2, 1, 0));
         assertThat(failed.scripts()).hasSize(1);
-        boards.direct(project, chapter, 1, new DirectionRequest(failed.version(), null, null, null, null, null));
+        boards.direct(project, chapter, 1, new DirectionRequest(failed.version(), null, null, null, List.of(groups.getLast())));
         var complete = directed();
         assertThat(complete.scripts()).hasSize(2);
         assertThat(mapper.progress(project)).isEqualTo(new BoardProgress(1, 2, 2, 0));
@@ -176,12 +194,12 @@ class StoryboardIntegrationTests {
                 .andExpect(jsonPath("$.data[1].text").value("本次调用的分析"));
 
         var saved = complete.scripts().getFirst();
-        boards.direct(project, chapter, 1, new DirectionRequest(complete.version(), saved.beatId(), "只改机位", null, null, null));
+        boards.direct(project, chapter, 1, new DirectionRequest(complete.version(), "只改机位", null, null, List.of(groups.getFirst())));
         var partial = directed();
         assertThat(partial.scripts()).isEqualTo(complete.scripts());
         assertThat(directions).hasSize(4);
         assertThat(directions.getLast().path("feedback").asText()).isEqualTo("只改机位");
-        var changed = new DirectorScript(saved.beatId(), 12, List.of(), saved.script(), "她背对岸边。");
+        var changed = new DirectorScript(saved.beatIds(), 12, List.of(), saved.script(), "她背对岸边。");
         mvc.perform(put(path + "/script").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(new DirectorScriptEdit(partial.version(), changed))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.scripts.length()").value(1));
@@ -198,13 +216,18 @@ class StoryboardIntegrationTests {
         var retained = planned();
         assertThat(retained.planning().status()).isEqualTo(FAILED);
         assertThat(retained.plan()).isEqualTo(first.plan());
+        long turn = mapper.selectById(chapter).getTurnId();
+        mvc.perform(get("/api/v1/projects/" + project + "/assistant/timeline/" + turn + "/outputs")
+                        .header("Authorization", auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].content").value("{}"));
+        assertThat(timeline.outputs(project, 1, turn).getFirst().label()).isEqualTo("剧本分镜");
         original();
         var stale = boards.read(project, chapter, 1);
         assertThat(stale.stale()).isTrue();
         assertThat(mapper.progress(project)).isEqualTo(new BoardProgress(0, 0, 0, 0));
         assertThat(stale.source()).isEqualTo(first.source());
         assertThatThrownBy(() -> boards.direct(project, chapter, 1,
-                new DirectionRequest(stale.version(), null, null, null, null, null))).hasMessageContaining("制作稿已变更");
+                new DirectionRequest(stale.version(), null, null, null, List.of()))).hasMessageContaining("制作稿已变更");
         badPlan = false;
         boards.plan(project, chapter, 1, new BoardPlanEdit(stale.version(), null, null));
         var raw = planned();
@@ -235,6 +258,40 @@ class StoryboardIntegrationTests {
         assertThat(result.plan()).isNull();
         assertThat(result.planning().status()).isEqualTo(FAILED);
         assertThat(result.planning().error()).contains("制作稿已变更");
+    }
+
+    @Test
+    void directsAcrossScenesInOneCallAndPublishesOneSharedScript() {
+        crossScene = true;
+        boards.plan(project, chapter, 1, new BoardPlanEdit(0, null, null));
+        var board = planned();
+        var ids = board.plan().scenes().stream().flatMap(scene -> scene.beats().stream()).map(BoardBeat::id).toList();
+        var groups = List.of(new DirectionGroup(ids, List.of()));
+        assertThatThrownBy(() -> boards.direct(project, chapter, 1,
+                new DirectionRequest(board.version(), null, 20, 0, groups))).hasMessageContaining("时长上限");
+        boards.direct(project, chapter, 1, new DirectionRequest(board.version(), "连续演出", 23, 0, groups));
+        var done = directed();
+        assertThat(directions).hasSize(1);
+        assertThat(directions.getFirst().path("blocks").size()).isEqualTo(2);
+        assertThat(directions.getFirst().at("/scenes/0/title").asText()).isEqualTo("渡口");
+        assertThat(directions.getFirst().at("/scenes/1/title").asText()).isEqualTo("梦中渡口");
+        assertThat(timeline.outputs(project, 1, mapper.selectById(chapter).getTurnId()).getFirst().content()).contains("谁？");
+        assertThat(directions.getFirst().path("beatIds").size()).isEqualTo(2);
+        assertThat(done.scripts()).hasSize(1);
+        var script = done.scripts().getFirst();
+        assertThat(script.beatIds()).isEqualTo(ids);
+        assertThat(script.durationSeconds()).isEqualTo(23);
+        assertThat(done.completed()).isOne();
+        assertThat(mapper.progress(project)).isEqualTo(new BoardProgress(1, 2, 2, 0));
+        var edited = boards.editScript(project, chapter, 1, new DirectorScriptEdit(done.version(),
+                new DirectorScript(ids, 23, List.of(), script.script() + " 镜头停住。", script.endState())));
+        assertThat(edited.scripts().getFirst().script()).endsWith("镜头停住。");
+        boards.direct(project, chapter, 1, new DirectionRequest(edited.version(), null, null, null,
+                List.of(new DirectionGroup(List.of(ids.getLast()), List.of()))));
+        var single = directed();
+        assertThat(single.scripts()).hasSize(1);
+        assertThat(single.scripts().getFirst().beatIds()).containsExactly(ids.getLast());
+        assertThat(directions.getLast().has("previousEndState")).isFalse();
     }
 
     private void original() {

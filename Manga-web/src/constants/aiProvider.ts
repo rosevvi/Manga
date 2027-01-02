@@ -57,8 +57,8 @@ export const AI_PROVIDER_OPTIONS: readonly AiProviderOptionMeta[] = Object.freez
     label: 'Agnes AI',
     baseUrl: 'https://apihub.agnes-ai.com',
     apiKeyRequired: true,
-    capabilities: ['IMAGE'],
-    description: 'Agnes Image Flash',
+    capabilities: ['TEXT', 'IMAGE'],
+    description: 'Agnes 文本对话与图片生成',
   },
   {
     value: 'APIMART',
@@ -117,11 +117,6 @@ export const AI_PROVIDER_OPTIONS: readonly AiProviderOptionMeta[] = Object.freez
     description: '自定义 AI 服务接入',
   },
 ])
-
-export const AI_CAPABILITY_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  TEXT: 'Text',
-  IMAGE: 'Image',
-})
 
 export function aiProviderConfigEndpoint(configId: string | number): string {
   return `${AI_PROVIDER_ENDPOINTS.configs}/${encodeURIComponent(String(configId))}`

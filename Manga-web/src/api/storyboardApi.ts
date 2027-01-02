@@ -16,6 +16,7 @@ export interface BoardBeat {
   purpose: string
   summary: string
   carryOver?: string
+  joinPrevious: boolean
   blockIds: string[]
   assets: BoardAsset[]
 }
@@ -43,10 +44,13 @@ export interface BoardImage {
   url: string
 }
 
-export interface DirectorScript {
-  beatId: string
-  durationSeconds: number
+export interface DirectionGroup {
+  beatIds: string[]
   artifactIds: number[]
+}
+
+export interface DirectorScript extends DirectionGroup {
+  durationSeconds: number
   script: string
   endState: string
 }
@@ -72,7 +76,7 @@ export interface BoardView {
 export type BoardChange = { expectedVersion: number } & (
   | { action: 'plan'; feedback?: string }
   | { action: 'edit'; plan: StoryboardPlan }
-  | { action: 'direct'; beatId?: string; feedback?: string; maxSeconds?: number; referenceLimit?: number; references: Record<string, number[]> }
+  | { action: 'direct'; groups: DirectionGroup[]; feedback?: string; maxSeconds?: number; referenceLimit?: number }
   | { action: 'script'; script: DirectorScript }
 )
 

@@ -6,6 +6,8 @@ import java.util.Set;
 /** 维护用户上传媒体文件的校验规则和访问路径。 */
 public final class MediaUploadConstants {
 
+    public static final String ART_STYLE_REFERENCES = "art-style-references";
+
     /** 上传图片为空时的提示。 */
     public static final String UPLOAD_IMAGE_EMPTY = "上传图片不能为空";
     /** 上传图片超出大小限制提示模板。 */

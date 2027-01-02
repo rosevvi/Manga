@@ -35,6 +35,8 @@ public class AssetVisual {
     private String prompt;
     /** 负面提示词。 */
     private String negativePrompt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String projectStyleReference;
     /** 输出宽度像素。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer imageWidth;

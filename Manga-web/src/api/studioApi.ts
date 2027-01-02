@@ -78,7 +78,7 @@ export function studioApi(token: string, project: number | string) {
         method: 'POST', body: JSON.stringify({ referenceId, ...target }),
       }),
     style: () => authorizedRequest<{
-      name: string; style: string; medium: string; color: string; url: string; preview: string
+      name: string; style: string; theme?: string | null; medium: string; color: string; url: string; preview: string
     }>(token, base + '/style'),
   }
 }

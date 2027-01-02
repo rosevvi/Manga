@@ -84,6 +84,16 @@ final class ProjectModelOutput {
         lastFlush = System.nanoTime();
     }
 
+    /** 即使 JSON 无法解析或生成被截断，也保留已经收到的正文。 */
+    void saveAnswer(Consumer<String> sink) {
+        if (sink == null || content.isEmpty()) return;
+        try {
+            sink.accept(content.toString());
+        } catch (RuntimeException error) {
+            log.warn("Model output could not be saved cause={}", error.getClass().getSimpleName());
+        }
+    }
+
     JsonNode result() {
         if (streaming && !finished) throw unavailable("模型响应流提前结束，未收到完整结果，请重试当前任务");
         String answer = content.toString().strip();

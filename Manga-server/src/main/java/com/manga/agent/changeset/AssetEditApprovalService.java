@@ -129,7 +129,7 @@ public class AssetEditApprovalService {
         var refs = assetRepository.findReferences(List.of(visual.getId())).stream().map(AssetVisualReference::getReferenceVisualId).toList();
         var settings = new SaveVisual(visual.getVisualKind(), visual.getDisplayName(), visual.getPrompt(), visual.getNegativePrompt(),
                 visual.getImageWidth(), visual.getImageHeight(), visual.getProvider(), visual.getModelConfigId(), visual.getModelName(),
-                refs, null, visual.getViewTemplateId(), visual.getVariantId());
+                refs, null, visual.getViewTemplateId(), visual.getVariantId(), visual.getProjectStyleReference());
         return new Snapshot(asset.getDisplayName(), null, null, settings, visual.getCurrentArtifactId(), null);
     }
 

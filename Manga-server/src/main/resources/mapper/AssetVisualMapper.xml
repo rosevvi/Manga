@@ -3,7 +3,7 @@
 <mapper namespace="com.manga.mapper.AssetVisualMapper">
     <select id="lock" resultType="com.manga.entity.AssetVisual">
         SELECT id, project_asset_id, visual_kind, display_name, view_template_id, variant_id, current_artifact_id,
-               prompt, negative_prompt,
+               prompt, negative_prompt, project_style_reference,
                image_width, image_height, provider, model_config_id, model_name, created_at, updated_at, created_by, updated_by
         FROM manga_asset_visual WHERE id = #{id} FOR UPDATE
     </select>

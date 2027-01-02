@@ -26,7 +26,7 @@ public class StoryAgentClient {
     public StoryAgentRequest prepare(AgentProfileKey key, long userId) {
         if (!key.isStoryAgent()) throw new BusinessException(AgentProfileResponseCode.UNAVAILABLE);
         var profile = profiles.require(key);
-        var config = configs.resolveDefault(userId)
+        var config = configs.resolveForAgent(userId, key)
                 .orElseThrow(() -> new BusinessException(AgentProfileResponseCode.MODEL_UNAVAILABLE));
         if (profile.executionPolicy() != null) {
             AgentProfilePolicySupport.requireModel(profile.executionPolicy().model(), config.providerType(), config.defaultModel());
@@ -39,10 +39,14 @@ public class StoryAgentClient {
     }
 
     public JsonNode complete(StoryAgentRequest request, String input, boolean research) {
-        var messages = List.of(Map.of("role", "system", "content", request.profile.systemPrompt()),
+        return complete(request, input, research, request.profile.systemPrompt());
+    }
+
+    JsonNode complete(StoryAgentRequest request, String input, boolean research, String systemPrompt) {
+        var messages = List.of(Map.of("role", "system", "content", systemPrompt),
                 Map.of("role", "user", "content", input));
         double temperature = request.profile.key() == AgentProfileKey.STORY_ANALYST
                 ? ANALYSIS_TEMPERATURE : WRITING_TEMPERATURE;
-        return client.complete(request.config, messages, temperature, research && request.allowsResearch(), request.thoughts);
+        return client.complete(request.config, messages, temperature, research && request.allowsResearch(), request.thoughts, request.output);
     }
 }

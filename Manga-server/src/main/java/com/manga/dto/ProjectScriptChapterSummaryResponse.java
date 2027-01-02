@@ -1,6 +1,7 @@
 package com.manga.dto;
 
 import com.manga.common.enums.ScriptChapterParseStatus;
+import com.manga.common.enums.StoryStatus;
 
 import java.time.LocalDateTime;
 
@@ -13,6 +14,9 @@ public record ProjectScriptChapterSummaryResponse(
         ScriptChapterParseStatus parseStatus,
         int rawContentLength,
         int sceneCount,
+        StoryStatus analysisStatus,
+        StoryStatus writingStatus,
+        String productionMode,
         int sortOrder,
         LocalDateTime updatedAt
 ) {

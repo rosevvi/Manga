@@ -48,7 +48,7 @@ export interface ProjectTurnStage {
 
 export interface ProjectTurn {
   id: number
-  kind: 'IMPORT' | 'CHAPTER' | 'RENDER' | 'EDIT' | 'STYLE_REVIEW' | 'ASSISTANT_CHAT' | 'EXTRACT_CHAPTER_ASSETS' | 'GENERATE_ASSET_IMAGE'
+  kind: 'IMPORT' | 'CHAPTER' | 'RENDER' | 'EDIT' | 'STYLE_REVIEW' | 'IMAGE_PROMPT' | 'ASSISTANT_CHAT' | 'EXTRACT_CHAPTER_ASSETS' | 'GENERATE_ASSET_IMAGE'
     | 'STORYBOARD' | 'DIRECTION'
   content: string
   createdAt: string
@@ -70,6 +70,15 @@ export interface ProjectTimeline {
 export function getProjectTimeline(token: string, projectId: number, beforeId?: number, signal?: AbortSignal) {
   const path = projectEndpoint(projectId) + '/assistant/timeline'
   return authorizedRequest<ProjectTimeline>(token, beforeId ? path + '?beforeId=' + beforeId : path, { signal })
+}
+
+export interface BoardOutput {
+  label: string
+  content: string
+}
+
+export function getBoardOutputs(token: string, projectId: number, turnId: number, signal?: AbortSignal) {
+  return authorizedRequest<BoardOutput[]>(token, projectEndpoint(projectId) + '/assistant/timeline/' + turnId + '/outputs', { signal })
 }
 
 export interface ProjectThought {

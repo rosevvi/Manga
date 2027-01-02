@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.manga.mapper.ProjectTurnMapper">
+    <insert id="saveOutput">
+        INSERT INTO manga_storyboard_output (turn_id, call_number, label, content)
+        VALUES (#{turnId}, #{callNumber}, #{label}, #{content})
+    </insert>
+    <select id="outputs" resultType="com.manga.dto.BoardOutput">
+        SELECT label, content FROM manga_storyboard_output
+        WHERE turn_id = #{turnId} ORDER BY call_number
+    </select>
     <select id="importTurnId" resultType="long">
         SELECT id FROM manga_project_turn WHERE task_id = #{taskId}
     </select>

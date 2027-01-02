@@ -82,7 +82,8 @@ public final class ProjectAssetContracts {
             /** 有序的带角色参考图列表（支持同资产及跨资产引用，优先于 referenceVisualIds 生效）。 */
             @Size(max = MAX_REFERENCES) List<@NotNull @Valid AssetVisualReferenceItem> references,
             @Positive Long viewTemplateId,
-            @Positive Long variantId) {}
+            @Positive Long variantId,
+            @Size(max = ValidationConstants.PROJECT_ART_STYLE_IMAGE_URL_MAX_LENGTH) String projectStyleReference) {}
 
     public record AssetSummary(long id, ProjectAssetKind assetKind, String displayName) {}
 
@@ -125,5 +126,6 @@ public final class ProjectAssetContracts {
             /** 当前图片项是否存在进行中的生成任务。 */
             boolean busy,
             Long viewTemplateId,
-            Long variantId) {}
+            Long variantId,
+            String projectStyleReference) {}
 }

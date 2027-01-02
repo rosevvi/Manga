@@ -102,7 +102,7 @@ public class AgentBlueprintCompiler {
     /** 解析指定或默认模型配置，并拒绝跨用户或已停用配置。 */
     private AiProviderConfig requireModelConfig(AgentBlueprintCompileRequest request) {
         AiProviderConfig config = Objects.isNull(request.modelConfigId())
-                ? modelConfigRepository.findDefaultOwnedBy(request.userId()).orElse(null)
+                ? modelConfigRepository.findForAgent(request.userId(), request.profileKey()).orElse(null)
                 : modelConfigRepository.findOwnedById(request.modelConfigId(), request.userId()).orElse(null);
         if (Objects.isNull(config) || !Boolean.TRUE.equals(config.getEnabled())) {
             throw new BusinessException(AgentProfileResponseCode.MODEL_UNAVAILABLE);

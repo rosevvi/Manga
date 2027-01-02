@@ -19,6 +19,13 @@ export function getArtStylePresets(accessToken: string, projectId?: number | str
   return authorizedRequest<ArtStylePreset[]>(accessToken, PROJECT_ENDPOINTS.artStylePresets + query)
 }
 
+export function analyzeArtStyle(accessToken: string, imageUrl: string, modelConfigId: number) {
+  return authorizedRequest<string>(accessToken, PROJECT_ENDPOINTS.analyzeArtStyle, {
+    method: 'POST',
+    body: JSON.stringify({ imageUrl, modelConfigId }),
+  })
+}
+
 export function uploadProjectImage(accessToken: string, file: File | Blob, subDir = 'images') {
   const formData = new FormData()
   formData.append('file', file)

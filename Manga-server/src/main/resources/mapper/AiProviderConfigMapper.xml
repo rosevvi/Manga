@@ -50,6 +50,27 @@
         <if test="defaultText">LIMIT 1</if>
     </select>
 
+    <select id="agentPreferences" resultType="com.manga.dto.AgentModelPreference">
+        SELECT profile_key, config_id
+        FROM manga_agent_model_preference
+        WHERE owner_user_id = #{userId}
+        <if test="profileKey != null">AND profile_key = #{profileKey}</if>
+    </select>
+
+    <insert id="setAgentModel">
+        INSERT INTO manga_agent_model_preference (owner_user_id, profile_key, config_id)
+        VALUES (#{userId}, #{profileKey}, #{configId})
+        ON DUPLICATE KEY UPDATE config_id = #{configId}
+    </insert>
+
+    <delete id="resetAgentModel">
+        DELETE FROM manga_agent_model_preference WHERE owner_user_id = #{userId} AND profile_key = #{profileKey}
+    </delete>
+
+    <delete id="clearAgentModels">
+        DELETE FROM manga_agent_model_preference WHERE owner_user_id = #{userId} AND config_id = #{configId}
+    </delete>
+
     <select id="countOwnedByName" resultType="int">
         SELECT COUNT(*)
         FROM manga_ai_provider_config

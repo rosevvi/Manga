@@ -94,7 +94,7 @@ export default function StyleBoardDrawer({ token, project, ratio, assets, close,
           {!history && <Button type="button" size="sm" variant="secondary" onClick={edit}>编辑画风</Button>}
         </div>
         <p className="max-h-32 overflow-auto break-words rounded-lg border border-white/10 bg-black/20 p-3 leading-5 text-zinc-300">
-          {(history ? history.header : art?.style) || '请先在项目设置中选择画面媒介或填写核心画风。'}
+          {(history ? history.header : art?.style) || '请先在项目设置中选择画面媒介或填写生图画风提示词。'}
         </p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {slots.map(key => {

@@ -49,7 +49,8 @@ public class MediaStorageService {
         if (StorageConstants.ALIYUN_OSS_TYPE.equals(strategy.getType())) {
             return aliyunOss.storeUserImage(userId, data, subDir, extension);
         }
-        return strategy.storeBytes(data, subDir, extension);
+        String directory = MediaUploadConstants.ART_STYLE_REFERENCES.equals(subDir) ? subDir + "/" + userId : subDir;
+        return strategy.storeBytes(data, directory, extension);
     }
 
     /** 为调用方已授权的用户图片生成短期链接，外链与本地路径直接返回。 */
@@ -96,11 +97,27 @@ public class MediaStorageService {
                 : aliyunOss.readImageInput(reference, userId, maxBytes);
     }
 
+    public boolean isStyleReference(String reference, long userId) {
+        String directory = MediaUploadConstants.ART_STYLE_REFERENCES;
+        if (!isLocalUploadPath(reference)) return aliyunOss.isUserImage(reference, userId, directory);
+        String prefix = localStorage.publicPathPrefix() + "/" + directory + "/" + userId + "/";
+        return reference.startsWith(prefix) && reference.substring(prefix.length()).matches("[\\w-]+\\.(?:png|jpe?g|webp|gif)");
+    }
+
+    /** 解析时只读取本人上传的画风图片，不向模型转发外部链接。 */
+    public String readStyleReference(String reference, long userId, int maxBytes) {
+        if (!isStyleReference(reference, userId)) throw new IllegalArgumentException(StorageConstants.GENERATED_REFERENCE_INVALID);
+        return imageDataUri(reference, readImageInput(reference, userId, maxBytes));
+    }
+
+    private static String imageDataUri(String reference, byte[] bytes) {
+        return "data:" + resolveMimeType(reference) + ";base64," + Base64.getEncoder().encodeToString(bytes);
+    }
+
     /** 本地图片转换为 Data URI，自有 OSS 对象使用短期可读地址。 */
     public String resolveExternalImageForProvider(String reference, long userId, int maxBytes) {
         if (isLocalUploadPath(reference)) {
-            byte[] bytes = readImageInput(reference, userId, maxBytes);
-            return "data:" + resolveMimeType(reference) + ";base64," + Base64.getEncoder().encodeToString(bytes);
+            return imageDataUri(reference, readImageInput(reference, userId, maxBytes));
         }
         String signed = aliyunOss.previewGeneratedMedia(reference);
         return Objects.equals(signed, reference) ? aliyunOss.previewUserImage(reference, userId) : signed;

@@ -30,6 +30,8 @@ export const queryKeys = {
     all: ['ai-providers'] as const,
     options: (token: string) => ['ai-providers', 'options', token] as const,
     configs: (token: string) => ['ai-providers', 'configs', token] as const,
+    agentModels: (token: string) => ['ai-providers', 'agent-models', token] as const,
+    assistantModels: (token: string) => ['ai-providers', 'assistant-models', token] as const,
   },
   projects: {
     all: ['projects'] as const,

@@ -1,11 +1,13 @@
 package com.manga.dto;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 
 import java.util.List;
-import java.util.Map;
 
-public record DirectionRequest(long expectedVersion, String beatId, String feedback,
+public record DirectionRequest(long expectedVersion, String feedback,
                                @Positive Integer maxSeconds, @PositiveOrZero Integer referenceLimit,
-                               Map<String, List<Long>> references) {}
+                               @NotEmpty List<@Valid @NotNull DirectionGroup> groups) {}

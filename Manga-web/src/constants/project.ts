@@ -2,6 +2,7 @@
 export const PROJECT_ENDPOINTS = Object.freeze({
   projects: '/projects',
   artStylePresets: '/projects/presets/art-styles',
+  analyzeArtStyle: '/projects/art-styles/analyze',
   imageUploads: '/uploads/images',
 } as const)
 
@@ -27,7 +28,19 @@ export const PROJECT_VISIBILITY_SCOPE = Object.freeze({
 
 export const PROJECT_TYPES = Object.freeze(['漫剧', '短剧', '动画', '宣传片', 'MV'] as const)
 
-export const VISUAL_THEMES = ['仙侠', '古风', '历史', '武侠', '玄幻', '都市', '科幻', '奇幻'] as const
+/** 同一题材共用的文化背景和审美特征，具体造型留在各资产的正文里。 */
+export const VISUAL_THEME_GUIDES = new Map([
+  ['仙侠', '源自中国神话与道家修真文化，融合修仙问道与江湖侠义。造型清逸，纹饰取法自然，色泽清润，灵气含而不露。'],
+  ['古风', '取材于中国传统礼俗与日常生活，讲究形制端雅、色彩调和，以天然材质和疏密有致的纹饰体现古典美。'],
+  ['历史', '以特定时代的社会制度与风土人情为基础，服饰、建筑和器用遵循当时的形制与工艺，体现地域和阶层差异。'],
+  ['武侠', '以中国古代江湖为背景，讲究侠义、师承与行走四方的自由。造型利落，材质质朴，细节体现门派与行旅生活。'],
+  ['玄幻', '以架空世界的修炼体系与力量秩序为核心，用鲜明的轮廓、材质和纹样区分族群、传承与境界。'],
+  ['都市', '以当代城市生活与人际关系为核心，重视真实的生活尺度，造型和空间细节体现职业、地域与生活方式。'],
+  ['科幻', '从科学假设出发，描绘技术如何改变文明与日常生活。造型服从功能，结构、材质和能源表现遵循统一的技术原理。'],
+  ['奇幻', '以神话传说和超自然法则构建异想世界，造型与纹饰源自各地的自然环境、族群信仰和魔法传统。'],
+])
+
+export const VISUAL_THEMES = [...VISUAL_THEME_GUIDES.keys()]
 
 export const PROJECT_ASPECT_RATIOS = Object.freeze([
   { value: '16:9', labelKey: 'projects.aspectRatio.16_9', descriptionKey: 'projects.aspectRatio.landscape' },

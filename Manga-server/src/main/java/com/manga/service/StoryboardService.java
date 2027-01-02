@@ -12,7 +12,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Map;
 
 import static com.manga.common.enums.StoryStatus.PENDING;
 import static org.springframework.util.StringUtils.hasText;
@@ -37,7 +36,7 @@ public class StoryboardService {
     public BoardView plan(long projectId, long chapterId, long userId, BoardPlanEdit edit) {
         var story = workspace.writable(projectId, chapterId, userId);
         var work = workspace.editable(story, edit.expectedVersion(), true);
-        var job = new BoardJob(story.getVersion(), edit.feedback(), List.of(), Map.of());
+        var job = new BoardJob(story.getVersion(), edit.feedback(), List.of());
         work.setCurrentBeatId(null);
         String action = work.getPlanJson() == null ? "规划整章分镜" : "重新规划整章分镜";
         return queue(work, job, ProjectTurnKind.STORYBOARD, action);
@@ -49,11 +48,13 @@ public class StoryboardService {
         var work = workspace.editable(story, request.expectedVersion(), false);
         var sequence = new BoardSequence(workspace.plan(work), workspace.scripts(work));
         var job = sequence.direction(story.getVersion(), request);
-        String action = request.beatId() == null ? "生成导演脚本，共 " + job.targets().size() + " 段"
-                : "生成「" + sequence.beat(request.beatId()).title() + "」的导演脚本";
+        var groups = job.groups();
+        var first = groups.getFirst().beatIds();
+        String action = groups.size() == 1 ? "生成「" + sequence.title(first) + "」的导演脚本"
+                : "将 %d 段分为 %d 条导演脚本".formatted(groups.stream().mapToInt(g -> g.beatIds().size()).sum(), groups.size());
         work.setCompleted(0);
-        work.setTotal(job.targets().size());
-        work.setCurrentBeatId(job.targets().getFirst());
+        work.setTotal(groups.size());
+        work.setCurrentBeatId(first.getFirst());
         return queue(work, job, ProjectTurnKind.DIRECTION, action);
     }
 
@@ -92,7 +93,7 @@ public class StoryboardService {
         var script = sequence.edit(edit.script());
         director.validate(script);
         sequence.publish(script);
-        String title = sequence.beat(script.beatId()).title();
+        String title = sequence.title(script.beatIds());
         return saveEdit(work, sequence, ProjectTurnKind.DIRECTION, "修改「" + title + "」的导演脚本", "已保存脚本与结尾状态");
     }
 

@@ -1,5 +1,23 @@
 import type { AgentCapabilityOption, AgentDefinitionDraft } from '@/constants/agentProfile'
 
+export interface AssistantModelOption {
+  configId: number
+  name: string
+  model: string
+  assistantDefault: boolean
+}
+
+export interface AgentModelPreference {
+  profileKey: string
+  configId: number | null
+}
+
+export interface AgentModelSetting extends AgentModelPreference {
+  displayName: string
+  description: string
+  availableConfigIds: number[]
+}
+
 /** JSON Schema 单字段规范对象，替代宽松的 `Record<string, any>`。 */
 export interface JsonSchemaProperty {
   type?: string | string[]

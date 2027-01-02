@@ -2,7 +2,6 @@ package com.manga.service.storyboard;
 
 import com.manga.agent.changeset.ChangeSetCodec;
 import com.manga.agent.prompt.ProjectArtStyleResolver;
-import com.manga.common.enums.ProjectAssetKind;
 import com.manga.dto.*;
 import com.manga.dto.ProjectAssetContracts.Asset;
 import com.manga.service.ProjectAssetService;
@@ -22,7 +21,7 @@ import java.util.stream.Collectors;
 import static com.manga.common.exception.BusinessException.conflict;
 import static org.springframework.util.StringUtils.hasText;
 
-/** 按场内顺序导演一段。脚本全文由导演生成，末帧单独传给下一段。 */
+/** 每组只调用一次导演，共用时间轴、参考图和结束状态。 */
 @Service
 @RequiredArgsConstructor
 public class PerformanceDirector {
@@ -65,13 +64,16 @@ public class PerformanceDirector {
         return result;
     }
 
-    public DirectorScript direct(StoryAgentRequest request, BoardSource source, BoardScene scene, BoardBeat beat,
+    public DirectorScript direct(StoryAgentRequest request, BoardSource source, List<BoardScene> scenes, List<BoardBeat> beats,
                                  DirectorScript previous, List<Long> artifactIds, String feedback) {
         var project = projects.requireOwnedProject(source.projectId(), source.userId());
         var style = styles.resolve(project);
         var catalog = assets.chapter(source.projectId(), source.chapterId(), source.userId());
         var byId = catalog.stream().collect(Collectors.toMap(Asset::id, Function.identity()));
-        var ids = Set.copyOf(beat.blockIds());
+        var beatIds = beats.stream().map(BoardBeat::id).toList();
+        int seconds = beats.stream().mapToInt(BoardBeat::durationSeconds).sum();
+        var cast = beats.stream().flatMap(beat -> beat.assets().stream()).distinct().toList();
+        var ids = beats.stream().flatMap(beat -> beat.blockIds().stream()).collect(Collectors.toSet());
         var blocks = source.script().scenes().stream().flatMap(item -> item.content().stream())
                 .filter(block -> ids.contains(block.id())).toList();
 
@@ -85,21 +87,21 @@ public class PerformanceDirector {
             input.put("artDirection", style.corePromptZh());
             input.put("avoid", style.negativePromptZh());
         }
-        input.put("world", artGuide(project.getWorldVisualBibleJson()));
-        input.put("scene", scene);
-        input.put("beatId", beat.id());
-        input.put("durationSeconds", beat.durationSeconds());
+        input.put("world", world.textOnly(project.getWorldVisualBibleJson()));
+        input.put("scenes", scenes);
+        input.put("beatIds", beatIds);
+        input.put("durationSeconds", seconds);
         input.put("original", source.original());
         input.put("blocks", blocks);
-        input.put("assets", beat.assets().stream().map(ref -> design(byId.get(ref.assetId()), ref)).toList());
-        input.put("pictures", pictures(catalog, beat, artifactIds));
+        input.put("assets", cast.stream().map(ref -> design(byId.get(ref.assetId()), ref)).toList());
+        input.put("pictures", pictures(catalog, cast, artifactIds));
         if (previous != null) {
             input.put("previousEndState", previous.endState());
-            input.put("continuesScene", scene.beats().stream().anyMatch(item -> item.id().equals(previous.beatId())));
+            input.put("continuesScene", scenes.getFirst().beats().stream().anyMatch(item -> item.id().equals(previous.beatIds().getLast())));
         }
         input.put("feedback", feedback);
         var reply = agents.complete(request, codec.write(input));
-        var result = new DirectorScript(beat.id(), beat.durationSeconds(), artifactIds,
+        var result = new DirectorScript(beatIds, seconds, artifactIds,
                 reply.path("script").asText("").strip(), reply.path("endState").asText("").strip());
         validate(result);
         // 只核对生成稿，手动改稿可自由调整台词。标点和空白差异不影响匹配。
@@ -109,22 +111,10 @@ public class PerformanceDirector {
             if ("ACTION".equals(block.type())) continue;
             String line = PUNCTUATION.matcher(block.text()).replaceAll("");
             int offset = text.indexOf(line, from);
-            if (offset < 0) throw conflict("「" + beat.title() + "」的导演脚本遗漏或改写了台词，请重试本段");
+            if (offset < 0) throw conflict("「" + beats.getFirst().title() + "」所在脚本遗漏或改写了台词，请重试本组");
             from = offset + line.length();
         }
         return result;
-    }
-
-    /** 分类画法只取文字。生图时选过的画风参考图不进入本段。 */
-    private WorldVisualBible artGuide(String json) {
-        var bible = world.parseOrNull(json);
-        if (bible == null || bible.guides() == null) return bible;
-        var guides = new EnumMap<ProjectAssetKind, AssetArtGuide>(ProjectAssetKind.class);
-        bible.guides().forEach((kind, guide) -> {
-            if (hasText(guide.instruction())) guides.put(kind, new AssetArtGuide(guide.instruction(), null));
-        });
-        return new WorldVisualBible(bible.renderingMedium(), bible.colorScript(), bible.architectureMaterials(),
-                bible.natureLandscape(), bible.avoidRules(), guides);
     }
 
     private Map<String, Object> design(Asset asset, BoardAsset ref) {
@@ -132,6 +122,7 @@ public class PerformanceDirector {
         var data = new LinkedHashMap<String, Object>();
         data.put("assetId", asset.id());
         data.put("fields", asset.fields());
+        if (hasText(asset.sceneRealityType())) data.put("realityMode", asset.sceneRealityType());
         if (ref.variantId() != null) {
             data.put("variant", asset.variants().stream().filter(item -> item.id() == ref.variantId()).findFirst()
                     .orElseThrow(() -> conflict("「" + ref.name() + "」的出场形态已变更，请更新分镜")));
@@ -140,9 +131,9 @@ public class PerformanceDirector {
     }
 
     /** 只给实际选中的图片编号，不发送预览地址、生图提示词和其他资产的参考关系。 */
-    private Map<String, String> pictures(List<Asset> catalog, BoardBeat beat, List<Long> artifactIds) {
+    private Map<String, String> pictures(List<Asset> catalog, List<BoardAsset> cast, List<Long> artifactIds) {
         if (artifactIds.isEmpty()) return Map.of();
-        var options = available(catalog, beat.assets()).stream().collect(Collectors.toMap(BoardImage::artifactId, BoardImage::name));
+        var options = available(catalog, cast).stream().collect(Collectors.toMap(BoardImage::artifactId, BoardImage::name));
         var pictures = new LinkedHashMap<String, String>();
         for (long id : artifactIds) {
             String name = options.remove(id);

@@ -12,6 +12,9 @@
         <result property="rawContent" column="raw_content"/>
         <result property="rawContentLength" column="raw_content_length"/>
         <result property="sceneCount" column="scene_count"/>
+        <result property="analysisStatus" column="analysis_status"/>
+        <result property="writingStatus" column="writing_status"/>
+        <result property="productionMode" column="production_mode"/>
         <result property="structureJson" column="structure_json"/>
         <result property="sourceType" column="source_type"/>
         <result property="parseStatus" column="parse_status" javaType="com.manga.common.enums.ScriptChapterParseStatus"/>
@@ -28,6 +31,7 @@
         SELECT c.id, c.script_id, c.revision, c.title,
                <choose>
                    <when test="includeSceneCount">
+                       w.analysis_status, w.writing_status, w.production_mode,
                        CASE WHEN w.production_mode = 'OPTIMIZED' THEN w.current_synopsis ELSE c.synopsis END AS synopsis,
                        CASE WHEN w.production_mode = 'OPTIMIZED' THEN w.scene_count
                             ELSE (SELECT COUNT(*) FROM manga_project_script_scene s WHERE s.chapter_id = c.id) END AS scene_count,

@@ -16,7 +16,7 @@ public record AgentBlueprintCompileRequest(
         AgentProfileKey profileKey,
         /** 本次 Run 允许的最高业务权限。 */
         AgentPermissionPolicy permissionPolicy,
-        /** 可选的指定模型配置；为空时使用用户默认配置。 */
+        /** 本次指定的模型配置。为空时依次使用岗位设置和账号默认文本模型。 */
         Long modelConfigId,
         /** 不含用户或项目请求数据的稳定模板变量。 */
         Map<String, String> stableVariables

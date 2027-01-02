@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 interface ScriptAssetDrawerFooterProps {
   creating: boolean
   waiting: boolean
+  writingPrompt: boolean
   hasPreview: boolean
   hasDeleteHandler: boolean
   canGenerate: boolean
@@ -26,6 +27,7 @@ interface ScriptAssetDrawerFooterProps {
 export default function ScriptAssetDrawerFooter({
   creating,
   waiting,
+  writingPrompt,
   hasPreview,
   hasDeleteHandler,
   canGenerate,
@@ -75,9 +77,9 @@ export default function ScriptAssetDrawerFooter({
           disabled={waiting || !canGenerate || !activePromptText}
           onClick={onGenerate}
         >
-          {waiting ? <LoaderCircle size={13} className="animate-spin" /> : <RotateCw size={13} />}
+          {waiting && !writingPrompt ? <LoaderCircle size={13} className="animate-spin" /> : <RotateCw size={13} />}
           <span>
-            {waiting
+            {waiting && !writingPrompt
               ? t('assetDrawer.footer.generating')
               : hasPreview
                 ? t('assetDrawer.footer.regenerate')

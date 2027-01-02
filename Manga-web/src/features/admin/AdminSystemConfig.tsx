@@ -22,7 +22,7 @@ import { toast } from '@/stores/toastStore'
 import AdminImageViews from './AdminImageViews'
 
 const promptFields = [
-  { key: 'imagePromptZh', label: '统一核心画风', placeholder: '角色、场景和道具共用。描述媒介、线条、上色与写实程度，避免限定背景或机位。' },
+  { key: 'imagePromptZh', label: '生图画风提示词', placeholder: '角色、场景和道具共用。描述媒介、线条、上色与写实程度，避免限定背景或机位。' },
   { key: 'sheetStylePromptZh', label: '白底设定图补充', placeholder: '记录白底设定图的表现细节，供手写提示词时参考。' },
   { key: 'negativePromptZh', label: '画风排除项', placeholder: '填写容易造成画风偏差的元素，例如过重描边、塑料光泽。' },
 ] as const
@@ -224,7 +224,7 @@ function ArtStyleSettings({ accessToken }: { accessToken: string }) {
                       placeholder="介绍视觉特点，方便用户在项目设置中选择。" onChange={e => update({ description: e.target.value })} />
                   </div>
                 </div>
-                <ImageInput key={current?.key ?? 'create'} accessToken={accessToken} compact label={<span className="text-xs">示例图</span>}
+                <ImageInput key={current?.key ?? 'create'} accessToken={accessToken} compact label={<span className="text-xs">示例图（可选，仅预览）</span>}
                   value={form.referenceImagePath ?? ''} uploadSubDir="art-style-references" maxLength={PROJECT_LIMITS.artStyleImageUrl}
                   previewUrl={form.referenceImagePath === current?.referenceImagePath ? current?.previewUrl : undefined}
                   onUploadingChange={setUploading} onChange={referenceImagePath => update({ referenceImagePath })} />

@@ -42,8 +42,8 @@ import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import AiProviderEditorDialog from './AiProviderEditorDialog'
+import AgentModelSettings from './AgentModelSettings'
 import {
-  capabilityLabel,
   MODEL_TYPE_LABEL,
   normalizeProviderOption,
   proxyLabel,
@@ -65,6 +65,7 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
     open: false,
     config: null,
   })
+  const [showAgents, setShowAgents] = useState(false)
   const [actionError, setActionError] = useState('')
   const [testingConfigId, setTestingConfigId] = useState<number | null>(null)
   const [connectionResults, setConnectionResults] = useState<Record<number, AiConnectionTestResult>>({})
@@ -98,7 +99,7 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
   )
 
   const invalidateConfigs = () =>
-    queryClient.invalidateQueries({ queryKey: queryKeys.aiProviders.configs(token) })
+    queryClient.invalidateQueries({ queryKey: queryKeys.aiProviders.all })
 
   const saveMutation = useMutation({
     mutationFn: ({ payload, editingId }: { payload: AiProviderConfigPayload; editingId: number | null }) =>
@@ -235,8 +236,21 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
         )}
       </header>
 
+      {enabled && (
+        <div role="group" aria-label={t('aiConfig.title')} className="inline-flex gap-1 rounded-xl border border-white/10 bg-[#101013] p-1">
+          <Button size="sm" variant={showAgents ? 'ghost' : 'default'} aria-pressed={!showAgents}
+            onClick={() => setShowAgents(false)}>
+            <Server size={14} /> {t('aiConfig.services')}
+          </Button>
+          <Button size="sm" variant={showAgents ? 'default' : 'ghost'} aria-pressed={showAgents}
+            onClick={() => setShowAgents(true)}>
+            <Bot size={14} /> {t('aiConfig.agentModels')}
+          </Button>
+        </div>
+      )}
+
       {/* 安全提示条 */}
-      <div className="flex items-start gap-3 rounded-xl border border-white/[0.09] bg-[#121215] px-4 py-3 text-zinc-300">
+      {!showAgents && <div className="flex items-start gap-3 rounded-xl border border-white/[0.09] bg-[#121215] px-4 py-3 text-zinc-300">
         <ShieldCheck className="mt-0.5 h-[18px] w-[18px] shrink-0 text-zinc-200" />
         <div className="space-y-1">
           <strong className="block text-[13px] font-medium text-zinc-100">
@@ -246,10 +260,10 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
             {t('aiConfig.securityHint')}
           </p>
         </div>
-      </div>
+      </div>}
 
       {/* 支持服务商条带 */}
-      {!isGuest && providerOptions.length > 0 && (
+      {!showAgents && !isGuest && providerOptions.length > 0 && (
         <div
           aria-label={t('aiConfig.providerPresets')}
           className="flex flex-wrap gap-2"
@@ -280,6 +294,8 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
           <LoaderCircle className="h-4 w-4 animate-spin text-accent-foreground" />
           <span>{t('common.loading')}</span>
         </div>
+      ) : enabled && showAgents ? (
+        <AgentModelSettings token={token} configs={configs} onEdit={openEdit} />
       ) : configs.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 px-6 py-14 text-center">
           <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/30 bg-primary/15 text-accent-foreground">
@@ -300,7 +316,6 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {configs.map((config) => {
             const provider = providerLookup.get(config.providerType) ?? normalizeProviderOption(config)
-            const capabilities = config.capabilities?.length ? config.capabilities : provider.capabilities
             const result = connectionResults[config.id]
 
             return (
@@ -332,16 +347,8 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
                   )}
                 </header>
 
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {config.providerDescription || provider.description}
-                </p>
-
                 <div className="flex flex-wrap gap-1.5">
-                  {capabilities.map((capability) => (
-                    <Badge key={capability} variant="secondary">
-                      {capabilityLabel(capability)}
-                    </Badge>
-                  ))}
+                  {config.modelType && <Badge variant="secondary">{MODEL_TYPE_LABEL[config.modelType]}</Badge>}
                   {config.modelType === 'TEXT' && config.webSearchMode && config.webSearchMode !== 'DISABLED' && (
                     <Badge variant="secondary" className="gap-1 border-white/[0.16] bg-white/[0.06] text-zinc-100">
                       <Globe className="h-3 w-3" />
@@ -354,8 +361,8 @@ export default function AiProviderSettings({ accessToken, isGuest = false }: AiP
                   <InfoRow icon={Server} label={t('aiConfig.baseUrl')} value={config.baseUrl} />
                   <InfoRow
                     icon={Bot}
-                    label={(config.modelType && MODEL_TYPE_LABEL[config.modelType]) || t('aiConfig.model')}
-                    value={config.defaultModel || t('aiConfig.modelUnset')}
+                    label={t('aiConfig.field.model')}
+                    value={config.defaultModel?.trim() || t('aiConfig.modelUnset')}
                   />
                   <InfoRow
                     icon={KeyRound}

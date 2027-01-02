@@ -86,10 +86,14 @@ public class ProjectTimeline {
     }
 
     public void review(long turnId, StoryStage state, String summary) {
+        projectStage(turnId, "review", "画风对比", state, summary);
+    }
+
+    void projectStage(long turnId, String key, String agent, StoryStage state, String summary) {
         var row = new ProjectTurnStage();
         row.setTurnId(turnId);
-        row.setStageKey("review");
-        row.setAgent("画风对比");
+        row.setStageKey(key);
+        row.setAgent(agent);
         row.setModel(state.model());
         row.setStatus(state.status().name());
         row.setSummary(summary);
@@ -98,6 +102,10 @@ public class ProjectTimeline {
         row.setFinishedAt(state.finishedAt());
         if (state.status() == RUNNING) stages.insert(row);
         else stages.saveStory(row);
+    }
+
+    public Consumer<String> output(long turnId, int callNumber, String label) {
+        return content -> turns.saveOutput(turnId, callNumber, label, content);
     }
 
     public Consumer<String> thoughts(Long turnId, Long chapterId, String stageKey, String label) {

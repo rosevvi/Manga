@@ -46,6 +46,11 @@ public class ProjectModelClient {
 
     public JsonNode complete(ResolvedAiProviderConfig config, List<?> messages, double temperature,
                              boolean research, Consumer<String> thoughts) {
+        return complete(config, messages, temperature, research, thoughts, null);
+    }
+
+    public JsonNode complete(ResolvedAiProviderConfig config, List<?> messages, double temperature,
+                             boolean research, Consumer<String> thoughts, Consumer<String> answer) {
         var requestBody = parameters.resolve(config.providerType(), research ? config.webSearchMode() : ModelWebSearchMode.DISABLED);
         requestBody.put("model", config.defaultModel());
         requestBody.put("temperature", temperature);
@@ -87,6 +92,7 @@ public class ProjectModelClient {
                 if (!retry) throw error;
             } finally {
                 output.flushThoughts();
+                output.saveAnswer(answer);
             }
         }
     }

@@ -76,7 +76,8 @@ public class ProjectScriptService {
             ProjectScriptChapter chapter = chapters.get(index);
             summaries.add(new ProjectScriptChapterSummaryResponse(chapter.getId(), index + 1, chapter.getTitle(),
                     chapter.getSynopsis(), chapter.getParseStatus(), chapter.getRawContentLength() == null ? 0 : chapter.getRawContentLength(),
-                    chapter.getSceneCount(), chapter.getSortOrder(), chapter.getUpdatedAt()));
+                    chapter.getSceneCount(), chapter.getAnalysisStatus(), chapter.getWritingStatus(),
+                    chapter.getProductionMode(), chapter.getSortOrder(), chapter.getUpdatedAt()));
         }
         return new ProjectScriptResponse(script.getId(), script.getProjectId(), script.getTitle(), script.getSynopsis(),
                 script.getSourceType(), script.getParseStatus(), script.getStructureVersion(), summaries.size(), summaries,

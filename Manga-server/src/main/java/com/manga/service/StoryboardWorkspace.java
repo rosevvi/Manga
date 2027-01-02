@@ -133,7 +133,7 @@ public class StoryboardWorkspace {
     void scripts(StoryboardWork work, BoardSequence sequence) {
         var scripts = sequence.published();
         work.setScriptsJson(codec.write(scripts));
-        work.setScriptCount(scripts.size());
+        work.setScriptCount(scripts.stream().mapToInt(script -> script.beatIds().size()).sum());
     }
 
     List<DirectorScript> scripts(StoryboardWork work) {

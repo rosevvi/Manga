@@ -129,6 +129,12 @@ public class AliyunOssStorageStrategy implements StorageStrategy {
         return keyPrefix + "/" + name;
     }
 
+    public boolean isUserImage(String url, long ownerId, String directory) {
+        if (!properties.configured()) return false;
+        String key = mediaKey(url, USER_UPLOAD_DIRECTORY + "/" + ownerId, UPLOADED_IMAGE_KEY);
+        return key != null && key.contains("/" + directory + "/");
+    }
+
     /** 通过 SDK 读取站内参考素材，不向用户指定的任意 URL 发起下载。 */
     public byte[] readImageInput(String url, long ownerId, int byteLimit) {
         requireConfigured();

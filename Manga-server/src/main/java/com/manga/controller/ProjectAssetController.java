@@ -3,9 +3,12 @@ package com.manga.controller;
 import com.manga.common.api.ApiResponse;
 import com.manga.agent.application.ChapterAssetExtraction;
 import com.manga.common.security.SecurityUtils;
+import com.manga.dto.AssetImagePromptRequest;
+import com.manga.dto.AssetImagePromptResult;
 import com.manga.dto.ChapterAssetAttempt;
 import com.manga.dto.ProjectAssetContracts.*;
 import com.manga.dto.ProjectReferenceVisualOption;
+import com.manga.service.AssetImagePromptService;
 import com.manga.service.ProjectAssetService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -22,6 +25,7 @@ import java.util.List;
 @Slf4j
 public class ProjectAssetController {
     private final ProjectAssetService assets;
+    private final AssetImagePromptService prompts;
     private final ChapterAssetExtraction extraction;
 
     /** 查看最近一次识别与视觉设定的进度和错误。 */
@@ -78,6 +82,13 @@ public class ProjectAssetController {
             @PathVariable @Positive long assetId) {
         assets.setChapterLink(projectId, chapterId, assetId, userId(), false);
         return ApiResponse.success(null);
+    }
+
+    /** 仅生成中文提示词，图片的保存与生成仍由用户单独发起。 */
+    @PostMapping("/assets/{assetId}/image-prompt")
+    public ApiResponse<AssetImagePromptResult> imagePrompt(@PathVariable long projectId, @PathVariable long assetId,
+                                                          @Valid @RequestBody AssetImagePromptRequest request) {
+        return ApiResponse.success(prompts.generate(projectId, assetId, userId(), request));
     }
 
     /** 新增图片项并保存生成草稿。 */

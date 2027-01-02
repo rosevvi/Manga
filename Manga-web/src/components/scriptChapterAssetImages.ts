@@ -23,6 +23,7 @@ export interface ChapterVisualItem {
   modelName?: string | null
   imageWidth?: number | null
   imageHeight?: number | null
+  projectStyleReference?: string | null
   referenceVisualIds?: number[]
   references?: AssetVisualReferenceItem[]
   previewUrl?: string | null

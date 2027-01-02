@@ -19,11 +19,15 @@ public final class AgentProfilePolicySupport {
 
     /** 单次剧本调用和会话 Blueprint 共用供应商、模型名白名单。 */
     public static void requireModel(AgentModelPolicy policy, AiProviderType provider, String modelName) {
-        if (Objects.isNull(policy)) return;
-        if ((!policy.providers().isEmpty() && !policy.providers().contains(provider))
-                || (!policy.models().isEmpty() && !policy.models().contains(modelName))) {
+        if (!allowsModel(policy, provider, modelName)) {
             throw new BusinessException(AgentProfileResponseCode.INVALID);
         }
     }
+
+    public static boolean allowsModel(AgentModelPolicy policy, AiProviderType provider, String modelName) {
+        return Objects.isNull(policy) || (policy.providers().isEmpty() || policy.providers().contains(provider))
+                && (policy.models().isEmpty() || policy.models().contains(modelName));
+    }
+
     private AgentProfilePolicySupport() { }
 }

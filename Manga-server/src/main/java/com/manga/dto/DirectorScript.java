@@ -2,5 +2,5 @@ package com.manga.dto;
 
 import java.util.List;
 
-/** artifactIds 是本段的参考图顺序。script 可直接复制，endState 交给下一段。 */
-public record DirectorScript(String beatId, int durationSeconds, List<Long> artifactIds, String script, String endState) {}
+/** 一条视频脚本只保存一次，beatIds 记录它完整覆盖的剧情段。 */
+public record DirectorScript(List<String> beatIds, int durationSeconds, List<Long> artifactIds, String script, String endState) {}

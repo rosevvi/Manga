@@ -1,6 +1,7 @@
 package com.manga.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.manga.dto.AgentModelPreference;
 import com.manga.entity.AiProviderConfig;
 import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.AiProviderType;
@@ -18,6 +19,14 @@ public interface AiProviderConfigMapper extends BaseMapper<AiProviderConfig> {
             @Param("configId") Long configId,
             @Param("defaultText") boolean defaultText,
             @Param("providers") Map<AiModelType, List<AiProviderType>> providers);
+
+    List<AgentModelPreference> agentPreferences(@Param("userId") long userId, @Param("profileKey") String profileKey);
+
+    void setAgentModel(@Param("userId") long userId, @Param("profileKey") String profileKey, @Param("configId") long configId);
+
+    void resetAgentModel(@Param("userId") long userId, @Param("profileKey") String profileKey);
+
+    void clearAgentModels(@Param("userId") long userId, @Param("configId") long configId);
 
     /** 统计用户同名的AI 服务配置数量。 */
     int countOwnedByName(

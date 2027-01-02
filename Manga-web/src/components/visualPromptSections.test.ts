@@ -1,63 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import {
-  getVisualPromptSchema,
-  parseModularPrompt,
-  serializeModularPrompt,
-} from './visualPromptSections'
+import { parseModularPrompt, serializeModularPrompt } from './visualPromptSections'
 
-const SAMPLE_ZH = [
-  '【统一画风】水彩薄涂。',
-  '【视图与构图】官方动漫角色设定参考图，全身正面视图。',
-  '【分类表现】衣褶明暗简练。',
-  '【身份与身材】7.5头身纤细高挑比例，身姿挺拔。',
-  '【样貌与神态】优雅鹅蛋脸，淡银灰瞳色，半透明银白面纱。',
-  '【发型与发饰】墨黑色长发挽高云髻，配哑光银簪。',
-  '【服饰与配饰】层叠月白色丝绸长袍，绣银线云纹。',
-  '【配色与材质】主色月白丝绸60%，次色淡蓝灰30%，点缀哑光银10%。',
-  '【姿势与动作】标准中性A字站姿，手指自然张开。',
-  '【背景与打光】纯白无缝背景（#FFFFFF），棚拍平光无影。',
-].join('\n')
-
-describe('visualPromptSections', () => {
-  it('round-trips Chinese image prompt modules', () => {
-    const parsedZh = parseModularPrompt(SAMPLE_ZH, 'FRONT')
-    expect(parsedZh.structured).toBe(true)
-    expect(parsedZh.values.face).toContain('鹅蛋脸')
-    expect(serializeModularPrompt(parsedZh.values, 'FRONT')).toBe(SAMPLE_ZH)
+describe('按提示词实际标题分段', () => {
+  it('拆出资产设定中的行内标题，修改一段不改变其他文字和标点', () => {
+    const text = '【资产设定】梦中女子，【体态与轮廓】身形修长。【雾气】轻薄\r\n【识别特征】  浅色  '
+    const sections = parseModularPrompt(text)
+    expect(sections.map(item => item.title)).toEqual(['资产设定', '体态与轮廓', '雾气', '识别特征'])
+    expect(sections[0].value).toBe('梦中女子')
+    sections[1].value = '身形模糊。'
+    expect(serializeModularPrompt(sections)).toBe(text.replace('修长', '模糊'))
   })
 
-  it('recognizes legacy plain-text prompts as non-structured without dropping text', () => {
-    const legacy = '官方动画角色正面设定图，纯白无影底（#FFFFFF），身着青灰长袍。'
-    const parsed = parseModularPrompt(legacy, 'FRONT')
-    expect(parsed.structured).toBe(false)
-    expect(parsed.empty).toBe(false)
+  it('保留前言、重名、空标题段及跨行正文', () => {
+    const original = '开场\n【光线】薄雾\n  清晨\n【材质】【光线】逆光'
+    const sections = parseModularPrompt(original)
+    expect(sections.map(s => s.title)).toEqual(['', '光线', '材质', '光线'])
+    expect(serializeModularPrompt(sections)).toEqual(original)
   })
 
-  it('edits a single module without changing the other instructions', () => {
-    const { values } = parseModularPrompt(SAMPLE_ZH, 'FRONT')
-    values.hair = '雪白长发'
-    expect(serializeModularPrompt(values, 'FRONT')).toBe(SAMPLE_ZH.replace(/【发型与发饰】.*/, '【发型与发饰】雪白长发'))
-  })
-
-  it('omits empty modules after editing', () => {
-    const { values } = parseModularPrompt(SAMPLE_ZH, 'FRONT')
-    values.palette = ''
-    expect(serializeModularPrompt(values, 'FRONT')).not.toContain('【配色与材质】')
-  })
-
-  it('provides tailored schemas for BACK, EXPRESSIONS, SCENE_DESIGN, and PROP_DESIGN', () => {
-    expect(getVisualPromptSchema('BACK').map((s) => s.key)).not.toContain('face')
-    expect(getVisualPromptSchema('EXPRESSIONS').map((s) => s.key)).toContain('expressions')
-    expect(getVisualPromptSchema('SCENE_DESIGN').map((s) => s.key)).toContain('space')
-    expect(getVisualPromptSchema('PROP_DESIGN').map((s) => s.key)).toContain('form')
-  })
-
-  it('retains custom Chinese labels in the submission', () => {
-    const { values, extras } = parseModularPrompt(SAMPLE_ZH + '\n【外观补充】镜缘有裂痕。', 'FRONT')
-    expect(serializeModularPrompt(values, 'FRONT', extras)).toContain('【外观补充】镜缘有裂痕。')
-  })
-
-  it('keeps free-form leading lines in raw mode when tagged sections follow', () => {
-    expect(parseModularPrompt('保留这一行。\n' + SAMPLE_ZH, 'FRONT').structured).toBe(false)
+  it('没有标题就只显示正文，空输入不创建预设段', () => {
+    expect(parseModularPrompt('')).toEqual([])
+    const sections = parseModularPrompt('  湖畔\n\n')
+    expect(sections).toHaveLength(1)
+    sections.push({ separator: '\n', title: '水纹', value: '波光粼粼' })
+    expect(serializeModularPrompt(sections)).toBe('  湖畔\n\n\n【水纹】波光粼粼')
   })
 })

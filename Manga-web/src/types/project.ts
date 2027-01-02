@@ -180,6 +180,7 @@ export interface AssetVisualSavePayload {
   modelName: string | null
   imageWidth: number | null
   imageHeight: number | null
+  projectStyleReference?: string | null
   referenceVisualIds: number[]
   references: Array<{ referenceVisualId: number; role: 'SUBJECT' | 'STYLE_ANCHOR' | 'WORLD_ENV' }>
 }

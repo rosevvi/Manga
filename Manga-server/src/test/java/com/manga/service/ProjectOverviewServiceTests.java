@@ -10,6 +10,7 @@ import com.manga.common.enums.ProjectStatus;
 import com.manga.common.enums.ProjectVisibilityScope;
 import com.manga.common.enums.ProjectWorkflowStage;
 import com.manga.common.enums.ScriptChapterParseStatus;
+import com.manga.common.enums.StoryStatus;
 import com.manga.common.enums.TaskStatus;
 import com.manga.common.enums.TaskType;
 import com.manga.common.exception.BusinessException;
@@ -105,9 +106,11 @@ class ProjectOverviewServiceTests {
         when(projectService.findById(PROJECT_ID)).thenReturn(project);
 
         var ch1 = new ProjectScriptChapterSummaryResponse(
-                101L, 1, "第1章 初入", "青灰铜镜降临李家", ScriptChapterParseStatus.COMPLETED, 1768, 2, 1, now);
+                101L, 1, "第1章 初入", "青灰铜镜降临李家", ScriptChapterParseStatus.COMPLETED, 1768, 2,
+                StoryStatus.COMPLETED, StoryStatus.COMPLETED, "OPTIMIZED", 1, now);
         var ch2 = new ProjectScriptChapterSummaryResponse(
-                102L, 2, "第2章 问道", "宗门试炼开启", ScriptChapterParseStatus.PENDING, 2100, 1, 2, now);
+                102L, 2, "第2章 问道", "宗门试炼开启", ScriptChapterParseStatus.PENDING, 2100, 1,
+                StoryStatus.PENDING, StoryStatus.PENDING, null, 2, now);
         when(scriptService.findProjectSummary(PROJECT_ID)).thenReturn(new ProjectScriptResponse(
                 501L, PROJECT_ID, "玄鉴仙族", "家族修仙史", "MANUAL", "COMPLETED", 1, 2, List.of(ch1, ch2), null, now, now));
 

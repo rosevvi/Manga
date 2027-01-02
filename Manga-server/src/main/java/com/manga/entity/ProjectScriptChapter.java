@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.manga.common.enums.ScriptChapterParseStatus;
+import com.manga.common.enums.StoryStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -38,6 +39,13 @@ public class ProjectScriptChapter {
     /** 章节摘要中查询得到的场景记录数。 */
     @TableField(exist = false)
     private int sceneCount;
+    /** 章节目录沿用故事解析与编剧进度。 */
+    @TableField(exist = false)
+    private StoryStatus analysisStatus;
+    @TableField(exist = false)
+    private StoryStatus writingStatus;
+    @TableField(exist = false)
+    private String productionMode;
     /** 章节结构 JSON。 */
     private String structureJson;
     /** 内容来源。 */

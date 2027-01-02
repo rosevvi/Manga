@@ -103,6 +103,8 @@ public final class ValidationConstants {
     public static final String AI_BASE_URL_TOO_LONG = "API Base URL 不能超过 1024 个字符";
     /** AI 服务基础地址格式或取值无效提示。 */
     public static final String AI_BASE_URL_INVALID = "API Base URL 必须是有效的 HTTP 或 HTTPS 地址";
+    /** AI 模型编码必填校验提示。 */
+    public static final String AI_MODEL_REQUIRED = "请选择或填写模型 ID";
     /** AI 模型编码超出长度限制提示。 */
     public static final String AI_MODEL_TOO_LONG = "默认模型不能超过 160 个字符";
     /** AI 服务 API Key超出长度限制提示。 */

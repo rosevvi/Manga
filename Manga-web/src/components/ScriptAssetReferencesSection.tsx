@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 
 export interface ResolvedAssetReference extends AssetVisualReferenceItem {
   option: ProjectReferenceVisualOption
+  number: number
 }
 
 interface ScriptAssetReferencesSectionProps {
@@ -17,11 +18,11 @@ interface ScriptAssetReferencesSectionProps {
   readOnly: boolean
   waiting: boolean
   canQuickAttachAnchor: boolean
-  autoPrefillNotice: string
+  countLabel: string
   onQuickAttachAnchor: () => void
   onCycleRole: (referenceVisualId: number) => void
   onRemoveReference: (referenceVisualId: number) => void
-  onOpenPicker: () => void
+  onOpenPicker?: () => void
 }
 
 /** 资产图片抽屉中的跨资产参考图网格、画风锚点快捷关联及角色标签切换区。 */
@@ -30,7 +31,7 @@ export default function ScriptAssetReferencesSection({
   readOnly,
   waiting,
   canQuickAttachAnchor,
-  autoPrefillNotice,
+  countLabel,
   onQuickAttachAnchor,
   onCycleRole,
   onRemoveReference,
@@ -43,7 +44,7 @@ export default function ScriptAssetReferencesSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
           <span>{t('assetDrawer.refs.title')}</span>
-          <small className="text-zinc-500">{references.length}</small>
+          <small className="font-normal text-emerald-300">{countLabel}</small>
         </h3>
         {canQuickAttachAnchor && (
           <button
@@ -58,14 +59,8 @@ export default function ScriptAssetReferencesSection({
         )}
       </div>
 
-      {autoPrefillNotice && (
-        <p className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.07] px-2.5 py-1.5 text-[11px] text-emerald-200">
-          {autoPrefillNotice}
-        </p>
-      )}
-
       <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-        {references.map(({ referenceVisualId, role, option }) => {
+        {references.map(({ referenceVisualId, role, option, number }) => {
           const roleMeta = ASSET_REFERENCE_ROLE_META[role] || ASSET_REFERENCE_ROLE_META.SUBJECT
           return (
             <div
@@ -78,6 +73,7 @@ export default function ScriptAssetReferencesSection({
                   alt={`${option.assetName} · ${option.visualName}`}
                   compact
                 />
+                <span className="absolute left-1 top-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white">@图片{number}</span>
                 {!readOnly && (
                   <button
                     type="button"
@@ -114,7 +110,7 @@ export default function ScriptAssetReferencesSection({
           )
         })}
 
-        {!readOnly && (
+        {!readOnly && onOpenPicker && (
           <button
             type="button"
             aria-haspopup="dialog"

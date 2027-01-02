@@ -15,6 +15,7 @@ import org.mockito.ArgumentCaptor;
 import java.util.List;
 
 import static com.manga.common.enums.ProjectAssetKind.CHARACTER;
+import static com.manga.common.enums.ProjectAssetKind.SCENE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -56,32 +57,54 @@ class StoryboardPlannerTests {
     }
 
     @Test
-    void rejectsShortGeneratedBeats() {
+    void acceptsShortGeneratedBeats() {
         when(agents.complete(eq(request), anyString())).thenReturn(codec.tree("""
                 {"chapterSummary":"苏醒","scenes":[{"title":"河底","realityMode":"PHYSICAL","beats":[
-                  {"title":"惊醒","durationSeconds":9,"purpose":"自省","summary":"醒来","blockIds":["1","2"]}]}]}
+                  {"title":"惊醒","durationSeconds":3,"purpose":"自省","summary":"醒来","blockIds":["1","2"]}]}]}
                 """));
-        assertThatThrownBy(() -> planner.plan(request, source(false), null)).hasMessageContaining("不足 10 秒");
+        assertThat(planner.plan(request, source(false), null).scenes().getFirst().beats().getFirst().durationSeconds()).isEqualTo(3);
     }
 
     @Test
-    void originalCanBeSplitIntoDifferentSpacesWithoutImagesOrAssets() {
+    void bothSourcesCanBeSplitIntoDifferentSpacesWithoutImagesOrAssets() {
         var plan = plan(scene("PHYSICAL", beat("开场", List.of("a"))),
                 scene("DREAM", beat("入梦", List.of("b"))));
         assertThat(planner.validate(source(true), plan)).isEqualTo(plan);
-        assertThatThrownBy(() -> planner.validate(source(false), plan)).isInstanceOf(BusinessException.class)
-                .hasMessageContaining("叙事空间");
+        assertThat(planner.validate(source(false), plan)).isEqualTo(plan);
     }
 
     @Test
-    void requiresEveryBlockExactlyOnceAndPreventsMergingConsecutiveScriptScenes() {
+    void requiresEveryBlockExactlyOnceEvenWhenCombiningScriptScenes() {
         for (var ids : List.of(List.of("a"), List.of("a", "a"), List.of("b", "a"), List.of("a", "b", "b"))) {
             var incomplete = plan(scene("PHYSICAL", beat("初醒", ids)));
             assertThatThrownBy(() -> planner.validate(source(false), incomplete)).isInstanceOf(BusinessException.class);
         }
         var split = source(false, scriptScene("河底", action), scriptScene("岸边", line));
         var merged = plan(scene("PHYSICAL", beat("初醒", List.of("a", "b"))));
-        assertThatThrownBy(() -> planner.validate(split, merged)).hasMessageContaining("跨越剧本场次");
+        assertThat(planner.validate(split, merged)).isEqualTo(merged);
+    }
+
+    @Test
+    void acceptsContinuousDiveAcrossSeveralLocationsAndNarrativeSpaces() {
+        when(assets.chapter(1, 2, 3)).thenReturn(List.of(location(151, "生死边界幻境", "FLASHBACK"),
+                location(152, "清河浅水河床", "PHYSICAL"), location(153, "原始森林与弯月小湖", "PHYSICAL")));
+        when(agents.complete(eq(request), anyString())).thenReturn(codec.tree("""
+                {"chapterSummary":"异化觉醒","scenes":[{"title":"异化觉醒·坠入清河","realityMode":"PHYSICAL","beats":[
+                  {"title":"梦醒","durationSeconds":3,"purpose":"回到现实","summary":"黑暗碎裂","blockIds":["1"],
+                   "assets":[{"assetId":151}]},
+                  {"title":"坠入清河","durationSeconds":6,"purpose":"落水","summary":"掠过森林，冲破水面",
+                   "joinPrevious":true,"blockIds":["2"],"assets":[{"assetId":153},{"assetId":152}]}]}]}
+                """));
+        var plan = planner.plan(request, source(false), null);
+        var dive = plan.scenes().getFirst().beats().getLast();
+        assertThat(dive.joinPrevious()).isTrue();
+        assertThat(dive.assets()).extracting(BoardAsset::name).containsExactly("原始森林与弯月小湖", "清河浅水河床");
+        assertThat(planner.validate(source(false), plan)).isEqualTo(plan);
+    }
+
+    private Asset location(long id, String name, String mode) {
+        var fields = new Fields(name, null, null, null, null, null, null, null, null, null, null);
+        return new Asset(id, SCENE, fields, null, List.of(), List.of(), mode, null, List.of(), List.of(), List.of());
     }
 
     @Test
@@ -112,7 +135,7 @@ class StoryboardPlannerTests {
     }
 
     private BoardBeat beat(String id, List<String> ids, BoardAsset... references) {
-        return new BoardBeat(id, id, 12, "发现变化", "镜身初醒", "承接上场", ids, List.of(references));
+        return new BoardBeat(id, id, 12, "发现变化", "镜身初醒", "承接上场", false, ids, List.of(references));
     }
 
     private Asset character() {

@@ -5,6 +5,9 @@ import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.manga.agent.generation.GenerationProviderKey;
 import com.manga.agent.generation.ImageGenerationChange;
 import com.manga.agent.generation.ImageGenerationConfigService;
+import com.manga.agent.generation.ImageReference;
+import com.manga.entity.AssetVisual;
+import com.manga.entity.MangaProject;
 import com.manga.common.enums.AssetReferenceRole;
 import com.manga.common.enums.AssetVisualKind;
 import com.manga.common.enums.ProjectAssetError;
@@ -148,7 +151,7 @@ class ProjectAssetServiceTests {
                 null,
                 null,
                 null,
-                List.of(new AssetVisualReferenceItem(201L, AssetReferenceRole.SUBJECT)), null, null);
+                List.of(new AssetVisualReferenceItem(201L, AssetReferenceRole.SUBJECT)), null, null, null);
         long savedId = env.service().saveVisual(PROJECT_ID, ASSET_ID, 202L, USER_ID, request);
 
         assertThat(savedId).isEqualTo(202L);
@@ -171,8 +174,61 @@ class ProjectAssetServiceTests {
         var prompt = "【视图与构图】月下的青铜古镜。\n【画风与渲染】重彩泼墨，大片留白。";
         env.service().saveVisual(PROJECT_ID, ASSET_ID, 201L, USER_ID, new SaveVisual(
                 AssetVisualKind.FRONT, "设定图", prompt, "", 1024, 1536, GenerationProviderKey.OPENAI,
-                null, "gpt-image-1", List.of(), List.of(), null, null));
+                null, "gpt-image-1", List.of(), List.of(), null, null, null));
         assertThat(env.service().generationSettings(PROJECT_ID, 201L, USER_ID).prompt()).isEqualTo(prompt);
+    }
+
+    @Test
+    void styleImageRequiresExplicitSelectionAndCannotFollowProjectChangesSilently() throws Exception {
+        var env = createTransactionalEnvironment();
+        try (Connection conn = env.dataSource().getConnection(); Statement sql = conn.createStatement()) {
+            seedFixture(sql);
+        }
+        when(env.imageConfigs().canonicalize(any(ImageGenerationChange.class), eq(USER_ID)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        var project = MangaProject.builder().id(PROJECT_ID).artStyleImageUrl("/style.png").build();
+        when(env.revisions().lock(PROJECT_ID, USER_ID)).thenReturn(project);
+        var selected = new SaveVisual(AssetVisualKind.FRONT, "正面", "用户原文", "", 1024, 1024,
+                GenerationProviderKey.OPENAI, null, "image", List.of(), List.of(), null, null, "/style.png");
+        env.service().saveVisual(PROJECT_ID, ASSET_ID, 201L, USER_ID, selected);
+        var input = env.service().generationSettings(PROJECT_ID, 201L, USER_ID);
+        assertThat(input.references()).containsExactly(new ImageReference(null, null, "STYLE_ANCHOR", "/style.png"));
+        assertThat(input.prompt()).startsWith("用户原文\n【参考图用途】@图片1（画风锚点）").contains("不复制图中主体");
+
+        project.setArtStyleImageUrl("/replacement.png");
+        assertThatThrownBy(() -> env.service().admitGeneration(PROJECT_ID, 201L, USER_ID)).hasMessageContaining("重新选择");
+        assertThatThrownBy(() -> env.service().saveVisual(PROJECT_ID, ASSET_ID, 201L, USER_ID, selected))
+                .hasMessageContaining("重新选择");
+        env.service().saveVisual(PROJECT_ID, ASSET_ID, 201L, USER_ID, new SaveVisual(AssetVisualKind.FRONT, "正面",
+                input.prompt(), "", 1024, 1024, GenerationProviderKey.OPENAI, null, "image", List.of(), List.of(), null, null, null));
+        assertThat(env.service().generationSettings(PROJECT_ID, 201L, USER_ID).references()).isEmpty();
+        assertThat(env.service().generationSettings(PROJECT_ID, 201L, USER_ID).prompt()).isEqualTo("用户原文");
+    }
+
+    @Test
+    void imagePromptUsesTheActualImageOrderAndRefreshesOnlyTheReferenceLine() {
+        var resolver = mock(AssetVisualReferenceResolver.class);
+        var configs = mock(ImageGenerationConfigService.class);
+        var builder = new AssetVisualGenerationSettingsBuilder(mock(ProjectAssetRepository.class), configs, resolver);
+        when(configs.canonicalize(any(), eq(USER_ID))).thenAnswer(call -> call.getArgument(0));
+        var visual = new AssetVisual();
+        visual.setId(201L);
+        visual.setProvider(GenerationProviderKey.OPENAI);
+        visual.setModelName("image");
+        visual.setImageWidth(1024);
+        visual.setImageHeight(1024);
+        visual.setProjectStyleReference("/style.png");
+        String body = "  手写内容\n\n参考 @图片2 的发型。 ";
+        visual.setPrompt(body + "\n【参考图用途】@图片1（旧用途）");
+        var scene = new ImageReference(205L, 501L, "WORLD_ENV", "/scene.png");
+        var person = new ImageReference(202L, 502L, "SUBJECT", "/person.png");
+        when(resolver.resolveInputs(PROJECT_ID, visual, List.of())).thenReturn(List.of(scene, person));
+        var input = builder.build(PROJECT_ID, visual, USER_ID);
+        assertThat(input.references()).containsExactly(scene, person, new ImageReference(null, null, "STYLE_ANCHOR", "/style.png"));
+        assertThat(input.prompt()).startsWith(body + "\n【参考图用途】@图片1（场景联动）")
+                .containsSubsequence("@图片2（主体一致）", "@图片3（画风锚点）").doesNotContain("旧用途");
+        visual.setPrompt(input.prompt());
+        assertThat(builder.build(PROJECT_ID, visual, USER_ID).prompt()).isEqualTo(input.prompt());
     }
 
     /** 构造基于真实 H2 JDBC 连接与 Spring @Transactional 代理的测试环境。 */
@@ -209,6 +265,7 @@ class ProjectAssetServiceTests {
 
         ProjectService projectService = mock(ProjectService.class);
         MediaStorageService mediaStorage = mock(MediaStorageService.class);
+        when(mediaStorage.isStyleReference("/style.png", USER_ID)).thenReturn(true);
         AssetVisualReferenceResolver referenceResolver = new AssetVisualReferenceResolver(repository, mediaStorage);
         AssetVisualGenerationSettingsBuilder settingsBuilder = new AssetVisualGenerationSettingsBuilder(
                 repository, imageConfigs, referenceResolver);
@@ -282,6 +339,8 @@ class ProjectAssetServiceTests {
                     created_by VARCHAR(128) NOT NULL,
                     updated_by VARCHAR(128) NOT NULL
                 )""");
+        sql.execute(new ClassPathResource("db/migration/V54__asset_project_style_reference.sql")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
         sql.execute("""
                 CREATE TABLE manga_asset_visual_reference (
                     id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -349,7 +408,7 @@ class ProjectAssetServiceTests {
                 List.of(205L, 201L),
                 List.of(
                         new AssetVisualReferenceItem(205L, AssetReferenceRole.WORLD_ENV),
-                        new AssetVisualReferenceItem(201L, AssetReferenceRole.STYLE_ANCHOR)), null, null);
+                        new AssetVisualReferenceItem(201L, AssetReferenceRole.STYLE_ANCHOR)), null, null, null);
 
         long savedId = env.service().saveVisual(PROJECT_ID, 104L, 206L, USER_ID, request);
         assertThat(savedId).isEqualTo(206L);

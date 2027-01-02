@@ -75,19 +75,19 @@ export const ASSET_REFERENCE_ROLE_META: Readonly<Record<AssetReferenceRole, {
   SUBJECT: {
     label: '主体一致',
     shortLabel: '主体',
-    hint: '锁定同一对象的外观、五官、服饰或结构细节',
+    hint: '参考主体的身份、外貌和造型，变换形态时只保留相容特征，不让原形与新形态同框。',
     badgeClassName: 'border-sky-400/30 bg-sky-500/15 text-sky-200',
   },
   STYLE_ANCHOR: {
     label: '画风锚点',
     shortLabel: '画风',
-    hint: '只继承渲染介质、线条笔触与色盘，不照搬原构图',
+    hint: '只参考画面媒介、笔触、色盘和渲染质感，不复制图中主体、场景或构图。',
     badgeClassName: 'border-amber-400/35 bg-amber-500/15 text-amber-200',
   },
   WORLD_ENV: {
     label: '场景联动',
     shortLabel: '场景联动',
-    hint: '继承母场景/邻接场景的建筑制式、材质与环境氛围，换机位构图',
+    hint: '只参考背景空间、地貌、建筑和环境光色，不带入图中人物、主体道具或动作。',
     badgeClassName: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200',
   },
 })

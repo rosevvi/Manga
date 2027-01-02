@@ -7,6 +7,8 @@ import CreativeRunDetails, { ConversationTurnHistory } from '../../src/component
 import { ConversationUserTurn } from '../../src/components/ConversationTurns'
 import ConversationViewport from '../../src/components/ConversationViewport'
 import MangaAssistant from '../../src/components/MangaAssistant'
+import AiProviderSettings from '../../src/features/settings/AiProviderSettings'
+import ProjectSettingsDialog from '../../src/components/ProjectSettingsDialog'
 import ProjectWorkspace from '../../src/components/ProjectWorkspace'
 import ScriptAssetDrawer from '../../src/components/ScriptAssetDrawer'
 import AdminSystemConfig from '../../src/features/admin/AdminSystemConfig'
@@ -22,7 +24,7 @@ import '../../src/styles/globals.css'
 function ImagePromptPreview({ creating }) {
   const asset = chapterAssetView({ id: 11, assetKind: 'CHARACTER', fields: { displayName: '清虚道长' },
     variants: [
-      { id: 31, stateName: '常态', description: '灰发束冠，青色长袍。', anchors: ['白玉簪'] },
+      { id: 31, stateName: '常态', description: '【题材风格】仙侠｜素雅道袍配一支白玉簪。\n【发型与发饰】灰发束冠。\n【服饰与配饰】青色长袍。', anchors: ['白玉簪'] },
       { id: 32, stateName: '蒙面态', description: '黑布遮面，外披灰斗篷。', anchors: ['青铜扣'] },
     ],
     visuals: [{ id: 21, visualKind: 'FRONT', displayName: '正面', prompt: '已有设定词',
@@ -37,7 +39,9 @@ function ImagePromptPreview({ creating }) {
       modelOptions={[
         { configId: 12, provider: 'AGNES', name: '图像模型 A', model: 'a', sizes: ['1248x832'] },
         { configId: 13, provider: 'AGNES', name: '图像模型 B', model: 'b', sizes: ['1024x1024'],
-          supportsReferences: true, referenceSizes: ['1024x1024'], maxReferenceImages: 1 },
+          supportsReferences: true, referenceSizes: ['1536x1024'], maxReferenceImages: 1 },
+        { configId: 14, provider: 'AGNES', name: '图像模型 C', model: 'c', sizes: ['1024x1024'],
+          supportsReferences: true, referenceSizes: ['1536x1024'], maxReferenceImages: 3 },
       ]} />
     <MangaAssistant accessToken="fixture-token" userId={1} projectId={1} projects={[{ id: 1, name: '庭院故事' }]} />
   </WorkspaceConfirmProvider></LanguageProvider>
@@ -50,6 +54,12 @@ function Preview() {
   const view = params.get('view')
   const [stage, setStage] = React.useState(params.has('overview') ? 'OVERVIEW' : 'SCRIPT')
   const [chapter, setChapter] = React.useState(null)
+  if (view === 'ai-settings') return <LanguageProvider><WorkspaceConfirmProvider>
+    <AiProviderSettings accessToken="fixture-token" />
+  </WorkspaceConfirmProvider></LanguageProvider>
+  if (view === 'project-settings') return <LanguageProvider>
+    <ProjectSettingsDialog open accessToken="fixture-token" onOpenChange={() => {}} />
+  </LanguageProvider>
   if (view === 'image-prompt') return <ImagePromptPreview creating={params.has('create')} />
   if (view === 'system-config') return <LanguageProvider><WorkspaceConfirmProvider>
     <AdminSystemConfig accessToken="fixture-token" />

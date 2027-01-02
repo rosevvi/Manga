@@ -255,6 +255,7 @@ export default function ProjectOverview({
   const { project, artStyle, pipeline, boards, assets, chapters, attention } = overview
   const totalAttentionCount = attention.pendingApprovalCount + attention.activeRunCount + attention.activeScriptTaskCount
   const cover = project.coverPreviewUrl || project.coverUrl
+  const styleImage = project.artStyleImagePreviewUrl || artStyle?.referenceImageUrl
   const description = project.description?.trim() || pipeline.scriptSynopsis?.trim() || ''
 
   return (
@@ -400,31 +401,27 @@ export default function ProjectOverview({
             </h2>
             {artStyle && (
               <Badge variant="secondary" className="text-[10px]">
-                {artStyle.custom ? '自定义媒介' : '系统预设'}
+                {artStyle.custom ? '自定义媒介' : project.artStyleImagePrompt ? '项目已调整' : '系统预设'}
               </Badge>
             )}
           </header>
 
           {artStyle ? (
             <div className="flex items-start gap-3">
-              <div className="relative h-[76px] w-[112px] shrink-0 overflow-hidden rounded-xl border border-white/[0.1] bg-[#18181d]">
-                <MediaImage
-                  src={artStyle.referenceImageUrl}
-                  alt={artStyle.name || '画风参考'}
-                  fallback={
-                    <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                      <ImageOff size={18} />
-                    </div>
-                  }
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
-              </div>
+              {styleImage && (
+                <div className="relative h-[76px] w-[112px] shrink-0 overflow-hidden rounded-xl border border-white/[0.1] bg-[#18181d]">
+                  <MediaImage src={styleImage} alt={artStyle.name || '画风参考'} className="size-full object-cover" />
+                  <span className="absolute bottom-0 left-0 rounded-tr-md bg-black/65 px-1.5 py-0.5 text-[10px]">
+                    {project.artStyleImageUrl ? '项目参考图' : '仅示例'}
+                  </span>
+                </div>
+              )}
               <div className="min-w-0 flex-1 space-y-1">
                 <strong className="block truncate text-sm font-semibold text-zinc-50">
                   {artStyle.name || t('projects.customArtStyle')}
                 </strong>
                 <p className="line-clamp-2 text-[11px] leading-relaxed text-zinc-400">
-                  {artStyle.description || artStyle.imagePrompt || '资产设定图使用的画面媒介。'}
+                  {artStyle.imagePrompt || artStyle.description || '尚未填写画风提示词。'}
                 </p>
               </div>
             </div>
@@ -443,7 +440,7 @@ export default function ProjectOverview({
           {artStyle && (
             <details className="rounded-lg border border-white/[0.07] bg-[#101014] px-3 py-2 text-[11px]">
               <summary className="cursor-pointer font-medium text-zinc-300">
-                项目核心画风 · {artStyle.imagePrompt || artStyle.description ? '各类资产共用' : '待设置'}
+                生图画风提示词 · {artStyle.imagePrompt || artStyle.description ? '各类资产共用' : '待设置'}
               </summary>
               <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-zinc-400">{artStyle.imagePrompt || artStyle.description}</p>
               <Button size="sm" variant="secondary" className="mt-2 h-7 text-xs" onClick={() => setSettingsOpen(true)}>编辑画风</Button>

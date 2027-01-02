@@ -163,6 +163,8 @@ public class ProjectAssetService {
         visual.setVariantId(request.variantId());
         visual.setPrompt(Objects.toString(request.prompt(), ""));
         visual.setNegativePrompt(value(request.negativePrompt()));
+        validateStyleReference(request.projectStyleReference(), lockedProject, userId);
+        visual.setProjectStyleReference(request.projectStyleReference());
         visual.setImageWidth(request.imageWidth());
         visual.setImageHeight(request.imageHeight());
         visual.setProvider(request.provider());
@@ -221,11 +223,19 @@ public class ProjectAssetService {
     /** 隔离同一个图片项的并发受理和草稿编辑，权限与项目修订检查沿用创作入口。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void admitGeneration(long projectId, long visualId, long userId) {
-        revisions.lock(projectId, userId);
+        var project = revisions.lock(projectId, userId);
         AssetVisual visual = repository.lockVisual(visualId).orElseThrow(ProjectAssetService::notFound);
         requireAsset(projectId, visual.getProjectAssetId());
         requireIdle(projectId, visualId);
+        validateStyleReference(visual.getProjectStyleReference(), project, userId);
         generationSettingsBuilder.build(projectId, visual, userId);
+    }
+
+    private void validateStyleReference(String reference, MangaProject project, long userId) {
+        if (reference == null) return;
+        if (!reference.equals(project.getArtStyleImageUrl()) || !storage.isStyleReference(reference, userId)) {
+            throw BusinessException.conflict("项目画风参考图已变更或不可用，请重新选择");
+        }
     }
 
     /** 使用既有图片参数结构生成提案；资产归属记录在 Run 和 Job 的目标列。 */
@@ -340,7 +350,8 @@ public class ProjectAssetService {
                 visual.getImageWidth(), visual.getImageHeight(), visual.getProvider(), visual.getModelConfigId(), visual.getModelName(),
                 refIds, refItems, visual.getCurrentArtifactId(),
                 artifact == null ? null : storage.previewAsset(artifact),
-                artifact == null ? null : artifact.getCreatedAt(), busy, visual.getViewTemplateId(), visual.getVariantId());
+                artifact == null ? null : artifact.getCreatedAt(), busy, visual.getViewTemplateId(), visual.getVariantId(),
+                visual.getProjectStyleReference());
     }
 
     /** 将资产实体映射为包含场景空间拓扑在内的字段视图。 */

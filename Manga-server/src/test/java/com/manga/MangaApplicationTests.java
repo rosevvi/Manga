@@ -7,6 +7,7 @@ import com.manga.agent.application.CreativeRunStartResult;
 import com.manga.agent.application.CreativeRuntime;
 import com.manga.agent.application.StartCreativeRunCommand;
 import com.manga.agent.blueprint.AgentBlueprintCompiler;
+import com.manga.agent.profile.AgentProfileKey;
 import com.manga.agent.capability.InMemoryCapabilitySchemaStore;
 import com.manga.agent.changeset.ApprovalDecision;
 import com.manga.agent.changeset.ChangeSetApprovalService;
@@ -21,10 +22,13 @@ import com.manga.agent.generation.GenerationException;
 import com.manga.agent.generation.GenerationJobService;
 import com.manga.agent.harness.MangaAgentInvoker;
 import com.manga.agent.state.AgentStateSessionService;
+import com.manga.common.enums.AiModelType;
 import com.manga.common.enums.UserRole;
+import com.manga.dto.AgentModelPreference;
 import com.manga.dto.ScriptBlock;
 import com.manga.dto.ScreenplayEdit;
 import com.manga.service.ProjectScriptService;
+import com.manga.service.StoryAgentClient;
 import com.manga.service.StoryProduction;
 import com.manga.service.StoryOverviewService;
 import com.manga.entity.CreativeRun;
@@ -107,6 +111,8 @@ class MangaApplicationTests {
     private CreativeRunRepository runRepository;
     @Autowired
     private AiProviderConfigRepository configs;
+    @Autowired
+    private StoryAgentClient storyAgents;
     @Autowired
     private AgentStateSessionService stateSessions;
     @Autowired
@@ -228,6 +234,74 @@ class MangaApplicationTests {
                 VALUES (?, 'FRONT', '本体', '角色正面立绘', 1024, 1024, 'FAKE', 'fake-image', 'test', 'test')
                 """, asset);
         return jdbcTemplate.queryForObject("SELECT id FROM manga_asset_visual WHERE project_asset_id=?", Long.class, asset);
+    }
+
+    @Test
+    @Transactional
+    void agentModelPreferencesArePrivateAndFollowTheLatestDefaultWhenCleared() throws Exception {
+        long user = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
+        String auth = "Bearer " + tokenService.issue(user, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
+        String endpoint = "/api/v1/agent-profiles/model-settings";
+        String insert = """
+                INSERT INTO manga_ai_provider_config (owner_user_id, name, provider_type, model_type, base_url,
+                    default_model, api_key_ciphertext, enabled, default_config, created_by, updated_by)
+                VALUES (?, ?, 'OPENAI', ?, 'https://example.test', ?, ?, TRUE, ?, 'test', 'test')
+                """;
+        String secret = secretCipher.encrypt("test-secret");
+        jdbcTemplate.update(insert, user, "default-chat", "TEXT", "chat", secret, true);
+        jdbcTemplate.update(insert, user, "writer", "TEXT", "writer", secret, false);
+        jdbcTemplate.update(insert, user, "illustrator", "IMAGE", "image", secret, false);
+        long writer = jdbcTemplate.queryForObject("SELECT id FROM manga_ai_provider_config WHERE name='writer'", Long.class);
+        long image = jdbcTemplate.queryForObject("SELECT id FROM manga_ai_provider_config WHERE name='illustrator'", Long.class);
+        long original = configs.findDefaultOwnedBy(user).orElseThrow().getId();
+
+        jdbcTemplate.update("""
+                INSERT INTO manga_user(username, display_name, status, created_by, updated_by)
+                VALUES ('other-model-owner', 'Other', 'ACTIVE', 'test', 'test')
+                """);
+        Long other = jdbcTemplate.queryForObject("SELECT id FROM manga_user WHERE username='other-model-owner'", Long.class);
+        jdbcTemplate.update(insert, other, "other-writer", "TEXT", "private", secret, true);
+        Long foreign = jdbcTemplate.queryForObject("SELECT id FROM manga_ai_provider_config WHERE owner_user_id=?", Long.class, other);
+
+        var key = AgentProfileKey.SCREENWRITER;
+        assertThat(configs.findForAgent(user, key).orElseThrow().getId()).isEqualTo(original);
+        String change = "{\"profileKey\":\"screenwriter\",\"configId\":%s}";
+        mockMvc.perform(put(endpoint).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(change.formatted(image))).andExpect(status().isBadRequest());
+        mockMvc.perform(put(endpoint).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(change.formatted(foreign))).andExpect(status().isBadRequest());
+        mockMvc.perform(put(endpoint).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(change.formatted(writer))).andExpect(status().isOk());
+        mockMvc.perform(get(endpoint).header("Authorization", auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.profileKey=='screenwriter')].configId", org.hamcrest.Matchers.contains((int) writer)))
+                .andExpect(jsonPath("$.data[0].systemPrompt").doesNotExist());
+        assertThat(configs.findForAgent(user, key).orElseThrow().getId()).isEqualTo(writer);
+        assertThat(configs.findForAgent(user, AgentProfileKey.STORY_ANALYST).orElseThrow().getId()).isEqualTo(original);
+        assertThat(storyAgents.prepare(key, user).model()).isEqualTo("writer");
+        assertThat(storyAgents.prepare(AgentProfileKey.STORY_ANALYST, user).model()).isEqualTo("chat");
+        assertThat(storyAgents.prepare(key, other).model()).isEqualTo("private");
+        assertThat(configs.agentPreferences(other)).isEmpty();
+        mockMvc.perform(put(endpoint).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(change.formatted(original))).andExpect(status().isOk());
+        configs.clearDefault(user, AiModelType.TEXT, "test");
+        configs.setDefault(writer, user, "test");
+        assertThat(configs.findForAgent(user, key).orElseThrow().getId()).isEqualTo(original);
+        mockMvc.perform(put(endpoint).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content(change.formatted("null"))).andExpect(status().isOk());
+        assertThat(configs.findForAgent(user, key).orElseThrow().getId()).isEqualTo(writer);
+
+        var chosen = configs.findOwnedById(original, user).orElseThrow();
+        var preference = new AgentModelPreference(key.code(), original);
+        configs.saveAgentPreference(user, preference);
+        chosen.setEnabled(false);
+        configs.update(chosen, user);
+        assertThat(configs.agentPreferences(user)).doesNotContainKey(key.code());
+        chosen.setEnabled(true);
+        configs.update(chosen, user);
+        configs.saveAgentPreference(user, preference);
+        configs.delete(original);
+        assertThat(configs.agentPreferences(user)).doesNotContainKey(key.code());
     }
 
     @Test
@@ -447,32 +521,134 @@ class MangaApplicationTests {
         assertThat(checkConstraintCount).isGreaterThanOrEqualTo(4);
     }
 
-    /** 验证 Agnes 图片配置通过保存入口后可被图片选项读取。 */
+    /** 同一服务商可分别配置对话和生图，Agent 与生图入口只展示各自的模型。 */
     @Test
-    void agnesImageConfigurationAppearsInImageOptions() throws Exception {
+    @Transactional
+    void agnesSupportsSeparateTextAndImageConfigurations() throws Exception {
         long userId = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
         String authorization = "Bearer " + tokenService.issue(userId, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
-        String name = "agnes-image-" + UUID.randomUUID();
-        String config = """
-                {"name":"%s","providerType":"AGNES","modelType":"IMAGE","baseUrl":"https://api.agnes-ai.cn/v1",
-                 "defaultModel":"agnes-image-2.5-flash","apiKey":"test-only","enabled":true}
-                """.formatted(name);
         String configPath = "/api/v1/ai-provider-configs";
-        mockMvc.perform(post(configPath).header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON)
-                        .content(config.replace("\"IMAGE\"", "\"TEXT\"")))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(post(configPath).header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON).content(config))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.modelType").value("IMAGE"));
-        String optionsPath = "/api/v1/generation-jobs/";
-        String images = mockMvc.perform(get(optionsPath + "options").header("Authorization", authorization))
+        String options = mockMvc.perform(get(configPath + "/providers").header("Authorization", authorization))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var agnes = objectMapper.readTree(options).path("data").valueStream()
+                .filter(option -> "AGNES".equals(option.path("providerType").asText())).findFirst().orElseThrow();
+        assertThat(agnes.path("capabilities").valueStream().map(value -> value.asText())).containsExactly("TEXT", "IMAGE");
+
+        String config = """
+                {"name":"%s","providerType":"AGNES","modelType":"%s","baseUrl":"https://api.agnes-ai.cn/v1",
+                 "defaultModel":"%s","apiKey":"test-only","enabled":true}
+                """;
+        String missingModel = config.formatted("agnes-chat", "TEXT", "   ");
+        mockMvc.perform(post(configPath).header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON)
+                        .content(missingModel))
+                .andExpect(status().isBadRequest());
+        String text = mockMvc.perform(post(configPath).header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON)
+                        .content(config.formatted("agnes-chat", "TEXT", "my-chat-model")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.modelType").value("TEXT"))
+                .andReturn().getResponse().getContentAsString();
+        long textId = objectMapper.readTree(text).at("/data/id").asLong();
+        mockMvc.perform(put(configPath + "/" + textId).header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON)
+                        .content(missingModel))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post(configPath).header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON)
+                        .content(config.formatted("agnes-image", "IMAGE", "agnes-image-2.5-flash")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.modelType").value("IMAGE"));
+
+        mockMvc.perform(get("/api/v1/agent-profiles/model-options").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.name=='agnes-chat')].model", org.hamcrest.Matchers.contains("my-chat-model")))
+                .andExpect(jsonPath("$.data[?(@.name=='agnes-image')]").isEmpty());
+        mockMvc.perform(put("/api/v1/agent-profiles/model-settings").header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"profileKey":"screenwriter","configId":%d}
+                                """.formatted(textId)))
+                .andExpect(status().isOk());
+        assertThat(storyAgents.prepare(AgentProfileKey.SCREENWRITER, userId).model()).isEqualTo("my-chat-model");
+
+        String images = mockMvc.perform(get("/api/v1/generation-jobs/options").header("Authorization", authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[?(@.name=='agnes-chat')]").isEmpty())
+                .andReturn().getResponse().getContentAsString();
         var image = objectMapper.readTree(images).path("data").valueStream()
-                .filter(option -> name.equals(option.path("name").asText())).findFirst().orElseThrow();
+                .filter(option -> "agnes-image".equals(option.path("name").asText())).findFirst().orElseThrow();
         assertThat(image.path("provider").asText()).isEqualTo("AGNES");
         assertThat(image.has("estimatedCost")).isFalse();
         assertThat(image.has("currency")).isFalse();
         assertThat(image.path("sizes").valueStream().map(size -> size.asText()))
                 .containsExactly("1024x1024", "1248x832", "832x1248");
+    }
+
+    @Test
+    @Transactional
+    void imagePromptCanRequestAnotherFormWithoutChangingTheAssetOrGeneratingAnImage() throws Exception {
+        long user = jdbcTemplate.queryForObject("SELECT MIN(id) FROM manga_user", Long.class);
+        String auth = "Bearer " + tokenService.issue(user, "admin", "Admin", Set.of(UserRole.ADMIN), null, false).accessToken();
+        jdbcTemplate.update("""
+                INSERT INTO manga_project(owner_user_id,name,visual_theme,art_style_image_prompt,world_visual_bible_json,created_by,updated_by)
+                VALUES (?,'试作','东方仙侠','水墨淡彩','{"colorScript":"青灰月白","guides":{"CHARACTER":{"instruction":"衣纹疏朗","visualId":99}}}','test','test')
+                """, user);
+        long project = jdbcTemplate.queryForObject("SELECT id FROM manga_project WHERE name='试作'", Long.class);
+        mockMvc.perform(get("/api/v1/projects/" + project + "/studio/style").header("Authorization", auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.theme").value("东方仙侠"))
+                .andExpect(jsonPath("$.data.style").value("【统一画风】水墨淡彩"));
+        long visual = createVisual(project);
+        long asset = jdbcTemplate.queryForObject("SELECT project_asset_id FROM manga_asset_visual WHERE id=?", Long.class, visual);
+        jdbcTemplate.update("INSERT INTO manga_asset_variant(asset_id,state_name,description) VALUES (?,'常态','灰青铜镜')", asset);
+        long state = jdbcTemplate.queryForObject("SELECT id FROM manga_asset_variant WHERE asset_id=?", Long.class, asset);
+        jdbcTemplate.update("""
+                INSERT INTO manga_ai_provider_config (owner_user_id, name, provider_type, model_type, base_url,
+                    default_model, api_key_ciphertext, enabled, default_config, created_by, updated_by)
+                VALUES (?, '试作', 'AGNES', 'TEXT', 'https://example.test', 'prompt-model', ?, TRUE, FALSE, 'test', 'test')
+                """, user, secretCipher.encrypt("test-only"));
+        long config = jdbcTemplate.queryForObject("SELECT id FROM manga_ai_provider_config WHERE name='试作'", Long.class);
+        configs.saveAgentPreference(user, new AgentModelPreference(AgentProfileKey.ASSET_VISUAL_DESIGNER.code(), config));
+        String path = "/api/v1/projects/" + project + "/assets/" + asset + "/image-prompt";
+        String json = """
+                {"visualKind":"FRONT","displayName":"前世","instruction":"只画人身，白衣长发，双手空空",
+                 "referenceRoles":["WORLD_ENV","STYLE_ANCHOR","SUBJECT"]}
+                """;
+        when(modelClient.complete(any(), any(), anyDouble(), anyBoolean(), any(), any())).thenAnswer(call -> {
+            assertThat(call.getArgument(0, com.manga.dto.ResolvedAiProviderConfig.class).defaultModel()).isEqualTo("prompt-model");
+            var messages = objectMapper.valueToTree(call.getArgument(1));
+            assertThat(messages.at("/0/content").asText())
+                    .contains("题材与媒介", "器灵化形", "前世", "【题材风格】题材原名｜", "【五官与神态】",
+                            "【主体与器型】", "【结构与比例】", "【地貌与植被】", "【光影与构图】", "CONTEXT", "SCENE_DESIGN")
+                    .contains("仅根据题材名称", "同题材的任意角色、场景或道具", "【题材风格】古风｜取材于中国传统礼俗")
+                    .doesNotContain("【主体】…", "少量【中文分节标题】", "draft.prompt", "variants", "原稿", "写出当前主体如何");
+            var input = objectMapper.readTree(messages.at("/1/content").asText());
+            assertThat(input.path("theme").asText()).isEqualTo("东方仙侠");
+            assertThat(input.path("medium").asText()).isEqualTo("水墨淡彩");
+            assertThat(input.at("/world/colorScript").asText()).isEqualTo("青灰月白");
+            assertThat(input.at("/world/guides/CHARACTER/instruction").asText()).isEqualTo("衣纹疏朗");
+            assertThat(input.at("/world/guides/CHARACTER/visualId").asLong()).isZero();
+            assertThat(input.toString()).contains("陆江仙", "只画人身", "正面", "前世")
+                    .doesNotContain("灰青铜镜", "角色正面立绘", "variants", "variantId", "draft", "prompt");
+            assertThat(input.at("/references/@图片1").asText()).contains("场景联动", "只参考背景空间");
+            assertThat(input.at("/references/@图片2").asText()).contains("画风锚点", "不复制图中主体");
+            assertThat(input.at("/references/@图片3").asText()).contains("主体一致", "只保留相容特征");
+            return objectMapper.createObjectNode().put("prompt", "【人物】白衣长发，双手空空").putNull("stateName");
+        }).thenAnswer(call -> {
+            var messages = objectMapper.valueToTree(call.getArgument(1));
+            assertThat(messages.size()).isEqualTo(2);
+            assertThat(messages.at("/1/content").asText()).doesNotContain("前世", "白衣长发", "灰青铜镜", "@图片");
+            return objectMapper.createObjectNode().put("prompt", "【主体】灰青铜镜").put("stateName", "常态");
+        }).thenReturn(objectMapper.createObjectNode());
+        mockMvc.perform(post(path).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.prompt").value("【人物】白衣长发，双手空空"))
+                .andExpect(jsonPath("$.data.variantId").doesNotExist());
+        String original = """
+                {"visualKind":"FRONT","instruction":"常态"}
+                """;
+        mockMvc.perform(post(path).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.variantId").value((int) state));
+        mockMvc.perform(post(path).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isConflict());
+        assertThat(jdbcTemplate.queryForList("SELECT description FROM manga_asset_variant WHERE asset_id=?", String.class, asset))
+                .containsExactly("灰青铜镜");
+        assertThat(jdbcTemplate.queryForList("SELECT prompt FROM manga_asset_visual WHERE project_asset_id=?", String.class, asset))
+                .containsExactly("角色正面立绘");
+        assertThat(jdbcTemplate.queryForList("SELECT status FROM manga_project_turn_stage WHERE model='prompt-model' ORDER BY id", String.class))
+                .containsExactly("COMPLETED", "COMPLETED", "FAILED");
+        verify(imageProvider, never()).submit(any());
     }
 
     @Test
@@ -498,7 +674,7 @@ class MangaApplicationTests {
                            {"type":"ACTION","text":"垂下眼睑，缓缓转身。"},
                            {"type":"DIALOGUE","speaker":"乙","text":"等等。"}]}]}
                 """);
-        when(modelClient.complete(any(), any(), anyDouble(), anyBoolean(), any())).thenReturn(analysis, draft, objectMapper.createObjectNode());
+        when(modelClient.complete(any(), any(), anyDouble(), anyBoolean(), any(), any())).thenReturn(analysis, draft, objectMapper.createObjectNode());
         production.process(project);
         var first = screenplay.read(project, chapter, user);
         assertThat(first.ready()).as("%s %s", first.analysis(), first.writing()).isTrue();

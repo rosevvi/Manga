@@ -93,7 +93,9 @@ export default function AiProviderEditorDialog({
 }: AiProviderEditorDialogProps) {
   const { t } = useTranslation()
   const [form, setForm] = useState<AiProviderFormState>(EMPTY_AI_FORM)
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<'name' | 'baseUrl', string>>>({})
+  const [submitted, setSubmitted] = useState(false)
+  const errors = validateAiConfigForm(form, t)
+  const fieldErrors = submitted ? errors : {}
   const [connectionResult, setConnectionResult] = useState<AiConnectionTestResult | null>(null)
   const [showApiKey, setShowApiKey] = useState(false)
   const [revealedKey, setRevealedKey] = useState('')
@@ -189,7 +191,7 @@ export default function AiProviderEditorDialog({
     setReplacingKey(false)
     setRevealingKey(false)
     setShowProxyPassword(false)
-    setFieldErrors({})
+    setSubmitted(false)
     setConnectionResult(null)
     resetFetchedModels()
 
@@ -277,15 +279,6 @@ export default function AiProviderEditorDialog({
       setShowApiKey(false)
     }
     setForm((current) => ({ ...current, [field]: value }))
-    if (field === 'name' || field === 'baseUrl') {
-      const errorField: 'name' | 'baseUrl' = field
-      setFieldErrors((current) => {
-        if (!current[errorField]) return current
-        const next = { ...current }
-        delete next[errorField]
-        return next
-      })
-    }
   }
 
   const selectProvider = (providerType: string, usePresetName = false) => {
@@ -321,12 +314,11 @@ export default function AiProviderEditorDialog({
   const selectModelType = (modelType: AiCapability) => {
     if (modelType === form.modelType) return
     setConnectionResult(null)
-    if (['MINIMAX', 'APIMART'].includes(form.providerType)) resetFetchedModels()
+    resetFetchedModels()
     setForm((current) => ({
       ...current,
       modelType,
-      defaultModel: ['AGNES', 'MINIMAX', 'APIMART'].includes(current.providerType) ? '' : current.defaultModel,
-      defaultConfig: false,
+      defaultConfig: editingConfig?.modelType === modelType && editingConfig.defaultConfig,
     }))
   }
 
@@ -391,10 +383,9 @@ export default function AiProviderEditorDialog({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
-    const nextFieldErrors = validateAiConfigForm(form, t)
-    if (Object.keys(nextFieldErrors).length > 0) {
-      setFieldErrors(nextFieldErrors)
-      toast.warning(t('common.fieldRequired'))
+    if (Object.keys(errors).length > 0) {
+      setSubmitted(true)
+      toast.warning(errors.defaultModel || t('common.fieldRequired'))
       return
     }
     onSubmit(buildConfigPayload(form), editingConfig?.id ?? null)
@@ -613,6 +604,8 @@ export default function AiProviderEditorDialog({
                   <div className="relative">
                     <Input
                       id="ai-config-model"
+                      aria-invalid={Boolean(fieldErrors.defaultModel)}
+                      aria-describedby="ai-model-hint"
                       role="combobox"
                       aria-expanded={modelDropdownOpen}
                       aria-controls="ai-model-options-listbox"
@@ -710,6 +703,9 @@ export default function AiProviderEditorDialog({
                       </div>
                     )}
                   </div>
+                  <p id="ai-model-hint" className={cn('text-[11px]', fieldErrors.defaultModel ? 'text-danger' : 'text-zinc-400')}>
+                    {fieldErrors.defaultModel || t(form.modelType === 'TEXT' ? 'aiConfig.textUsage' : 'aiConfig.imageUsage')}
+                  </p>
                 </div>
 
                 <div

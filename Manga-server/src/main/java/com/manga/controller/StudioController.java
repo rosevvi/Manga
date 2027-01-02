@@ -55,6 +55,7 @@ public class StudioController {
         var url = storage.normalizeStoredMediaReference(project.getArtStyleImageUrl());
         var preview = url == null ? null : storage.previewUserImage(url, project.getOwnerUserId());
         return ApiResponse.success(new StudioStyle(style == null ? null : style.name(), style == null ? null : style.imageStyle(),
-                bible.path("renderingMedium").asText(""), bible.path("colorScript").asText(""), url, preview));
+                style == null ? null : style.theme(), bible.path("renderingMedium").asText(""),
+                bible.path("colorScript").asText(""), url, preview));
     }
 }

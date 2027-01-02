@@ -6,6 +6,7 @@ import com.manga.agent.model.websearch.ModelWebSearchParameterResolver;
 import com.manga.common.enums.AiProviderType;
 import com.manga.common.enums.AiProxyType;
 import com.manga.entity.AiProviderConfig;
+import com.manga.integration.ai.AgnesEndpoint;
 import com.manga.integration.ai.ApiMartEndpoint;
 import com.manga.integration.ai.MiniMaxEndpoint;
 import io.agentscope.core.model.GenerateOptions;
@@ -28,6 +29,7 @@ public class OpenAiCompatibleChatModelProvider implements AgentChatModelProvider
     private static final Set<AiProviderType> SUPPORTED_TYPES = Set.of(
             AiProviderType.OPENAI,
             AiProviderType.OPENAI_COMPATIBLE,
+            AiProviderType.AGNES,
             AiProviderType.DEEPSEEK,
             AiProviderType.MINIMAX,
             AiProviderType.APIMART,
@@ -83,15 +85,14 @@ public class OpenAiCompatibleChatModelProvider implements AgentChatModelProvider
         return new OwnedChatModel(builder.build());
     }
 
-    /** 按服务商协议规范化对话基础地址，确保 MiniMax 与 APIMart 均解析为标准 /v1 端点。 */
+    /** 按服务商协议规范化对话基础地址。 */
     private String resolveChatBaseUrl(ModelSnapshot snapshot) {
-        if (snapshot.providerType() == AiProviderType.MINIMAX) {
-            return MiniMaxEndpoint.v1BaseUrl(snapshot.baseUrl());
-        }
-        if (snapshot.providerType() == AiProviderType.APIMART) {
-            return ApiMartEndpoint.versionedBaseUrl(snapshot.baseUrl());
-        }
-        return snapshot.baseUrl();
+        return switch (snapshot.providerType()) {
+            case AGNES -> AgnesEndpoint.versionedBaseUrl(snapshot.baseUrl());
+            case MINIMAX -> MiniMaxEndpoint.v1BaseUrl(snapshot.baseUrl());
+            case APIMART -> ApiMartEndpoint.versionedBaseUrl(snapshot.baseUrl());
+            default -> snapshot.baseUrl();
+        };
     }
 
     /** 将平台代理设置转换为 AgentScope 网络代理。 */
